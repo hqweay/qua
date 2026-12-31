@@ -19,6 +19,7 @@ import {
 } from '../src/core/index.ts'
 import { writeBlockContent } from '../src/core/model/model.ts'
 import { textRuns } from '../src/core/model/runs.ts'
+import { mirrorHugBounds } from '../src/ui/block-ui/mirror-hug-ring.ts'
 
 const ref = (to: string, extra: Record<string, unknown> = {}) => ({ id: `r-${to}`, t: 'ref' as const, to, ...extra })
 const mk = (id: string, content: Block['content'], children: Block[] = [], props?: Record<string, unknown>): Block => ({
@@ -119,6 +120,14 @@ test('自动镜像块标契约：复用普通块标＋外层虚线圈，不覆�
   assert.doesNotMatch(css, /\.blk\[data-mirror='auto'\][^{]*\.marker-ico[^{]*\{[^}]*display:\s*none/, '不隐藏普通块标图标')
   assert.doesNotMatch(css, /\.blk\[data-mirror='auto'\][^{]*\.grip[^{]*\{[^}]*display:\s*none/, '不隐藏悬停抓手')
   assert.doesNotMatch(css, /\.blk\[data-mirror='auto'\][^}]*var\(--c-/, '不直连颜色变量')
+})
+
+test('窄面板和缩放下镜像框不越过行盒，完全在外的字盒不会使选框反转', () => {
+  const row = { left: 12.5, right: 212.25 }
+  assert.deepEqual(mirrorHugBounds(row, -50, 250), { left: 0, width: 199.75 })
+  assert.deepEqual(mirrorHugBounds(row, 40, 55), { left: 24.5, width: 22 })
+  assert.deepEqual(mirrorHugBounds(row, 220, 240), { left: 199.75, width: 0 })
+  assert.deepEqual(mirrorHugBounds(row, -50, -40), { left: 0, width: 0 })
 })
 
 test('镜像框选视觉契约：一份实现；有子块展开时不叠外层框，折回/叶子保留单元素框选', () => {

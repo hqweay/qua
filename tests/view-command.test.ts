@@ -11,6 +11,7 @@ import { MemoryKb } from '../src/core/kb/memory.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { viewConfigCommands } from '../src/app/commands/views.ts'
 import { VIEW_CONFIG_HANDLERS } from '../src/app/handlers/views.ts'
+import { viewOptionsMenuRows } from '../src/ui/views/view-options-menu.ts'
 import type { ViewConfigDeps } from '../src/app/commands/types.ts'
 import type { ViewConfig } from '../src/core/index.ts'
 import type { OwnerStore } from '../src/app/wiring/owners.ts'
@@ -62,6 +63,75 @@ function depsOf(blocks: Block[]): {
   }
   return { d, writes, toasts }
 }
+
+function cardsMenuFixture() {
+  const root = mkBlock('')
+  const owner = { kind: 'block', blockId: root.id } as const
+  const { d, writes } = depsOf([root])
+  const board: ViewConfig = { id: 'board', kind: 'cards', groupBy: 'p' }
+  const block: ViewConfig = { id: 'block', kind: 'cards' }
+  const gallery: ViewConfig = { id: 'gallery', kind: 'cards', cards: { preset: 'gallery', columns: 3 } }
+  const views = [block, gallery, board]
+  d.owners.read = () => ({ views: writes.at(-1)?.patch.views ?? views })
+  const app = viewConfigCommands(d) as Parameters<(typeof VIEW_CONFIG_HANDLERS)[string]>[1]
+  const menu = (view: ViewConfig) => viewOptionsMenuRows({
+    owner,
+    viewId: () => view.id,
+    read: () => ({ view, source: { kind: 'query', spec: { where: { any: [] } } }, filter: null }),
+    fields: () => [{ id: 'p', label: '地区' }],
+    records: () => [{ block: root, path: [], title: '', tags: [], values: { p: ['a', 'b'], _tags: ['t'] } }],
+    cardinalityOf: () => 'many',
+    filterCandidates: () => [],
+    atomLabel: () => '',
+    openDirMenu: () => {},
+    invoke: (name, args) => assert.equal(VIEW_CONFIG_HANDLERS[name]!(args, app), true),
+  }, { fieldLabel: (id) => id })
+  const click = (row: ReturnType<typeof menu>[number] | undefined) => {
+    assert.ok(row?.onActivate)
+    assert.notEqual(row.disabled, true)
+    row.onActivate(row, { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false })
+  }
+  const masonry = (view: ViewConfig) => menu(view).find((row) => row.id === 'viewopt/cards/masonry')
+  return { owner, block, gallery, board, views, writes, app, menu, masonry, click }
+}
+
+test('卡片分组菜单可选多值属性和标签，横式允许开瀑布流，回到纵式保留网格设置', () => {
+  const { owner, block, app, menu, masonry, click, writes } = cardsMenuFixture()
+  const groups = (view: ViewConfig) => menu(view).find((row) => row.id === 'viewopt/group')!.children!
+  const direction = (view: ViewConfig) => menu(view).find((row) => row.id === 'viewopt/cards/groupDirection')
+  const current = () => writes.at(-1)!.patch.views![0]!
+  const handler = VIEW_CONFIG_HANDLERS['core.view/set-cards-group-direction']!
+  assert.equal(direction(block), undefined)
+  assert.equal(handler({ owner, viewId: block.id, direction: 'horizontal' }, app), false)
+  for (const key of ['_tags', 'p']) {
+    click(groups(block).find((row) => row.id === 'viewopt/group/' + key))
+    assert.equal(current().groupBy, key)
+  }
+  assert.equal(handler({ owner, viewId: block.id, direction: 'rows' }, app), false)
+  assert.equal(groups(current())[0]?.id, direction(current())?.id)
+  click(groups(current())[0]?.children?.find((row) => row.id.endsWith('/horizontal')))
+  assert.equal(current().cards?.groupDirection, 'horizontal')
+  click(masonry(current()))
+  assert.deepEqual(current().cards, { groupDirection: 'horizontal', masonry: true })
+  click(direction(current())?.children?.find((row) => row.id.endsWith('/vertical')))
+  assert.deepEqual(current().cards, { masonry: true })
+  assert.equal(masonry(current()), undefined)
+})
+
+test('查询卡片菜单一键开关瀑布流，只改目标视图，分组看板不露入口也拒绝写入', () => {
+  const { owner, block, gallery, board, views, writes, app, masonry, click } = cardsMenuFixture()
+  assert.ok(masonry(block))
+  assert.equal(masonry(board), undefined)
+  const handler = VIEW_CONFIG_HANDLERS['core.view/set-cards-masonry']!
+  assert.equal(handler({ owner, viewId: board.id, enabled: true }, app), false)
+  assert.equal(handler({ owner, viewId: gallery.id, enabled: 'false' }, app), false)
+  assert.equal(writes.length, 0)
+  click(masonry(gallery))
+  const on = { ...gallery, cards: { ...gallery.cards, masonry: true } } as const
+  assert.deepEqual(writes[0], { owner, patch: { views: [block, on, board] } })
+  click(masonry(on))
+  assert.deepEqual(writes[1], { owner, patch: { views } })
+})
 
 test('addView(cards)：默认是块卡——preset 不落盘；不分组、不需要库里先有属性', () => {
   const root = mkBlock('')

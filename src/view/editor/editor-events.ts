@@ -1530,6 +1530,21 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     )
     if (nestedRoot && !nestedRoot.contains(br.container)) return
 
+    // 空天整列点击会物化。翻日只打开按钮所指的日期，不能先写入当前天。
+    const step = path.find((n): n is HTMLButtonElement => n instanceof HTMLButtonElement && n.classList.contains('journal-step'))
+    if (step) {
+      e.preventDefault()
+      const date = step.dataset.journalTarget
+      if (!date) return
+      br.onRefClick({ to: '', date }, step, clickModsOf(e))
+      // 真实天由打开命令把光标送进正文。空天没有正文，键盘翻日后保留同向键。
+      if (e.detail === 0 && openActionOf(e) === 'center') {
+        c.querySelector<HTMLButtonElement>(`:scope > .sec[data-shell="${date}"] .journal-step[name="${step.name}"]`)
+          ?.focus({ preventScroll: true })
+      }
+      return
+    }
+
     /**
      * 空天格子（复盘兜底）：整列都是纯 DOM，点任何地方＝「开始写这一天」。
      * 必须最先判——格子里的行复用了 `.blk` 的视觉（没有 blockId），

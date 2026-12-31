@@ -3348,6 +3348,26 @@ await check('E18c 页面缩放：100/150/50% 顶栏物理高·按钮·图标·�
     assert(Math.abs(gotZoom - factor) < 0.01, `${label} 前置：页面 zoomFactor 应为 ${factor}，实际 ${gotZoom}`)
     const stable = await waitStable(factor)
     assert(stable.ok, `${label} 后顶栏应保持默认物理尺寸/位置/让位且正文缩放：${stable.bad.join('；')}；实测 ${JSON.stringify(stable.state)}`)
+    // 原生标题栏会先于网页处理鼠标，elementFromPoint 命中仍须检查拖窗区和窗口带边界。
+    const media = await page.evaluate(() => {
+      const stage = document.createElement('div')
+      stage.className = 'media-stage'
+      stage.innerHTML = '<div class="media-stage-bar"><span class="media-stage-tools"><button class="media-stage-btn"></button></span></div>'
+      document.body.append(stage)
+      const button = stage.querySelector('button')
+      const titleBottom = document.getElementById('topbar').getBoundingClientRect().bottom
+      const samples = ['mini', 'max'].map((mode) => {
+        stage.dataset.mode = mode
+        const top = stage.firstElementChild.getBoundingClientRect().top
+        const r = button.getBoundingClientRect()
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === button
+        return { mode, top, titleBottom, hit, region: getComputedStyle(button).webkitAppRegion }
+      })
+      stage.remove()
+      return samples
+    })
+    assert(media.every((m) => m.top >= m.titleBottom - 0.1 && m.hit && m.region === 'no-drag'),
+      `${label} 视频浮层工具栏须避开窗口带，最右按钮应可点击：${JSON.stringify(media)}`)
     results.push(
       `${factor}→顶栏${stable.state.barPhysicalH.toFixed(1)}DIP/按钮${stable.state.btnPhysicalW.toFixed(1)}DIP/图标${stable.state.iconSizes[0][0].toFixed(1)}DIP/左让位${stable.state.leftGap.toFixed(1)}·右让位${stable.state.rightGap.toFixed(1)}DIP`,
     )

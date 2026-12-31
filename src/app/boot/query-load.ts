@@ -78,6 +78,8 @@ export async function loadCandidatePage(
   limit: number = CANDIDATE_PAGE,
   /** 每段 await 回来后、写入工作集前复核是否仍指向同一库/工作集（换库时丢弃旧响应） */
   stillCurrent?: () => boolean,
+  /** refs 的创建时间顺序；两种读取路都保持同一全局顺序。 */
+  order?: 'created-desc',
 ): Promise<LoadStep> {
   const { client, workset, store } = deps
   const alive = (): boolean => stillCurrent?.() ?? true
@@ -104,11 +106,14 @@ export async function loadCandidatePage(
     }
   }
 
-  const kernelPage = deps.queryPage ? await deps.queryPage(spec, ctx, after, limit) : null
+  // 叠加条件后候选计划可以是交集，内核仍按整份命中集排序；裸 SQL 只有 ref 支持该顺序。
+  const querySpec = order === 'created-desc' ? { ...spec, sort: [{ by: 'created', dir: 'desc' as const }] } : spec
+  const kernelPage = deps.queryPage ? await deps.queryPage(querySpec, ctx, after, limit) : null
   if (!alive()) return aborted
+  const plan = order === 'created-desc' && build.plan.k === 'ref' ? { ...build.plan, order } : build.plan
   const page = kernelPage
     ? { status: 'ok' as const, value: { ids: kernelPage.hits.map((h) => h.blockId), next: kernelPage.next } }
-    : await client.candidates(build.plan, { after, limit })
+    : await client.candidates(plan, { after, limit })
   if (!alive()) return aborted
   if (page.status !== 'ok') {
     throw new Error(`library/candidates: ${page.status === 'error' ? page.error : page.status}`)
@@ -196,6 +201,7 @@ export async function loadCandidatePage(
     next: page.value.next,
     ids: page.value.ids,
     ...(kernelPage ? { hits: kernelPage.hits } : {}),
+    ...(kernelPage?.total !== undefined ? { total: kernelPage.total } : {}),
   }
 }
 

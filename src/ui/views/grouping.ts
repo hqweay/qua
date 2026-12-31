@@ -58,22 +58,16 @@ export function bucketize(
   o: BucketizeOptions,
 ): { multi: boolean; buckets: GroupBucket[]; order: string[] } {
   const multi = isMultiValueKey(key, o.cardinalityOf)
-  const order: string[] = []
-  for (const g of o.groupOrder ?? []) {
-    const k = `s:${g}`
-    if (!order.includes(k)) order.push(k)
-  }
-  for (const c of o.choices(key)) {
-    const k = `s:${c.id}`
-    if (!order.includes(k)) order.push(k)
-  }
+  const order = new Set<string>()
+  for (const g of o.groupOrder ?? []) order.add(`s:${g}`)
+  for (const c of o.choices(key)) order.add(`s:${c.id}`)
   const buckets = new Map<string, GroupBucket>()
   const push = (id: string, raw: unknown, r: ViewRecord): void => {
     let b = buckets.get(id)
     if (!b) {
       b = { id, raw, records: [], unset: id === GROUP_UNSET }
       buckets.set(id, b)
-      if (id !== GROUP_UNSET && !order.includes(id)) order.push(id)
+      if (id !== GROUP_UNSET) order.add(id)
     }
     b.records.push(r)
   }
@@ -81,28 +75,21 @@ export function bucketize(
     // 派生键的值不在属性袋里：现算（位置的推论），不进 `props`、不落盘；
     // 公式/汇总同样不在袋里，先问记录读面（与排序、显示同一个答案）
     const raw = isDerivedGroupKey(key) ? nearestPageInChain(r.block, r.path)?.id : (r.read?.(key) ?? r.values[key])
-    // 多值字段的旧值可能是单值（定义刚从 one 切成 many）⇒ 读成一个元素，不落进「未设置」
-    const values = multi
-      ? Array.isArray(raw)
-        ? raw
-        : raw === undefined || raw === null || raw === ''
-          ? []
-          : [raw]
-      : [raw]
-    if (values.length === 0) {
-      push(GROUP_UNSET, undefined, r)
+    if (!multi || !Array.isArray(raw)) {
+      const id = keyOfValue(raw)
+      push(id, id === GROUP_UNSET ? undefined : raw, r)
       continue
     }
     const seen = new Set<string>()
-    for (const v of values) {
+    for (const v of raw) {
       const id = keyOfValue(v)
-      if (seen.has(id)) continue
+      if (id === GROUP_UNSET || seen.has(id)) continue
       seen.add(id)
       push(id, v, r)
     }
+    if (seen.size === 0) push(GROUP_UNSET, undefined, r)
   }
-  if (!order.includes(GROUP_UNSET)) order.push(GROUP_UNSET)
-  return { multi, buckets: [...buckets.values()], order }
+  return { multi, buckets: [...buckets.values()], order: [...order, GROUP_UNSET] }
 }
 
 /** 按完整次序摆桶（列布局用：空列也在次序里；分组表格只摆非空桶） */

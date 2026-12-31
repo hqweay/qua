@@ -72,6 +72,12 @@ export function fieldTableFingerprint(t: FieldTable): string {
     defaults: sortedEntries(t.defaults),
     byUse: sortedEntries(t.byUse),
     cardinality: sortedEntries(t.cardinality),
+    rollups: sortedEntries(t.rollups),
+    formulas: sortedEntries(t.formulas),
+    formats: sortedEntries(t.formats),
+    units: sortedEntries(t.units),
+    targets: sortedEntries(t.targets),
+    targetProps: sortedEntries(t.targetProps),
   })
 }
 

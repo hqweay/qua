@@ -1,3 +1,5 @@
+import { assistantChatText } from '../../core/ai/assistant.ts'
+
 /** Bind one run's event listener without losing synchronous first events or cleanup reentry. */
 export function bindLiveEvents(
   runId: string,
@@ -30,9 +32,9 @@ export function bindLiveEvents(
 export function liveSnapshotText(
   stream: Readonly<{ text: string }>,
   jsonMode: boolean,
-  decodeJson: (text: string) => string,
+  decodeJson: (text: string, mode?: 'chat') => string,
+  question = '',
 ): () => string {
-  if (!jsonMode) return () => stream.text
   let decoded: string | undefined
-  return () => decoded ??= decodeJson(stream.text)
+  return () => decoded ??= jsonMode ? decodeJson(stream.text) : assistantChatText(stream.text, question, decodeJson)
 }

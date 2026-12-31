@@ -831,6 +831,9 @@ test('U3 同一个带 $self 的 spec：纯路径与索引路径结果相等', ()
   assertSameHits({ where: { tag: '$self' } }, blocks, { selfId: host.id })
   assertSameHits({ where: dayPath('$self') }, blocks, { selfId: j.id })
   assertSameHits({ where: { ref: '$self' } }, blocks, { selfId: j.id })
+  const objectRef = { where: { any: [{ ref: { to: '$self' } }] } }
+  assert.deepEqual(runQuery(objectRef, { blocks, selfId: j.id }).map((h) => h.blockId), ['r1'])
+  assertSameHits(objectRef, blocks, { selfId: j.id })
 })
 
 test('U4 selfId 缺省 ＋ spec 含 $self ⇒ 空结果（不退回全库）', () => {

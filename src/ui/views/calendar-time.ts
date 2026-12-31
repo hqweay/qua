@@ -21,7 +21,7 @@ export interface CalendarTimeValue {
 export interface CalendarTimeDeps {
   value: CalendarTimeValue
   fields: readonly { id: string; label: string; kind?: string; names?: readonly string[] }[]
-  apply: (next: CalendarTimeValue) => void
+  apply: (next: CalendarTimeValue, dirpickKey?: string) => void
   /** 日期列是开放目录（用户定义的 date 字段会变长）：走可搜索目录，不走原生下拉 */
   openDirMenu: OpenDirMenu
 }
@@ -38,6 +38,7 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'ui-btn vopt-seg-btn'
+    b.dataset.focusKey = `calendar-mode-${value}`
     // 分段恒带可见文字（与面板其余分段同一副形状）：粒度是四个有名字的决定，
     // 图标画不出周期长短——四格同图标时全部信息只剩 hover tip，等于让用户逐格悬停猜。
     // 文字在场后 tip 不再带新信息，一并去掉；图标也不留，四格共用一枚＝纯装饰。
@@ -72,7 +73,7 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
         title: t('ui.calendar.start'),
         current: deps.value.dateBy,
         options,
-        onPick: (id) => deps.apply({ dateBy: id, endBy: deps.value.endBy, pointBy: deps.value.pointBy, mode }),
+        onPick: (id) => deps.apply({ dateBy: id, endBy: deps.value.endBy, pointBy: deps.value.pointBy, mode }, btn.dataset.dirpickKey),
       })
     },
   })
@@ -97,7 +98,7 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
             endBy: id === '' ? undefined : id,
             pointBy: deps.value.pointBy,
             mode,
-          })
+          }, btn.dataset.dirpickKey)
         },
       })
     },
@@ -122,7 +123,7 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
             endBy: deps.value.endBy,
             pointBy: id === '' ? undefined : id,
             mode,
-          })
+          }, btn.dataset.dirpickKey)
         },
       })
     },

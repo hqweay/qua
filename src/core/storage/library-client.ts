@@ -172,6 +172,8 @@ export interface CandidateLoadStep {
    * 渲染层直接合并它，不再跑第二套 matcher；缺省＝走本地的候选 + matcher 路径。
    */
   hits?: readonly QueryHit[]
+  /** 有序查询完成扫描后才知道应用上限后的总数。 */
+  total?: number
   /**
    * 这次取到／取过的**候选 id**（窗口是各页的并集）。
    *
@@ -185,6 +187,7 @@ export interface CandidateLoadStep {
 export interface QueryPageHitReply {
   hits: readonly QueryHit[]
   next: string | null
+  total?: number
 }
 
 /** 一次「补一窗候选」的请求（视图自己存游标，滚一次推进一次） */

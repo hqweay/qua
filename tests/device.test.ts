@@ -24,6 +24,7 @@ import {
   type LibrarySettingsPort,
   type Prefs,
 } from '../src/core/infra/workspace.ts'
+import { subjectRelationOrderKey } from '../src/core/storage/prefs.ts'
 import { installMemoryLocalStorage, peekMemoryLocalStorage, resetMemoryLocalStorage } from './storage/test-local-storage.ts'
 
 installMemoryLocalStorage()
@@ -154,6 +155,21 @@ test('device: 派生栏的看法是设备状态：坏键/坏值丢掉，允许�
   })
   assert.deepEqual(normalizePrefs({ mountViews: ['nope'] as unknown as Prefs['mountViews'] }).mountViews, {}, '不是对象 ⇒ 空')
   assert.deepEqual(normalizePrefs(undefined).mountViews, {}, '缺字段 ⇒ 空')
+})
+
+test('标题关系顺序按库、方向与标题分开，只保留有意义的排序，逐格去重保序', () => {
+  assert.deepEqual(normalizePrefs(undefined).subjectRelationOrders, {})
+  const prefs = normalizePrefs({
+    subjectRelationOrders: {
+      'lib:parents:a': ['p2', '', 'p1', 'p2', 3],
+      ':children:a': ['c2', 'c1'],
+      'lib:parents:': ['p1', 'p2'],
+      'lib:other:a': ['p1', 'p2'],
+      'lib:children:b': ['c1', 'c1'],
+      'lib:parents:b': 'bad',
+    } as unknown as Prefs['subjectRelationOrders'],
+  })
+  assert.deepEqual(prefs.subjectRelationOrders, { 'lib:parents:a': ['p2', 'p1'], ':children:a': ['c2', 'c1'] })
 })
 
 test('device: 目录排序偏好是面闭集、值两档；default 不落盘', () => {
@@ -1135,6 +1151,35 @@ test('device: AI 配方坏项与旧形状丢掉；菜单配方只收非空串', 
   assert.deepEqual(p.aiRecipes, [recipe], '旧形状（scene/kind）整条作废，不让图标配方按步骤跑')
   assert.deepEqual(p.aiMenuRecipes, ['builtin/organize', 'custom/ok'], '去重并丢掉空/非字符串')
   assert.equal(normalizePrefs({}).aiMenuRecipes, undefined, '缺省＝交给消费方用两条内置')
+})
+
+test('标题关系排序只存本机，跨库同名块、同块两侧和不同标题在并发保存后均能恢复', async () => {
+  const key = freshKey()
+  const lib = fakeLibrary()
+  const open = () => createDeviceStore(createLocalStorageAdapter(key), lib.port)
+  const a = open()
+  const b = open()
+  const [left, right] = await Promise.all([a.load(), b.load()])
+  const upper = subjectRelationOrderKey('lib', 'a', 'parents')
+  const lower = subjectRelationOrderKey('lib', 'a', 'children')
+  const other = subjectRelationOrderKey('lib', 'b', 'parents')
+  const anotherLibrary = subjectRelationOrderKey('lib2', 'a', 'parents')
+  left.prefs.subjectRelationOrders[upper] = ['p2', 'p1']
+  left.prefs.subjectRelationOrders[other] = ['p1', 'p2']
+  right.prefs.subjectRelationOrders[lower] = ['c2', 'c1']
+  right.prefs.subjectRelationOrders[anotherLibrary] = ['p1', 'p2']
+  const saved = await Promise.all([a.save(left), b.save(right)])
+  assert.ok(saved.every(result => result.ok))
+  assert.equal('subjectRelationOrders' in JSON.parse(lib.map.get(LIBRARY_STATE_KEY)!), false)
+  const reopened = await open().load()
+  assert.deepEqual(reopened.prefs.subjectRelationOrders, {
+    'lib:parents:a': ['p2', 'p1'], 'lib:parents:b': ['p1', 'p2'],
+    'lib:children:a': ['c2', 'c1'], 'lib2:parents:a': ['p1', 'p2'],
+  })
+  delete left.prefs.subjectRelationOrders[upper]
+  assert.equal((await a.save(left)).ok, true)
+  delete reopened.prefs.subjectRelationOrders[upper]
+  assert.deepEqual((await open().load()).prefs.subjectRelationOrders, reopened.prefs.subjectRelationOrders)
 })
 
 test('设备跨窗：改语言和退出不抹掉另一窗的会话或模型设置，明确清空后也不复活', async () => {

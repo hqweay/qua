@@ -41,27 +41,36 @@ export interface ViewTabsDeps {
   openBlock: (blockId: string, place?: OpenAction) => void
 }
 
+let nextPanel = 0
+
 export class ViewTabs {
-  /** 引用解析用（呈现摘要现算名字）：页签名与形状签名共用这一只箭头 */
   private readonly kbFind: FindBlock
-  readonly root: HTMLElement
+  readonly root = document.createElement('section')
   private readonly deps: ViewTabsDeps
-  /** 页签的形状签名（块 id ＋ 名字）：变了才重建切换条；正文变化不碰它 */
-  private shape = ''
-  /** 成员的 id 签名：新建／删除／**换了一块**都算变了（重建搬身体编辑器 ⇒ 不能跟打字节奏走） */
   private memberIds = ''
-  /** 激活页（视图实例状态：不进 KB、不跨表面同步） */
+  /** 激活页是视图实例状态，不进 KB、不跨表面同步。 */
   private active = ''
   private component: EditableBlock | null = null
-  /** 切换条与身体的宿主（整片重画只重建条，身体编辑器一直活着） */
-  private strip: HTMLElement | null = null
-  private body: HTMLElement | null = null
+  private readonly strip = document.createElement('div')
+  private readonly body = document.createElement('div')
 
   constructor(deps: ViewTabsDeps) {
     this.deps = deps
     this.kbFind = (id) => deps.store.find(id)
-    this.root = document.createElement('section')
     this.root.className = 'vtabs-view'
+    this.strip.className = 'vtabs'
+    this.strip.setAttribute('role', 'tablist')
+    this.strip.addEventListener('keydown', (e) => this.onTabKey(e))
+    this.strip.addEventListener('wheel', (e) => {
+      if (this.root.dataset.direction !== 'horizontal' || e.deltaX || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+      const before = this.strip.scrollLeft
+      this.strip.scrollLeft += e.deltaY
+      if (this.strip.scrollLeft !== before) e.preventDefault()
+    })
+    this.body.className = 'vtabs-body'
+    this.body.id = `vtabs-panel-${++nextPanel}`
+    this.body.setAttribute('role', 'tabpanel')
+    this.root.append(this.strip, this.body)
   }
 
   dispose(): void {
@@ -75,73 +84,56 @@ export class ViewTabs {
 
   render(): void {
     const groups = this.deps.tabs()
-    const view = this.deps.view()
-    const direction = view?.tabs?.direction === 'vertical' ? 'vertical' : 'horizontal'
+    const direction = this.deps.view()?.tabs?.direction === 'vertical' ? 'vertical' : 'horizontal'
     this.root.dataset.direction = direction
-    this.memberIds = groups.map((g) => g.block.id).join('|')
-
-    const nextShape = groups.map((g) => `${g.block.id}:${blockLabel(g.block, this.kbFind)}`).join('|')
-    if (nextShape !== this.shape || !this.strip || !this.body) {
-      this.shape = nextShape
-      this.renderStrip(groups)
+    this.strip.setAttribute('aria-orientation', direction)
+    const ids = groups.map((g) => g.block.id).join('|')
+    if (ids !== this.memberIds) {
+      this.memberIds = ids
+      this.strip.replaceChildren(...groups.map((g) => this.tab(g)))
+    } else {
+      groups.forEach((g, i) => this.label(this.strip.children[i] as HTMLElement, g))
     }
     this.paint(groups)
   }
 
-  /**
-   * 逐块通知（`ids` 是被动过的那几个块）的入口，两件事分开做：
-   *
-   * · **成员数变了**（新建/删除一行）⇒ 重建切换条；
-   * · **已有页签的内容变了**（首行就是页签的名字，改正文＝改名）⇒ **就地改文案**。
-   *   重建会搬动身体编辑器的 DOM（丢焦点、断输入），所以改名绝不走整条重建——
-   *   逐键 patch 一个 span 的 textContent 就够。
-   */
+  /** 改正文也会改页签名，就地更新，避免在输入中搬动编辑器。 */
   sync(ids?: readonly string[]): void {
     const groups = this.deps.tabs()
-    // 成员签名用 **id 序**不用数量：数量守不住「删一块＋原地补一块」这类替换形
-    // （数量没变、名单变了）——旧签名会漏掉重建，页签条顶着旧样子
     if (groups.map((g) => g.block.id).join('|') !== this.memberIds) {
       this.render()
       return
     }
-    if (!ids || ids.length === 0 || !this.strip) return
-    let relabelled = false
-    for (const id of ids) {
-      const tab = this.strip.querySelector(`.vtab[data-group-key="${CSS.escape(id)}"]`)
-      if (!tab) continue
-      const g = groups.find((x) => x.block.id === id)
-      if (!g) continue
-      const name = tab.querySelector('.vtab-name')
-      if (name) name.textContent = blockLabel(g.block, this.kbFind)
-      const count = tab.querySelector('.vtab-count')
-      if (count) count.textContent = String(g.records.length)
-      relabelled = true
-    }
-    // shape 里的名字位已经就地改过：不同步它，下次 render 会拿陈旧签名误判「要整条重建」
-    if (relabelled) {
-      this.shape = groups.map((g) => `${g.block.id}:${blockLabel(g.block, this.kbFind)}`).join('|')
-    }
+    if (!ids?.length) return
+    const changed = new Set(ids)
+    groups.forEach((g, i) => {
+      if (changed.has(g.block.id)) this.label(this.strip.children[i] as HTMLElement, g)
+    })
   }
 
-  /** 重建切换条（结构与改名走这里；编辑器与身体不动） */
-  private renderStrip(groups: readonly StructureGroup[]): void {
-    this.root.replaceChildren()
-    const strip = document.createElement('div')
-    strip.className = 'vtabs'
-    strip.setAttribute('role', 'tablist')
-    strip.setAttribute(
-      'aria-orientation',
-      this.root.dataset.direction === 'vertical' ? 'vertical' : 'horizontal',
-    )
-    for (const g of groups) {
-      strip.appendChild(this.tab(g))
+  private label(tab: HTMLElement, group: StructureGroup): void {
+    const name = blockLabel(group.block, this.kbFind)
+    tab.querySelector('.vtab-name')!.textContent = name
+    tab.querySelector('.vtab-count')!.textContent = String(group.records.length)
+    tab.dataset.tip = `${name}\n${t('ui.cards.openGroupHint')}`
+  }
+
+  private onTabKey(e: KeyboardEvent): void {
+    const tab = e.target
+    if (!(tab instanceof HTMLButtonElement) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return
+    const vertical = this.root.dataset.direction === 'vertical'
+    let next: Element | null
+    if (e.key === 'Home') next = this.strip.firstElementChild
+    else if (e.key === 'End') next = this.strip.lastElementChild
+    else if (e.key === (vertical ? 'ArrowDown' : 'ArrowRight')) next = tab.nextElementSibling ?? this.strip.firstElementChild
+    else if (e.key === (vertical ? 'ArrowUp' : 'ArrowLeft')) next = tab.previousElementSibling ?? this.strip.lastElementChild
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+    if (next instanceof HTMLButtonElement) {
+      next.focus()
+      next.click()
     }
-    const body = document.createElement('div')
-    body.className = 'vtabs-body'
-    this.strip = strip
-    this.body = body
-    this.root.append(strip, body)
-    if (this.component) body.appendChild(this.component.root)
   }
 
   private tab(g: StructureGroup): HTMLElement {
@@ -149,23 +141,24 @@ export class ViewTabs {
     tab.type = 'button'
     tab.className = 'vtab'
     tab.dataset.groupKey = g.block.id
-    if (g.block.id === this.active) tab.dataset.active = '1'
+    tab.id = `${this.body.id}-${g.block.id}`
     tab.setAttribute('role', 'tab')
-    tab.setAttribute('aria-selected', g.block.id === this.active ? 'true' : 'false')
+    tab.setAttribute('aria-controls', this.body.id)
     const name = document.createElement('span')
     name.className = 'vtab-name ui-ellipsis'
-    name.textContent = blockLabel(g.block, this.kbFind)
     const count = document.createElement('span')
     count.className = 'vtab-count'
-    count.textContent = String(g.records.length)
     tab.append(name, count)
+    this.label(tab, g)
     tab.addEventListener('click', () => {
+      const rail = this.strip.getBoundingClientRect()
+      const item = tab.getBoundingClientRect()
+      if (item.left < rail.left) this.strip.scrollLeft -= rail.left - item.left
+      else if (item.right > rail.right) this.strip.scrollLeft += item.right - rail.right
       if (this.active === g.block.id) return
       this.active = g.block.id
       this.paint(this.deps.tabs())
     })
-    // 组有身份：双击打开那一块（单击是切换，不抢走）
-    tab.dataset.tip = t('ui.cards.openGroupHint')
     tab.addEventListener('dblclick', (e) => {
       e.preventDefault()
       this.deps.openBlock(g.block.id, openActionOf(e))
@@ -173,52 +166,27 @@ export class ViewTabs {
     return tab
   }
 
-  /**
-   * 画激活页：无页 ⇒ 空态；有页 ⇒ 页签条高亮 ＋ 身体重挂 roots。
-   *
-   * 身体那台编辑器**跨页签复用**（换页签只换 roots，不重建实例）——
-   * 重建会把撤销栈与选区一起丢掉，换页签又不是换视图。
-   */
   private paint(groups: readonly StructureGroup[]): void {
-    for (const el of Array.from(this.strip?.children ?? [])) {
-      const on = el.getAttribute('data-group-key') === this.activeTab(groups)
+    const active = groups.find((g) => g.block.id === this.active) ?? groups[0]
+    this.active = active?.block.id ?? ''
+    for (const el of this.strip.children) {
+      const on = el.getAttribute('data-group-key') === this.active
       if (on) el.setAttribute('data-active', '1')
       else el.removeAttribute('data-active')
       el.setAttribute('aria-selected', on ? 'true' : 'false')
+      el.setAttribute('tabindex', on ? '0' : '-1')
     }
-    const activeId = this.activeTab(groups)
-    if (activeId === '') {
-      if (this.body && !this.body.querySelector('.view-note')) {
-        this.body.replaceChildren(viewNote(t('ui.tabs.empty')))
-      }
+    if (!active) {
+      this.body.removeAttribute('aria-labelledby')
+      if (!this.body.querySelector('.view-note')) this.body.replaceChildren(viewNote(t('ui.tabs.empty'), t('ui.tabs.emptyHint')))
       return
     }
-    const block = this.deps.store.find(activeId)
-    if (!block) return
-    this.paintEditor(block)
-  }
-
-  /** 激活页：记住的那页还在就用它；不在（删除／首帧）回落第一页 */
-  private activeTab(groups: readonly StructureGroup[]): string {
-    const remembered = groups.find((g) => g.block.id === this.active)
-    const active = remembered ?? groups[0]
-    this.active = active?.block.id ?? ''
-    return this.active
+    this.body.setAttribute('aria-labelledby', `${this.body.id}-${this.active}`)
+    const block = this.deps.store.find(this.active)
+    if (block) this.paintEditor(block)
   }
 
   private paintEditor(block: Block): void {
-    const body = this.body
-    if (!body) return
-    const component = this.component
-    if (component) {
-      const ed = component.ed
-      if (ed) {
-        // 页签身体画的是这一块自己的默认看法：显示白名单跟着走（`loadPage` 整份换 doc）
-        const displayProps = ownerDataOfBlock(block).defaultDisplayProps
-        ed.loadPage({ roots: [block], folded: ed.doc.folded, ...(displayProps !== undefined ? { displayProps } : {}) })
-        return
-      }
-    }
     if (!this.component) {
       const host = document.createElement('div')
       host.className = 'vtabs-editor'
@@ -246,12 +214,12 @@ export class ViewTabs {
         onFocus: (editor) => this.deps.onFocus(editor),
       })
       this.component.ensureEditor()
-      body.replaceChildren(this.component.root)
     }
+    if (this.component.root.parentNode !== this.body) this.body.replaceChildren(this.component.root)
     const ed = this.component.ed
     if (ed) {
       const displayProps = ownerDataOfBlock(block).defaultDisplayProps
-      ed.loadPage({ roots: [block], folded: {}, ...(displayProps !== undefined ? { displayProps } : {}) })
+      ed.loadPage({ roots: [block], folded: ed.doc.folded, ...(displayProps !== undefined ? { displayProps } : {}) })
     }
   }
 }

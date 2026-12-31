@@ -70,11 +70,28 @@ export type ForestWalker = typeof walkForest
  * ⚠️ `includeDeleted` 走一遍而不是走两遍：被删子树里的块只为了回答「这个 ref 解析得到吗」，
  *    它们不进任何读结果。
  */
-export function buildAdjacency(forest: readonly Block[], walk: ForestWalker = walkForest): Adjacency {
+export function buildAdjacency(forest: readonly Block[], walk: ForestWalker | 'listed' = walkForest): Adjacency {
   const blocks: Block[] = []
   const byId = new Map<string, Block>()
   const present = new Set<string>()
   const kids = new Map<string, string[]>()
+  const add = (b: Block): void => {
+    blocks.push(b)
+    byId.set(b.id, b)
+    for (const parentId of parentIdsOf(b)) {
+      const list = kids.get(parentId)
+      if (list) list.push(b.id)
+      else kids.set(parentId, [b.id])
+    }
+  }
+  // 已按露面索引的活块是先序平表。再走 children 会重复嵌套页，并把正文带回目录。
+  if (walk === 'listed') {
+    for (const block of forest) {
+      present.add(block.id)
+      add(block)
+    }
+    return { blocks, byId, kids, present }
+  }
   const dead = new Set<string>()
   walk(
     forest,
@@ -85,13 +102,7 @@ export function buildAdjacency(forest: readonly Block[], walk: ForestWalker = wa
         dead.add(b.id)
         return
       }
-      blocks.push(b)
-      byId.set(b.id, b)
-      for (const parentId of parentIdsOf(b)) {
-        const list = kids.get(parentId)
-        if (list) list.push(b.id)
-        else kids.set(parentId, [b.id])
-      }
+      add(b)
     },
     { includeDeleted: true },
   )

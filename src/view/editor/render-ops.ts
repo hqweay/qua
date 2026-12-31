@@ -22,9 +22,12 @@ import {
   hasAnyFieldOf,
   hasLiveChildren,
   bodyVisible,
+  journalDate,
   journalDateLabel,
+  shiftJournalDate,
   locate,
   relationsTo,
+  locateOf,
   noteSourceCellsOf,
   refSourcesOf,
   statusIconOf,
@@ -36,6 +39,8 @@ import {
   blockLabel,
   primaryAliasOf,
   tagIdsOf,
+  mergeTagOrder,
+  resolveTagIds,
   makeDyeResolver,
   resolveRef,
   resolveEmbed,
@@ -70,7 +75,7 @@ import { type GroupHead } from '../../core/model/model.ts'
 import { linePlaceholderOf, nameRowHidden } from '../../core/relations/ref.ts'
 import { assetNameKindOf } from '../asset-views.ts'
 import { isEmptyContent, plainText } from '../../core/model/runs.ts'
-import { renderIcon } from '../icons.ts'
+import { createIcon, renderIcon } from '../icons.ts'
 import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
 import type { PortBox } from '../scroll-port.ts'
@@ -93,9 +98,10 @@ import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
 import { makeCardBadgeEl, syncCardChip } from './card-badge.ts'
 import { numberClozes } from './card-ops.ts'
 import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, inlineDescription, isReadonlyBlock, makeBlockEl, makeCaretAnchor, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
+import { subjectRelationKey, subjectRelationsOf, syncSubjectRelations } from './subject-relations.ts'
 import { applyTagChipColor, makeRunEl } from './run-dom.ts'
 import { refreshMarkerIdentity } from './marker.ts'
-import { rowTagsEl, rowTxEl } from './row-dom.ts'
+import { rowFlowEl, rowTagsEl, rowTxEl } from './row-dom.ts'
 import { coverRowHeightOf, previewCoverImageIn, type CoverDomHooks } from './cover-dom.ts'
 import { coverDisplayForView } from './cover-preview.ts'
 import { spanAt, offsetAtPoint, rangeAtSpan, paintHits, clearHits } from './hit-paint.ts'
@@ -105,7 +111,7 @@ import { plateRows } from './row-plate.ts'
 import type { BlockEditor } from './editor.ts'
 import { entriesOf } from '../../core/sync/conflicts.ts'
 import { KeyedNodes, syncChildren } from '../reconcile.ts'
-import { tagHasFields, tagChipColor, tagChipIcon, makeTaggedChip, wireTagChipDrag } from './field-affordance.ts'
+import { tagHasFields, tagChipColor, tagChipIcon, makeTaggedChip, withTagActions, wireTagChipDrag } from './field-affordance.ts'
 
 /**
  * **行上「有/没有就得换一种结构」的件**：锚点旧行换回时的壳判据。
@@ -142,6 +148,29 @@ function markJournalSec(sec: HTMLElement, head: Node | undefined): void {
   const role = head instanceof HTMLElement && head.dataset.depth === '0' ? (head.dataset.role ?? '') : ''
   if (role.split(' ').includes('journal')) sec.dataset.journal = '1'
   else delete sec.dataset.journal
+}
+
+function addJournalArrows(head: HTMLElement, tx: HTMLElement, date: string): void {
+  const arrow = (step: -1 | 1): HTMLButtonElement => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'ui-btn journal-step'
+    button.name = step < 0 ? 'journal-prev' : 'journal-next'
+    button.contentEditable = 'false'
+    const target = shiftJournalDate(date, step)
+    if (target) button.dataset.journalTarget = target
+    else button.disabled = true
+    const label = t(step < 0 ? 'cmd.journal.prev' : 'cmd.journal.next')
+    button.dataset.tip = target ? `${label} · ${target}` : label
+    button.setAttribute('aria-label', button.dataset.tip)
+    button.appendChild(createIcon(step < 0 ? 'arrow-left' : 'arrow-right', 'md'))
+    return button
+  }
+  head.classList.add('journal-title')
+  head.querySelector<HTMLElement>(':scope > .left')?.prepend(arrow(-1))
+  const title = rowFlowEl(head) ?? tx
+  tx.classList.add('ui-ellipsis')
+  title.after(arrow(1))
 }
 
 /** 离屏预量一批最多占多久、最多几行 */
@@ -266,11 +295,13 @@ export class RenderOps {
     const ids = tagIdsOf(block)
     if (ids.length === 0) return ''
     const find = (id: string) => this.ed.store.find(id)
-    return ids.map((id) => {
+    const actions = this.ed.events.tagActions?.forBlock(block)
+    const key = ids.map((id) => {
       const tag = find(id)
       if (!tag) return id
       return `${id}:${blockLabel(tag, find)}:${tagHasFields(tag) ? 1 : 0}:${tagChipColor(tag) ?? ''}:${tagChipIcon(tag) ?? ''}`
     }).join('|')
+    return actions?.length ? key + JSON.stringify(actions) : key
   }
 
   /**
@@ -324,6 +355,45 @@ export class RenderOps {
     return foldStateOf(this.ed.doc)[r.block.id] === true
   }
 
+  private subjectLinks(block: Block) {
+    const { store, events } = this.ed
+    const incoming = relationsTo(store.index, block.id)
+    // 工作集里已装载的块以活索引为准，避免持久层旧边让刚摘的归属复活。
+    const unloaded = store.partial
+      ? this.ed.badgeSourcesOf(block.id).filter((e) => e.kind === 'belongsTo' && !store.isLoaded(e.from))
+      : []
+    return subjectRelationsOf(
+      block, (id) => store.find(id), unloaded.length ? [...incoming, ...unloaded] : incoming,
+      events.subjectRelationOrder, (id) => locateOf(store.index, id)?.ranks,
+      store.partial ? (id) => !store.isLoaded(id) : undefined,
+    )
+  }
+
+  refreshSubjectRelations(id: string, row = this.ed.blockEl(id)): void {
+    if (!row?.dataset.subjectRoot || !row.dataset.alias) return
+    const { store } = this.ed
+    const block = store.find(id)
+    if (!block) return
+    const refresh = () => this.refreshSubjectRelations(id)
+    const changed = syncSubjectRelations(row, this.subjectLinks(block), {
+      find: (target) => store.find(target),
+      refresh,
+      load: (missing) => {
+        const pending = missing.filter((key) => !store.isLoaded(key))
+        if (pending.length) store.ensureBlockLoaded(pending, () => {
+          if (row.isConnected && pending.some((key) => store.isLoaded(key))) refresh()
+        })
+      },
+      reorder: (side, order) => {
+        const current = this.subjectLinks(block)?.[side]
+        if (!current) return
+        const next = mergeTagOrder(current, order)
+        if (next && next.some((key, i) => key !== current[i])) this.ed.reorderSubjectRelations(id, side, next)
+      },
+    })
+    if (changed && row.isConnected && this.ed.virtualize) this.remeasureRow(id)
+  }
+
   private rowKey(r: VisibleRow): string {
     const id = r.block.id
     const doc = this.ed.doc
@@ -348,7 +418,8 @@ export class RenderOps {
       this.quoteTails.has(id) ? 1 : 0,
       // `data-tail-row` 不进 key：它只是行的可覆写属性，`syncTailRowAttr` 就地改；
       // 放进 key 会让「在新尾块后面建一块」把旧尾块整行重建（`.sec-mount` 也被搬走）。
-      this.isSubjectRoot(r) ? 1 : 0,
+      this.isSubjectRoot(r) ? subjectRelationKey(this.subjectLinks(r.block), (id) => this.ed.store.find(id), this.ed.blockEl(id)) : '',
+      this.isSingleJournal(r) ? 1 : 0,
       this.mirrorAliasCompact(r) ? 1 : 0,
       this.ed.mirrorIsland && r.depth === 0 ? 1 : 0,
       folded ? 1 : 0,
@@ -513,7 +584,7 @@ export class RenderOps {
      * ⚠️ 建表是 **O(N) 一次性**（估算需要每行的块下行行数 ⇒ 整批 `belowOf`），
      *    但从此**不在换窗路径上**：滚动只做前缀和查询与窗口内实测的点更新。
      */
-    const below = this.belowOf(rows.map((r) => r.block))
+    const below = this.belowOf(rows.map((r) => r.block), this.deriveOf())
     const sectionGaps: JournalSectionGaps =
       layout === 'column' ? journalSectionGaps(rows) : { ids: new Set(), hasRoot: false }
     const pos = new Map(rows.map((r, i) => [r.block.id, i]))
@@ -1263,7 +1334,7 @@ export class RenderOps {
       hi.mountsAllowed === mountsAllowedFor(this.ed.doc.roots) &&
       hi.shells.length === 0
     ) {
-      const below = this.belowOf(added.map((r) => r.block))
+      const below = this.belowOf(added.map((r) => r.block), this.deriveOf())
       const addedGaps =
         this.ed.layout === 'column' ? appendJournalSectionGaps(hi.sectionGaps, added) : new Set<string>()
       const addedTails = sectionTailByRoot(added)
@@ -1458,6 +1529,7 @@ export class RenderOps {
     const tagsA = rowTagsEl(a)?.innerHTML ?? ''
     const tagsB = rowTagsEl(b)?.innerHTML ?? ''
     if (tagsA !== tagsB) return false
+    if (a.dataset.subjectRoot && a.querySelector(':scope > .blk-belongs')?.innerHTML !== b.querySelector(':scope > .blk-belongs')?.innerHTML) return false
     return true
   }
 
@@ -1826,14 +1898,20 @@ export class RenderOps {
     const head = document.createElement('div')
     head.className = 'blk'
     head.dataset.depth = '0'
+    head.style.setProperty('--depth', '0')
     head.dataset.role = 'journal'
+    const left = document.createElement('span')
+    left.className = 'left'
+    left.contentEditable = 'false'
+    left.appendChild(createIcon('calendar', 'md'))
     const headTx = document.createElement('span')
     headTx.className = 'tx'
     headTx.contentEditable = 'false'
     headTx.dataset.readonly = '1'
     headTx.dataset.ph = journalDateLabel(col.date)
     headTx.dataset.phReadonly = '1'
-    head.appendChild(headTx)
+    head.append(left, headTx)
+    if (col.kind === 'day' || col.kind === 'trash') addJournalArrows(head, headTx, col.date)
     const write = document.createElement('div')
     write.className = 'blk shell-row'
     write.dataset.depth = '1'
@@ -1891,7 +1969,7 @@ export class RenderOps {
    * 而那种偏差不报错，只在滚到底部时露出来。大纲有块标，归 gutter 的属性由
    * gutter 画，所以这里**不** `includeGutter`（并进块下行会画两遍）。
    */
-  private belowOf(blocks: readonly Block[], derive?: RowDerive): Map<string, BelowFields> {
+  private belowOf(blocks: readonly Block[], derive: RowDerive): Map<string, BelowFields> {
     const allowed = displayRowPropIds(this.ed.doc.displayProps)
     // 父块查询走索引表（O(1)/行），整批不再有额外遍历
     const parentOf = (id: string) => this.parentOfRow(id)
@@ -2075,6 +2153,7 @@ export class RenderOps {
       if (aliasName.textContent !== name) aliasName.textContent = name
       const tip = t('ui.alias.fullName', { name: primaryAliasOf(block) })
       if (aliasName.dataset.tip !== tip) aliasName.dataset.tip = tip
+      if (el.dataset.subjectRoot) this.refreshSubjectRelations(block.id, el)
     }
     // 显式标签脸/色是块标的输入；活动行不能靠整行重画来补回来。
     const marker = el.querySelector<HTMLElement>(':scope > .left > .marker')
@@ -2092,18 +2171,16 @@ export class RenderOps {
       else delete el.dataset.markerQuiet
     }
     // 标签槽：有则逐枚更新（保留 chip 节点与拖拽监听），无而有则补挂
-    const tagIds = [...tagIdsOf(block)].filter((tagId) => find(tagId))
+    const tags = resolveTagIds(block, { get: find })
     const oldTags = rowTagsEl(el)
     if (oldTags) {
       const byId = new Map<string, HTMLElement>()
       for (const chip of oldTags.querySelectorAll<HTMLElement>(':scope > .tag-chip[data-tag-id]')) {
-        const tid = chip.dataset.tagId ?? ''
-        if (!tagIds.includes(tid)) chip.remove()
-        else byId.set(tid, chip)
+        byId.set(chip.dataset.tagId!, chip)
       }
       const ordered: HTMLElement[] = []
-      for (const tid of tagIds) {
-        const tag = find(tid)!
+      for (const tag of tags) {
+        const tid = tag.id
         const name = blockLabel(tag, find)
         let chip = byId.get(tid)
         if (!chip) {
@@ -2115,10 +2192,10 @@ export class RenderOps {
         applyTagChipColor(chip, tagChipColor(tag))
         ordered.push(chip)
       }
-      syncChildren(oldTags, ordered)
+      syncChildren(oldTags, withTagActions(block, ordered, this.ed.events.tagActions))
       if (ordered.length === 0) oldTags.remove()
-    } else if (tagIds.length > 0) {
-      const fresh = makeTagsEl(block, find, (ordered) => this.ed.reorderTags(block.id, ordered))
+    } else if (tags.length > 0) {
+      const fresh = makeTagsEl(block, find, (ordered) => this.ed.reorderTags(block.id, ordered), this.ed.events.tagActions)
       if (fresh) {
         const flow = el.querySelector<HTMLElement>(':scope > .blk-flow')
         if (flow) {
@@ -2983,6 +3060,7 @@ export class RenderOps {
         onReorderTags: (blockId, orderedIds) => {
           void this.ed.reorderTags(blockId, orderedIds)
         },
+        tagActions: this.ed.events.tagActions,
         // 只有装载根会带上下文：子行的位置已经由缩进表达。装载声明 paths=false 时只关这一格的显示
         context: r.depth === 0 && this.ed.doc.paths !== false ? this.ed.doc.contexts?.get(r.block.id) : undefined,
         // 来源说明与面包屑同一格：都在说明「这一行为什么在这一屏里」
@@ -3063,6 +3141,11 @@ export class RenderOps {
         ...(subjectRoot && cover ? { subjectRoot: true, cover } : {}),
       },
     )
+    if (subjectRoot) this.refreshSubjectRelations(r.block.id, el)
+    if (this.isSingleJournal(r)) {
+      const tx = rowTxEl(el)
+      if (tx) addJournalArrows(el, tx, journalDate(r.block))
+    }
     if (trackMounted) this.mounted.add(r.block.id)
     /**
      * 引述组尾：同一组里只有最后一行带它（表由 `quoteTailIds` 对全量可见行算）。
@@ -3371,6 +3454,10 @@ export class RenderOps {
     return id === focusRootOf(this.ed.doc.roots)
   }
 
+  private isSingleJournal(r: VisibleRow): boolean {
+    return this.ed.focusSurface && r.depth === 0 && isJournalBlock(r.block) && !this.ed.isJournalFeed?.()
+  }
+
   /** 这一行是不是主编辑面的单主体屏根行（封面/大标题/估高共用这一份判据；日记日期根不走这一套） */
   private isSubjectRoot(r: VisibleRow): boolean {
     return this.ed.focusSurface && r.depth === 0 && this.subjectRootRow(r.block.id) && !isJournalBlock(r.block)
@@ -3484,6 +3571,7 @@ export class RenderOps {
       this.subjectCoverHeight(r),
       // 单主体屏根行：大标题行高与冗余正文行的隐藏（与渲染层 rootDescriptionHidden 同源）
       this.isSubjectRoot(r),
+      this.isSubjectRoot(r) && this.subjectLinks(r.block) !== null,
       ),
     )
     return height + (sectionGap ? JOURNAL_SECTION_GAP_H : 0) + mountExtra + rowExtra

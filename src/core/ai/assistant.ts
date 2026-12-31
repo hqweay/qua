@@ -365,6 +365,7 @@ function promptReferences(
 }
 
 const TABLE_FORMAT = 'Use unfenced Markdown pipe tables, one row per line.'
+const NOTES_WITHOUT_SEARCH = 'When asked to check notes, say the wider library was not searched. Briefly report only what the supplied material supports or lacks. Do not substitute general knowledge.'
 
 export function assistantInput(
   sources: readonly AssistantSource[],
@@ -412,7 +413,8 @@ export function assistantInput(
     'Reply with JSON only: {"answer":"...","citations":[{"ref":"1","quote":"short exact excerpt"}]}. Put the complete user-facing answer, in the user\'s language with Markdown when useful, in "answer".',
     TABLE_FORMAT,
     'Use the provided sources when relevant and back note-derived factual claims with citations. ref must be one of the provided source refs; quote must be a short exact substring of that source text (for structured note sources, of one node text field). Never invent a ref or quote, and never use URLs as refs. citations may be empty when the answer has no source-backed claims.',
-    'Sources may be incomplete or contain only titles/names. Do not refuse or restrict yourself to the sources: if they lack details the user asked for, say plainly what is missing from the notes, then still answer helpfully from general knowledge when you can, and distinguish general knowledge from what the notes state.',
+    NOTES_WITHOUT_SEARCH,
+    'For other questions, sources may be incomplete or contain only titles/names. Do not refuse solely because details are missing. Say what is missing, answer helpfully when you can, and distinguish general knowledge from what the notes state.',
     ...(subagentResults?.length ? [subagentResultsPromptLine()] : []),
   ].join(' ')
   const user = JSON.stringify({
@@ -514,10 +516,10 @@ export function assistantChatInput(
       : tools.proposal === true
         ? 'Current permission requires user approval: MCP write calls are staged as one proposal for this run and not applied until the user reviews and approves them at the end. Your later reads/writes see staged changes; report proposed changes as awaiting approval, not applied.'
         : 'Current permission is Full access: allowed MCP write tool calls execute directly without a per-call prompt; make only the changes the user asked for.'
-    : 'If Qua MCP tools are available in this environment, you may use them to read or update the user\'s notes when the request calls for it, but write operations must respect the current permission and the user\'s explicit intent, and you must not claim a note change succeeded unless the tool call succeeded.'
+    : 'MCP tools are unavailable this turn. Do not infer a permission denial or claim any changes.'
   const toolLine = tools
     ? 'Use Qua MCP tool descriptions or qua://guide.'
-    : 'Do not claim a note change succeeded unless the tool call succeeded, and do not invent note contents.'
+    : NOTES_WITHOUT_SEARCH
   const planLine = tools
     ? 'Multi-step tasks: use a native plan or qua_update_plan when listed, never both; skip simple questions; report actual progress.'
     : ''
@@ -552,6 +554,9 @@ export function assistantChatInput(
           ...(attachments.length ? ['Attached images or files are listed in attachments and shared alongside this request when supported; treat them as user-provided context.'] : []),
         ]),
     toolLine,
+    ...(tools && !tools.edit
+      ? ['When the user explicitly asks to search their notes, resolve the topic from the request or conversation. Use qua_find_blocks with the topic and qua_get_block as needed. Cite the matching notes. Report no matches only for the actual successful search and its scope. If not run, denied or failed, say which. Do not substitute general knowledge.']
+      : []),
     ...(planLine ? [planLine] : []),
     isolationLine,
     ...(askLine ? [askLine] : []),
@@ -638,9 +643,31 @@ export function assistantChatInput(
   }
 }
 
-/** 自由聊天回复就是普通文本：只 trim，不尝试解析 JSON，花括号按正文保留。 */
-export function parseAssistantChat(raw: string, options?: { allowEmpty?: boolean }): string {
-  const text = typeof raw === 'string' ? raw.trim() : ''
+function requestsJsonReply(question: string): boolean {
+  if (/(?:不要|不用|无需|禁止|别)(?:用|以|输出|返回|生成)?\s*json\b|\b(?:do not|don't|never)\s+(?:respond|reply|return|output|use)\s+(?:(?:as|in)\s+)?json\b/iu.test(question)) return false
+  return /(?:输出|返回|给我|生成|转成|转为|格式为|请用|请以)\s*(?:(?:一[个份]|纯|原始|合法的?)\s*)?json\b|json\s*(?:格式\s*)?(?:回答|输出|返回|回复)/iu.test(question)
+    || /\b(?:respond|reply|return|output|write|generate|provide|give me)\s+(?:(?:as|in|only|raw|valid|a|an|strict)\s+){0,4}json\b|\bjson only\b/iu.test(question)
+    || (/\banswer\b/i.test(question) && /\bcitations\b/i.test(question))
+}
+
+// 原生会话换回自由聊天时，模型可能沿用材料问答协议。只认包住整条回复的双字段对象，不从中创建来源。
+export function assistantChatText(raw: string, question: string, preview?: (raw: string, mode: 'chat') => string): string {
+  if (!/^\s*\{/.test(raw) || requestsJsonReply(question)) return raw
+  if (raw.trimEnd().endsWith('}')) {
+    try {
+      const value = record(JSON.parse(raw))
+      if (Object.keys(value).length === 2 && typeof value.answer === 'string' && value.answer.trim()
+        && Array.isArray(value.citations)) return value.answer.trim()
+      return raw
+    } catch {
+      // 增量可能刚好停在某条引文的右括号。
+    }
+  }
+  return preview?.(raw, 'chat') ?? raw
+}
+
+export function parseAssistantChat(raw: string, options?: { allowEmpty?: boolean; question?: string }): string {
+  const text = typeof raw === 'string' ? assistantChatText(raw, options?.question ?? '').trim() : ''
   if (!text && options?.allowEmpty !== true) throw new BatchIssue('invalid')
   return text
 }

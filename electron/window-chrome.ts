@@ -1,5 +1,5 @@
 /**
- * `qua:window-chrome` 的纯判据（不 import electron，node 单测能直接跑）。
+ * 窗口外观与页面缩放（不依赖 Electron 运行时，node 单测能直接跑）。
  *
  * 载荷同时回答两件事：
  *  · 主题档位原样保留 `system`／`light`／`dark`，主进程 `nativeTheme.themeSource`
@@ -30,6 +30,14 @@ export const TITLEBAR_OVERLAY_COLOR = 'rgba(0, 0, 0, 0)'
 /** Electron `setZoomFactor` 允许的缩放范围（0.25–5.0） */
 const MIN_ZOOM = 0.25
 const MAX_ZOOM = 5
+
+/** 原生菜单每档半级，改用四分之一级。直接读写当前级别，保留非标准倍率和 Chromium 的上下限。 */
+export function stepPageZoom(
+  contents: Pick<Electron.WebContents, 'getZoomLevel' | 'setZoomLevel'>,
+  direction: 'in' | 'out',
+): void {
+  contents.setZoomLevel(contents.getZoomLevel() + (direction === 'in' ? 0.25 : -0.25))
+}
 
 /** 把任意来源的 zoomFactor 收进有效范围；非法值按 100% 处理 */
 export function normalizePageZoom(zoomFactor: unknown): number {

@@ -36,6 +36,7 @@ export interface QueryStreamSession {
 export interface QueryPageResult {
   hits: QueryHit[]
   next: string | null
+  total?: number
 }
 
 /** 游标无法解析、过期（模型/查询已变化）或与当前扫描阶段不符 */
@@ -158,7 +159,8 @@ interface SortedScanState {
   top: SortedRow[] | null
   /** 扫描完成后有限 limit 的已排序结果 */
   ordered: SortedRow[] | null
-  done: boolean
+  /** 扫描期未知，归并期为应用 limit 后的精确命中数。 */
+  total: number | null
   merge: { heap: SortedMergeEntry[]; offset: number } | null
 }
 
@@ -384,7 +386,7 @@ export class QueryPaginator {
         runs: [],
         top: Number.isFinite(cap) ? [] : null,
         ordered: null,
-        done: false,
+        total: null,
         merge: null,
       }
       this.touchScan(token, state)
@@ -405,15 +407,15 @@ export class QueryPaginator {
       }
       state = found
       if (mode === 'scan') {
-        if (state.done || state.cursor !== scanPath) throw new QueryCursorError('stale sorted scan cursor')
-      } else if (!state.done) {
+        if (state.total !== null || state.cursor !== scanPath) throw new QueryCursorError('stale sorted scan cursor')
+      } else if (state.total === null) {
         throw new QueryCursorError('sorted query page cursor requested before scan completed')
       }
       this.touchScan(token, state)
     }
     if (cap === 0) {
       this.scans.delete(token)
-      return { hits: [], next: null }
+      return { hits: [], next: null, total: 0 }
     }
 
     const compareRow = (a: SortedRow, b: SortedRow): number => {
@@ -424,7 +426,7 @@ export class QueryPaginator {
     const rowsOf = (hits: readonly QueryHit[]): SortedRow[] =>
       hits.map((hit) => ({ hit, key: session.sortKey(hit) }))
 
-    if (!state.done) {
+    if (state.total === null) {
       for (let i = 0; i < this.readBudget; i++) {
         const page = this.readPage(source, state.cursor, this.candidatePage)
         if (page.ids.length > 0) {
@@ -439,7 +441,7 @@ export class QueryPaginator {
           }
         }
         if (page.next === null) {
-          state.done = true
+          state.total = state.top?.length ?? state.runs.reduce((n, run) => n + run.length, 0)
           state.cursor = null
           if (state.top !== null) {
             state.top.sort(compareRow)
@@ -451,7 +453,7 @@ export class QueryPaginator {
         if (page.next === state.cursor) throw new Error('query candidates stalled')
         state.cursor = page.next
       }
-      if (!state.done) {
+      if (state.total === null) {
         if (state.cursor === null) throw new Error('query candidates stalled')
         this.touchScan(token, state)
         return { hits: [], next: encodeSortedScan(token, state.cursor) }
@@ -465,10 +467,10 @@ export class QueryPaginator {
       const hits = rows.slice(target, end).map((row) => row.hit)
       if (end < rows.length) {
         this.touchScan(token, state)
-        return { hits, next: encodeSortedPage(token, end) }
+        return { hits, next: encodeSortedPage(token, end), total: state.total }
       }
       this.scans.delete(token)
-      return { hits, next: null }
+      return { hits, next: null, total: state.total }
     }
 
     const compareEntry = (a: SortedMergeEntry, b: SortedMergeEntry): number => {
@@ -518,10 +520,10 @@ export class QueryPaginator {
     }
     if (merge.heap.length > 0 && merge.offset < cap) {
       this.touchScan(token, state)
-      return { hits, next: encodeSortedPage(token, merge.offset) }
+      return { hits, next: encodeSortedPage(token, merge.offset), total: state.total }
     }
     this.scans.delete(token)
-    return { hits, next: null }
+    return { hits, next: null, total: state.total }
   }
 }
 

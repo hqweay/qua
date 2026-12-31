@@ -46,6 +46,7 @@ import { mentionSnippet, mentionSpotsOf } from '../relations/mention.ts'
 import { t } from '../infra/msg.ts'
 import {
   canonicalViews,
+  cardLayoutConfigOf,
   cloneViews,
   mkViewId,
   CREATED_COLUMN,
@@ -317,6 +318,7 @@ export function derivedPanelView(
         ...(cal?.pointBy !== undefined ? { pointBy: cal.pointBy } : {}),
         ...(cal?.mode !== undefined ? { mode: cal.mode } : {}),
       },
+      ...cards,
       ...display,
     }
   }
@@ -393,15 +395,9 @@ export function withDerivedLens(
 /** 存储/补丁里的卡片配置：只收已知字段，坏值丢那一位；与拥有者 `_views` 同一份形状 */
 export function readCardsLens(raw: unknown): NonNullable<DerivedLens['cards']> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const c = raw as { preset?: unknown; size?: unknown; columns?: unknown; showEmpty?: unknown; gallery?: unknown }
-  const out: NonNullable<DerivedLens['cards']> = {}
+  const c = raw as NonNullable<DerivedLens['cards']>
+  const out = cardLayoutConfigOf(c)
   if (c.preset === 'block' || c.preset === 'gallery') out.preset = c.preset
-  if (c.size === 's' || c.size === 'm' || c.size === 'l') out.size = c.size
-  const columns = c.columns
-  if (typeof columns === 'number' && Number.isInteger(columns) && columns >= 1 && columns <= 6) {
-    out.columns = columns
-  }
-  if (c.showEmpty === true) out.showEmpty = true
   const rawGallery = c.gallery
   if (rawGallery && typeof rawGallery === 'object' && !Array.isArray(rawGallery)) {
     const g = rawGallery as { cover?: unknown; coverProp?: unknown; coverRatio?: unknown; title?: unknown }
@@ -430,8 +426,8 @@ function readCalendarLens(raw: unknown): NonNullable<DerivedLens['calendar']> | 
 }
 
 /** 这个 id 是不是某个内置栏的稳定 id（物化出的 local 会占用它们，见 `mountEntriesOf`） */
-export function isDerivedTabId(id: string): boolean {
-  return (DERIVED_SOURCES as readonly string[]).includes(id)
+export function isDerivedTabId(id: string): id is DerivedSource {
+  return isDerivedSource(id)
 }
 
 /** 这个 source 是不是合法的派生来源（落盘校验与规范化共用，别再内联枚举——加来源漏一处就是静默丢栏） */
@@ -689,17 +685,34 @@ export function derivedRulePatch(
   }
   const rest = conjuncts(rule)
   for (const part of conjuncts(base)) {
-    const at = rest.findIndex((x) => sameValue(canonicalNode(x), canonicalNode(part)))
+    const at = rest.findIndex((x) => sameRule(x, part))
     if (at < 0) return { where: rule, filter: null }
     rest.splice(at, 1)
   }
   return { where: null, filter: rest.length === 0 ? null : rest.length === 1 ? rest[0]! : { all: rest } }
 }
 
+/** 物化栏继承内置 id。只恢复该来源的条件，保留查询自己的排序、限制和日期基准。 */
+export function resetTabSpec(host: Block, forest: readonly Block[], tabId: string, spec: QuerySpec): QuerySpec | null {
+  if (!isDerivedTabId(tabId)) return null
+  const base = derivedSpecOf(host, forest, tabId)
+  if (!base) return null
+  return sameRule(spec.where, base.where) ? spec : { ...spec, where: base.where }
+}
+
 /** 这一条是不是这一栏默认规则里的（界面上标成「范围」） */
 export function isDefaultRule(host: Block, forest: readonly Block[], source: DerivedSource, node: QueryNode): boolean {
   const base = derivedSpecOf(host, forest, source)?.where
-  return base !== undefined && conjuncts(base).some((x) => sameValue(canonicalNode(x), canonicalNode(node)))
+  return base !== undefined && conjuncts(base).some((x) => sameRule(x, node))
+}
+
+// 条件树保留用户建的组。只有比较规则时才剥去等价的单元素组，空组与多选组仍有意义。
+function sameRule(a: QueryNode, b: QueryNode): boolean {
+  const unwrap = (node: QueryNode): QueryNode => {
+    const items = 'any' in node ? node.any : 'all' in node ? node.all : null
+    return items?.length === 1 ? unwrap(items[0]!) : canonicalNode(node)
+  }
+  return sameValue(unwrap(a), unwrap(b))
 }
 
 /** 顶层并列的那几条；「某一天」「就在这天」在界面上是一条，不拆 */
@@ -857,20 +870,17 @@ const REF_KIND_LABELS: Readonly<
 
 /** 引用行：一个来源块一行，带**次数**与**关系 kind**（正文／属性·字段名／嵌入／行内标签／摘录） */
 function refRecords(host: Block, kb: KbClient, rows: readonly ViewRecord[]): ViewRecord[] {
-  const bySource = new Map<string, { count: number; kinds: Set<RefKind>; props: Set<string> }>()
-  for (const e of kb.relationsTo(host.id)) {
-    if (!isRefKind(e.kind)) continue
-    const acc = bySource.get(e.from) ?? { count: 0, kinds: new Set<RefKind>(), props: new Set<string>() }
-    acc.count += e.count ?? 1
-    acc.kinds.add(e.kind)
-    if (e.kind === 'property' && e.propId) acc.props.add(e.propId)
-    bySource.set(e.from, acc)
-  }
-  if (bySource.size === 0) return [...rows]
-  const names = propNamesOf(kb)
+  let names: ReadonlyMap<string, string> = new Map()
   return rows.map((r) => {
-    const m = bySource.get(r.block.id)
-    if (!m) return r
+    const m = { count: 0, kinds: new Set<RefKind>(), props: new Set<string>() }
+    for (const e of kb.relationsFrom(r.block.id)) {
+      if (e.to !== host.id || !isRefKind(e.kind)) continue
+      m.count += e.count ?? 1
+      m.kinds.add(e.kind)
+      if (e.kind === 'property' && e.propId) m.props.add(e.propId)
+    }
+    if (!m.kinds.size) return r
+    if (m.props.size && !names.size) names = propNamesOf(kb)
     const labels: string[] = []
     for (const kind of REFERENCE_KINDS) {
       if (!m.kinds.has(kind)) continue

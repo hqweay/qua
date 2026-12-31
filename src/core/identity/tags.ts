@@ -243,7 +243,7 @@ export function tagsOf(block: Block, forest: readonly Block[]): Block[] {
 }
 
 /** `tagsOf` 的批量版：目标表已经建好时用它，省掉「每块扫一遍全库」 */
-export function resolveTagIds(block: Block, byId: ReadonlyMap<string, Block>): Block[] {
+export function resolveTagIds(block: Block, byId: Pick<ReadonlyMap<string, Block>, 'get'>): Block[] {
   const out: Block[] = []
   const seen = new Set<string>()
   for (const id of tagIdsOf(block)) {

@@ -14,7 +14,7 @@
   min-width: 0;
   max-width: 100%;
 }
-/* 排序／列／刷新与漏斗同一套图标画法：文案退到 title 与读屏，
+/* 排序／列与漏斗同一套图标画法：文案退到 title 与读屏，
    三态只有「闲／悬停／激活」，颜色语义不另发明一份。 */
 .queryview-sort,
 .queryview-columns {
@@ -35,8 +35,7 @@
   display: none;
 }
 .queryview-sort svg,
-.queryview-columns svg,
-.queryview-refresh svg {
+.queryview-columns svg {
   width: 14px;
   height: 14px;
 }
@@ -51,7 +50,6 @@
 .queryview-filterpanel[hidden] {
   display: none;
 }
-.queryview-refresh,
 .queryview-newrow {
   margin-left: var(--ui-gap-3);
   background: none;
@@ -74,16 +72,10 @@
   display: inline-flex;
   align-items: center;
 }
-.queryview-refresh:hover,
 .queryview-newrow:hover {
   color: var(--ui-text);
 }
-.queryview-refresh:disabled {
-  cursor: default;
-  color: var(--ui-text-tertiary);
-}
 .queryview-newrow[hidden],
-.queryview-refresh[hidden],
 .queryview-views[hidden] {
   display: none;
 }
@@ -115,6 +107,24 @@
   .mount-derived-head .queryview-newrow-label {
     display: none;
   }
+  /* 右槽扣掉卡片内边距后可能只剩 126px。工具与页签共用一排会把横滚槽挤到零宽。 */
+  .mount-tabs:has(.mount-derived-actions:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .mount-derived-head:has(> .mount-derived-actions:not([hidden])) {
+    grid-area: 2 / 1 / 3 / -1;
+    width: 100%;
+  }
+  .mount-derived-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 0;
+  }
+  .mount-derived-actions > .qv-tool {
+    flex: 1 1 18px;
+    max-width: 28px;
+  }
 }
 
 /* ---------------------------------------------------------- 平表（div 行 ＋ grid）
@@ -123,12 +133,16 @@
    是 no-op ⇒ 300–2000 行那档直接失效。行是普通块级盒，列宽由 `--qv-cols` 一处给出。 */
 .tv {
   --tv-row-h: 36px;
-  --tv-gutter-w: 22px;
-  --tv-act-w: 28px;
-  --qv-cols: 240px;
+  --tv-gutter-w: 36px;
+  --tv-act-w: var(--ui-ctl-h-sm);
+  container-type: inline-size;
   margin-top: var(--ui-gap-2);
 }
 .tv-scroll {
+  /* 给可滚动列留出一个常规字段的宽度，容器过窄时只固定块标。 */
+  --tv-pin: max(0, sign(100cqi - var(--tv-gutter-w) - var(--tv-title-w) - 160px));
+  scroll-padding-left: calc(var(--tv-gutter-w) + var(--tv-title-w) * var(--tv-pin));
+  scroll-padding-top: var(--ui-ctl-h-sm);
   /* 双向都滚：容器比表窄时靠这条出横向滚动条（列宽固定 px，不会被压碎）——
      窄槽里仍是同一张表，不换形态、不挂提示文案 */
   overflow: auto;
@@ -140,24 +154,27 @@
   overscroll-behavior-x: contain;
   /* 表自己滚：不这样，长表会把整页拉长，而页面滚动时窗口化的账算不准 */
   max-height: min(60vh, 640px);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
   background: var(--ui-surface);
 }
 .tv-head,
 .tv-row {
   display: grid;
   grid-template-columns: var(--tv-gutter-w) var(--qv-cols) var(--tv-act-w);
-  align-items: center;
+  grid-template-rows: minmax(0, 1fr);
   min-width: min-content;
 }
 .tv-head {
   position: sticky;
   top: 0;
   z-index: var(--ui-z-sticky-head);
-  height: var(--ui-row-h);
-  background: var(--ui-surface);
-  border-bottom: 1px solid var(--ui-border-subtle);
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
+  height: var(--ui-ctl-h-sm);
+  background: var(--ui-surface-sunken);
+  border-bottom: var(--ui-sep) solid var(--ui-border);
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-secondary);
+  font-weight: var(--ui-fw-medium);
 }
 .tv-head[hidden] {
   display: none;
@@ -165,6 +182,7 @@
 .tv-row {
   height: var(--tv-row-h);
   border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface);
   font-size: var(--ui-fs-md);
 }
 .tv-row:last-child {
@@ -179,33 +197,31 @@
   contain-intrinsic-size: auto var(--tv-row-h);
 }
 .tv-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
   padding: 0 var(--ui-gap-4);
 }
-/* 首列（标题）与行首那一格都钉住：横向滚到右边时还知道这一行是谁 */
-.tv-head > .tv-title,
-.tv-row > .tv-title {
+.tv-row > [data-col] > :first-child {
+  min-width: 0;
+  flex: 1;
+}
+.tv-cell[data-col] {
+  border-right: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.tv-cell.tv-title {
   position: sticky;
-  left: var(--tv-gutter-w);
-  z-index: var(--ui-z-sticky-cell);
-  background: var(--ui-surface);
-  border-right: 1px solid var(--ui-border-subtle);
+  left: calc(var(--tv-gutter-w) - (1 - var(--tv-pin)) * var(--tv-title-w));
+  z-index: var(--ui-z-rail);
+  background: inherit;
 }
-.tv-row:hover > .tv-title {
-  background: var(--ui-surface-sunken);
-}
-.tv-row > .tv-gutter {
+.tv-gutter {
   position: sticky;
   left: 0;
   z-index: var(--ui-z-sticky-cell);
-  background: var(--ui-surface);
+  background: inherit;
   padding: 0;
-  display: flex;
-  align-items: center;
-  /* 灰底属于整行轨道，不该只包住内容高度（否则块标上下留白） */
-  align-self: stretch;
-}
-.tv-row:hover > .tv-gutter {
-  background: var(--ui-surface-sunken);
+  justify-content: center;
 }
 /* 已选是行的状态，不是 hover 的副产物：中性 hover 与强调色选中分家。
    钉住的单元格要盖住横向滚过的其他列，所以用 surface 底叠 accent-soft 过渡层（不透明混合）。 */
@@ -224,13 +240,28 @@
   box-shadow: inset 2px 0 0 var(--ui-accent);
 }
 .tv-head > .tv-h {
+  gap: var(--ui-gap-1);
   cursor: default;
+}
+.tv-head > .tv-prop {
+  position: relative;
+}
+.tv-head > .tv-h:hover .tv-resize {
+  background: none;
+  box-shadow: inset -2px 0 var(--ui-border);
+}
+.tv-head > .tv-h .tv-resize:hover {
+  box-shadow: inset -2px 0 var(--ui-accent);
+}
+.tv-head > .tv-h > .ui-ellipsis {
+  flex: 1;
 }
 .tv-head > .tv-h[data-sortable='1'] {
   cursor: pointer;
 }
 .tv-head > .tv-h[data-sortable='1']:hover {
   color: var(--ui-text);
+  background: var(--ui-surface-raised);
 }
 .tv-head > .tv-h[data-sort='asc'],
 .tv-head > .tv-h[data-sort='desc'] {
@@ -238,7 +269,8 @@
   font-weight: var(--ui-fw-medium);
 }
 .tv-sort {
-  margin-left: var(--ui-gap-2);
+  flex: none;
+  color: var(--ui-accent);
 }
 .tv-row[data-drop='before'] {
   box-shadow: inset 0 2px 0 var(--ui-accent);
@@ -246,48 +278,52 @@
 .tv-row[data-drop='after'] {
   box-shadow: inset 0 -2px 0 var(--ui-accent);
 }
-.tv-cell:not(.tv-title):focus {
+.tv-row > .tv-title {
+  padding: 0;
+  outline: none;
+}
+.tv-row .tv-title-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-self: stretch;
+  align-items: center;
+  padding: 0 var(--ui-gap-4);
+}
+.tv-row > .tv-title:focus-within > .tv-title-inner,
+.tv-row > .tv-prop:focus-within,
+.lt-cell:focus-within {
   outline: none;
   box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
 }
-/* 标题格的焦点与编辑指示共用同一个槽位：按下与进编辑不换框 */
-.tv-cell.tv-title:focus-within > .tv-title-inner {
-  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
-}
-/* 这一格只有一颗「＋」：正文列的左右留白和省略号会把它挤成半个 */
-.tv-head > .tv-actions {
+.tv-actions {
   padding: 0;
-  text-align: center;
-  text-overflow: clip;
+  justify-content: center;
 }
 .tv-rename,
-.tv-add-col {
+.tv-add-col,
+.tv-del,
+.lt-add,
+.lt-del {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--ui-marker-slot);
+  height: var(--ui-marker-slot);
   border: 0;
-  background: none;
-  padding: 0 var(--ui-gap-1);
-  font: inherit;
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
-  cursor: pointer;
-  opacity: var(--ui-quiet);
-}
-.tv-rename:hover,
-.tv-add-col:hover {
-  opacity: 1;
-  color: var(--ui-text);
-}
-.tv-rename {
-  margin-left: var(--ui-gap-1);
-}
-.tv-del {
-  border: 0;
+  border-radius: var(--ui-radius-sm);
   background: none;
   padding: 0;
-  font: inherit;
   color: var(--ui-text-tertiary);
   cursor: pointer;
 }
-.tv-del:hover {
+.tv-rename:hover,
+.tv-add-col:hover,
+.lt-add:hover {
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.tv-del:hover,
+.lt-del:hover {
   color: var(--ui-danger);
 }
 /* 标题格：画的是**块的样子**（run/marks/引用/图片），不是纯文本。
@@ -311,14 +347,8 @@
   background: var(--ui-surface);
 }
 .tv-cell[data-editing='1'] {
-  align-self: stretch;
-  display: flex;
-  align-items: center;
   overflow: visible;
   white-space: normal;
-}
-.tv-cell[data-editing='1'] > .tv-title-inner {
-  flex: 1 1 auto;
 }
 /* 只钉平表的固定行高编辑格；描边由上面的 focus-within 给，这里只管高度与滚动 */
 .tv-row .tv-title-inner[data-editing='1'] {
@@ -346,20 +376,18 @@
   border-color: transparent;
   background: none;
 }
-.tv-editor .prop-asset:focus-within {
-  border-color: transparent;
-  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
-}
-.tv-editor .prop-asset .prop-asset-input:focus { box-shadow: none; }
-/* 焦点落点：格子上亮一圈内描边（格子的「框」就是它的边框，焦点必须能看见） */
+.tv-editor .prop-asset:focus-within,
+.tv-editor .prop-asset .prop-asset-input:focus,
 .tv-editor .prop-input:focus {
+  border-color: transparent;
   outline: none;
-  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
+  box-shadow: none;
 }
 .tv-tags {
   display: flex;
   gap: var(--ui-gap-2);
-  overflow: hidden;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 .tv-count {
   text-align: right;
@@ -384,12 +412,17 @@
 
 /* 表尾 ＋ 行：ghost 按钮常显但压低；空表时上面一句实话说明为什么没有行 */
 .tv-foot {
-  min-width: min-content;
+  position: sticky;
+  left: 0;
   padding: var(--ui-gap-2) var(--ui-gap-4);
   border-top: 1px solid var(--ui-border-subtle);
 }
 .tv-foot[hidden] {
   display: none;
+}
+.tv-rows:empty + .tv-foot {
+  border-top: 0;
+  padding-block: var(--ui-gap-5);
 }
 .tv-empty {
   margin-bottom: var(--ui-gap-1);
@@ -402,7 +435,6 @@
   color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
 }
-/* 空表主动作也是统一紫色主按钮（设计稿 05：紫色主按钮是下一步动作） */
 .tv-empty-action {
   display: inline-flex;
   align-items: center;
@@ -414,23 +446,27 @@
   color: var(--ui-paper);
   font-size: var(--ui-fs-sm);
   font-weight: var(--ui-fw-medium);
-  opacity: 1;
+  cursor: pointer;
 }
 .tv-empty-action:hover {
   filter: brightness(0.93);
 }
-.tv-add-row {
+.tv-add-row:not(.tv-empty-action) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-height: var(--ui-row-h);
   border: 0;
   background: none;
   padding: var(--ui-gap-1) var(--ui-gap-2);
   font: inherit;
-  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-secondary);
   cursor: pointer;
-  opacity: var(--ui-quiet);
   border-radius: var(--ui-radius-sm);
 }
-.tv-add-row:hover {
-  opacity: 1;
+.tv-add-row:not(.tv-empty-action):hover {
+  background: var(--ui-surface-sunken);
   color: var(--ui-text);
 }
 .tv-unsupported {
@@ -441,16 +477,22 @@
 /* 统一的视图空态：一句实话 ＋ 可选的下一步提示；卡片/日历/脑图/页签共用同一个形状 */
 .view-note {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  margin: var(--ui-gap-4) 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-gap-1);
+  margin: 0;
+  padding: var(--ui-gap-5) var(--ui-gap-4);
   min-width: 0;
   max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
 }
-.vcards[data-layout='grid'] > .view-note {
+.view-note:has(> .view-note-hint, > .vm-empty-add) {
+  color: var(--ui-text);
+  font-weight: var(--ui-fw-medium);
+}
+:is(.vcards, .vcol-cards)[data-layout='grid'] > .view-note {
   grid-column: 1 / -1;
 }
 .vcards[data-layout='columns'] > .view-note {
@@ -461,12 +503,21 @@
   width: 100%;
   box-sizing: border-box;
 }
+.vm-viewport:has(> .vm-canvas > .view-note) {
+  width: 100%;
+  margin: 0;
+  cursor: default;
+}
 .view-note-hint {
   font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
+  font-weight: var(--ui-fw-normal);
+  color: var(--ui-text-secondary);
 }
 .view-note > .vm-empty-add {
-  margin-inline-start: 0;
+  margin-block-start: var(--ui-gap-2);
+  padding-inline: var(--ui-gap-2);
+  max-width: 100%;
+  white-space: normal;
 }
 
 /* ---------------------------------------------------------- 结构映射表（大纲 → 表格）
@@ -491,6 +542,7 @@
 .lt-row {
   display: grid;
   grid-template-columns: var(--lt-cols);
+  min-width: min-content;
   /* 行高按内容：格里有长段落，居中会让「格与格之间对不齐」 */
   align-items: stretch;
   border-bottom: 1px solid var(--ui-border-subtle);
@@ -504,21 +556,28 @@
   top: 0;
   z-index: var(--ui-z-sticky-head);
   background: var(--ui-surface-sunken);
+  border-bottom-color: var(--ui-border);
   font-weight: var(--ui-fw-medium);
 }
 .lt-row--head .lt-cell {
   background: var(--ui-surface-sunken);
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-secondary);
 }
 /* 悬停整行一起亮（扫读时还认得出「这一行是各列的第 j 项」）；表头不参与 */
 .lt-row:not(.lt-row--head):hover .lt-cell {
   background: var(--ui-surface-sunken);
 }
 .lt-cell {
-  position: relative;
+  display: grid;
+  grid-template-columns: var(--ui-marker-slot) minmax(0, 1fr) auto;
+  align-content: start;
+  column-gap: var(--ui-gap-2);
   min-width: 0;
-  padding: var(--ui-gap-3) var(--ui-gap-4);
+  padding: var(--ui-gap-3);
   border-right: 1px solid var(--ui-border-subtle);
   font-size: var(--ui-fs-md);
+  line-height: var(--ui-lh-normal);
 }
 /* 表格里的身份槽：与大纲行同一颗块标、同一档 20px 槽，只是宿主从 `.blk > .left` 换成格 */
 .cell-left {
@@ -529,85 +588,36 @@
   width: var(--ui-marker-slot);
   height: 1lh;
 }
-.lt-cell[data-block-id] {
-  padding-left: calc(var(--ui-gap-4) + var(--ui-marker-slot));
-}
-.lt-cell[data-block-id] > .cell-left {
-  position: absolute;
-  left: calc(var(--ui-gap-4) - var(--ui-marker-slot) / 2);
-  top: var(--ui-gap-2);
-}
-/* 方向键只挪焦点：有块的格把指示画在与编辑器同一个槽位，空格才画在格上 */
-.lt-cell:focus {
-  outline: none;
-}
-.lt-cell--empty:focus,
-.lt-cell[data-block-id]:focus-within > .lt-body {
-  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
-}
 .lt-cell:last-child {
   border-right: 0;
-}
-/* 表头格右侧留出块操作的位置，文字不钻到按钮底下 */
-.lt-cell--head {
-  padding-right: calc(var(--ui-gap-7) + var(--ui-gap-4));
 }
 /* 格里的正文按内容换行（平表的标题列是单行） */
 .lt-cell .tv-title-text {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.lt-cell .tv-title-inner {
-  cursor: text;
-}
 /* 空着的格：一个很淡的「—」。它是「这一列没有第 j 项」，不是渲染坏了 */
 .lt-cell--empty::after {
   content: '—';
+  grid-column: 2;
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
   opacity: var(--ui-quiet);
 }
-/* 块操作：块标（打开这一块）／＋（加一项，仅表头）／×（删这一列/项）。
-   容器只管排；**可见性由共用那一条决定**（见文件末尾「块操作按钮的显隐」）：
-   常显的只有「加一项」—— 它是唯一「让表能继续长大、且没有别的入口」的动作；
-   打开/删除是整理动作，悬停或键盘聚焦才出现。 */
+/* 操作与块标都只对齐首行，始终占位，悬停或进入编辑不挤动正文。 */
 .lt-chrome {
-  position: absolute;
-  top: var(--ui-gap-1);
-  right: var(--ui-gap-2);
-  z-index: var(--ui-z-rail);
   display: flex;
   align-items: center;
   gap: var(--ui-gap-1);
-  /* 隐藏的按钮不该吃掉正文上的点击（它浮在格子右上角） */
-  pointer-events: none;
+  height: 1lh;
 }
-.lt-add,
-.lt-del {
-  border: 0;
-  background: none;
-  padding: 0 var(--ui-gap-1);
-  font: inherit;
-  line-height: 1;
-  color: var(--ui-text-tertiary);
-  cursor: pointer;
-}
-.lt-add {
-  opacity: var(--ui-quiet);
-  /* 父容器关掉了 pointer-events（隐藏的块标不该吃掉正文点击）；这个动作是常显的 */
-  pointer-events: auto;
-}
-.lt-cell:hover .lt-add {
-  opacity: 1;
-}
-.lt-add:hover {
-  color: var(--ui-text);
-}
-.lt-del:hover {
-  color: var(--ui-danger);
+.lt-more,
+.lt-sub {
+  grid-column: 2 / -1;
 }
 /* 三级起：这一项自己的孩子再摊开，不进主表列 */
 .lt-more {
+  justify-self: start;
   margin-top: var(--ui-gap-2);
   padding: 0 var(--ui-gap-3);
   border: 0;
@@ -620,6 +630,10 @@
 }
 .lt-more:hover {
   color: var(--ui-text);
+}
+.lt-more[aria-expanded='true'] {
+  color: var(--ui-accent);
+  background: var(--ui-accent-soft);
 }
 /* 编辑期次级 chrome 让位：两表共用一条状态规则，新面挂 class 即生效（占位保留，不跳几何） */
 [data-editing='1'] .edit-secondary {
@@ -637,21 +651,6 @@
   display: flex;
   align-items: flex-start;
   gap: var(--ui-gap-2);
-}
-.lt-sub-marker {
-  flex: none;
-  width: var(--ui-caret-size);
-  height: var(--ui-caret-size);
-  margin-top: var(--ui-gap-2);
-  padding: 0;
-  border: 0;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-border);
-  cursor: pointer;
-  opacity: 0;
-}
-.lt-sub-item:hover .lt-sub-marker {
-  opacity: 1;
 }
 .lt-sub-body {
   flex: 1;
@@ -800,7 +799,7 @@ button.queryview-chip:hover {
 }
 
 /* ---------------------------------------------------------------- 卡片
-   一种看法、两副面孔：不分组＝网格（画廊），分组＝列（看板）。
+   未分组与横式组内共用网格，纵式组内自上而下。
    卡片本体只有一份；差别全在容器（`data-layout`）与封面位的有无。 */
 .vcards[data-layout='columns'] {
   display: flex;
@@ -810,26 +809,65 @@ button.queryview-chip:hover {
   overflow-x: auto;
   padding-bottom: var(--ui-gap-2);
 }
-.vcards[data-layout='grid'] {
+.vcards[data-layout='rows'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-gap-5);
+}
+.vcards[data-layout='rows'] > .vcol {
+  min-width: 0;
+  & > .vcol-head {
+    font-weight: var(--ui-fw-medium);
+    color: var(--ui-text);
+    & > .vcol-name {
+      flex: 0 1 auto;
+    }
+    & > .vcol-add {
+      margin-inline-start: auto;
+    }
+  }
+  & > .vcol-new {
+    align-self: start;
+  }
+}
+:is(.vcards, .vcol-cards)[data-layout='grid'] {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
   gap: var(--ui-gap-4);
   /* 同一行的卡等高：一排参差比留白更乱 */
   align-items: stretch;
 }
-.vcards[data-layout='grid'][data-size='s'] {
+:is(.vcards, .vcol-cards)[data-layout='grid'][data-masonry] {
+  align-items: start;
+  & > .vcard {
+    contain-intrinsic-block-size: auto var(--vcards-estimate, 6rem);
+    &:has(> .vcard-cover) {
+      contain-intrinsic-block-size: auto max(24rem, var(--vcards-estimate, 24rem));
+    }
+  }
+}
+:is(.vcards, .vcol-cards)[data-layout='grid'][data-size='s'] {
   grid-template-columns: repeat(auto-fill, minmax(min(8rem, 100%), 1fr));
 }
-.vcards[data-layout='grid'][data-size='l'] {
+:is(.vcards, .vcol-cards)[data-layout='grid'][data-size='l'] {
   grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
 }
+/* 自动列只看本层卡片，嵌套查询里的封面不改变外层列数。 */
+:is(.vcards, .vcol-cards)[data-layout='grid']:not([data-columns]):has(> .vcard > .vcard-cover) {
+  &[data-size='m'] {
+    grid-template-columns: repeat(auto-fill, minmax(min(max(16rem, 18%), 100%), 1fr));
+  }
+  &[data-size='l'] {
+    grid-template-columns: repeat(auto-fill, minmax(min(max(21rem, 22%), 100%), 1fr));
+  }
+}
 /* 固定每行张数：精确 N 列；自动（无 data-columns）仍走上面的 auto-fill */
-.vcards[data-layout='grid'][data-columns='1'] { grid-template-columns: minmax(0, 1fr); }
-.vcards[data-layout='grid'][data-columns='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.vcards[data-layout='grid'][data-columns='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.vcards[data-layout='grid'][data-columns='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.vcards[data-layout='grid'][data-columns='5'] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.vcards[data-layout='grid'][data-columns='6'] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+:is(.vcards, .vcol-cards)[data-layout='grid'][data-columns='1'] { grid-template-columns: minmax(0, 1fr); }
+:is(.vcards, .vcol-cards)[data-layout='grid'][data-columns='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:is(.vcards, .vcol-cards)[data-layout='grid'][data-columns='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+:is(.vcards, .vcol-cards)[data-layout='grid'][data-columns='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+:is(.vcards, .vcol-cards)[data-layout='grid'][data-columns='5'] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+:is(.vcards, .vcol-cards)[data-layout='grid'][data-columns='6'] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 /* 列：一列＝一个分组值；空列也画（「把这个状态的东西挪走」要有落点） */
 .vcol {
   flex: 0 0 20rem;
@@ -911,62 +949,117 @@ button.queryview-chip:hover {
 }
 /* 页签视图：一次只看一个子块；横／纵只差切换条方向。
    身体是一台可编辑大纲（普通块的行），不是卡片——页签是独立看法，不是卡片的摆法。 */
-.vtabs-view[data-direction='horizontal'] {
+.vtabs-view {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-4);
+  min-width: 0;
 }
 .vtabs-view[data-direction='vertical'] {
-  display: flex;
   flex-direction: row;
   align-items: flex-start;
-  gap: var(--ui-gap-3);
 }
 .vtabs {
   display: flex;
-  gap: var(--ui-gap-1);
+  gap: var(--ui-gap-2);
   min-width: 0;
+  overflow: auto;
+}
+.vtabs:empty {
+  display: none;
 }
 .vtabs-view[data-direction='horizontal'] .vtabs {
-  flex-direction: row;
+  container: view-tabs / scroll-state;
   align-items: center;
-  padding-bottom: var(--ui-gap-1);
-  border-bottom: 1px solid var(--ui-border);
-  overflow-x: auto;
+  padding-bottom: var(--ui-gap-3);
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.vtabs::before,
+.vtabs::after {
+  position: sticky;
+  height: var(--ui-ctl-h-sm);
+  flex: 0 0 var(--ui-gap-4);
+  pointer-events: none;
+  background: linear-gradient(to left, var(--ui-border), transparent);
+}
+@container view-tabs scroll-state(scrollable: right) {
+  .vtabs::after {
+    content: '';
+    right: 0;
+    margin-left: calc(-1 * (var(--ui-gap-4) + var(--ui-gap-2)));
+  }
+}
+@container view-tabs scroll-state(scrollable: left) {
+  .vtabs::before {
+    content: '';
+    left: 0;
+    margin-right: calc(-1 * (var(--ui-gap-4) + var(--ui-gap-2)));
+    transform: scaleX(-1);
+  }
 }
 .vtabs-view[data-direction='vertical'] .vtabs {
   flex-direction: column;
-  align-items: stretch;
-  flex: 0 0 clamp(6.5rem, 38%, 9rem);
-  min-width: 0;
-  padding-right: var(--ui-gap-2);
-  border-right: 1px solid var(--ui-border);
+  flex: 0 0 min(36%, 12rem);
+  max-height: min(24rem, 50vh);
+  padding-right: var(--ui-gap-3);
+  border-right: var(--ui-sep) solid var(--ui-border-subtle);
+}
+@container viewhost (max-width: 24rem) {
+  .vtabs-view[data-direction='vertical'] {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .vtabs-view[data-direction='vertical'] .vtabs {
+    flex: none;
+    max-height: 9rem;
+    padding: 0 0 var(--ui-gap-3);
+    border-right: 0;
+    border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+  }
 }
 .vtab {
   display: flex;
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--ui-ctl-h-sm);
   align-items: center;
-  gap: var(--ui-gap-1);
-  padding: var(--ui-gap-1) var(--ui-gap-2);
+  gap: var(--ui-gap-3);
+  padding: var(--ui-gap-2) var(--ui-gap-4);
   border: 0;
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius-ctl-sm);
   background: none;
   font: inherit;
+  font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
   cursor: pointer;
 }
+.vtabs-view[data-direction='horizontal'] .vtab {
+  max-width: min(18rem, 100%);
+}
 .vtab:hover {
+  background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
 .vtab[data-active='1'] {
-  background: var(--ui-surface-sunken);
+  background: var(--ui-bg-current);
+  font-weight: var(--ui-fw-medium);
   color: var(--ui-text);
 }
-.vtab-name {
-  min-width: 0;
+.vtab:focus-visible {
+  outline-offset: calc(-1 * var(--ui-focus-offset));
 }
 .vtab-count {
-  color: var(--ui-text-tertiary);
+  flex: none;
+  margin-inline-start: auto;
+  min-width: 1.6em;
+  padding-inline: var(--ui-gap-2);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-bg-hover);
+  color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
 }
 .vtabs-body {
   flex: 1;
@@ -986,11 +1079,28 @@ button.queryview-chip:hover {
 }
 .vcols-col {
   flex: 1 1 0;
-  min-width: 0;
 }
 .vcols-editor {
   min-width: 0;
   outline: none;
+}
+/* 以属性卡自身的可用宽度换行，列被拖窄、树缩进或纵向页签占宽时仍能编辑完整值。 */
+:is(.vcols-editor, .vtabs-editor) .blk-manage > .prop-fields {
+  container: view-fields / inline-size;
+}
+@container view-fields (max-width: 16rem) {
+  .blk-manage .prop-fields .prop-row[data-prop-id]:not([data-stack='1']) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: var(--ui-gap-2) var(--ui-gap-3);
+    row-gap: var(--ui-gap-1);
+  }
+  .blk-manage .prop-fields .prop-row[data-prop-id]:not([data-stack='1']) .prop-value {
+    grid-area: auto / 1 / auto / -1;
+  }
+  .blk-manage .prop-fields .prop-row[data-prop-id]:not([data-stack='1']) .prop-clear {
+    grid-area: 1 / 2;
+  }
 }
 /* 可抓的地方比看见的线宽 */
 .vcols-divider {
@@ -1004,10 +1114,23 @@ button.queryview-chip:hover {
   position: absolute;
   inset: 0 50%;
   width: var(--ui-sep);
-  background: var(--ui-border-subtle);
+  background: var(--ui-border);
+}
+.vcols-divider::after {
+  content: '';
+  position: absolute;
+  top: var(--ui-gap-3);
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--ui-gap-2);
+  height: var(--ui-gap-5);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-border);
 }
 .vcols-divider:hover::before,
-.vcols-divider[data-active='1']::before {
+.vcols-divider:hover::after,
+.vcols-divider[data-active='1']::before,
+.vcols-divider[data-active='1']::after {
   background: var(--ui-accent);
 }
 .vcols-view[data-stacked] {
@@ -1016,6 +1139,10 @@ button.queryview-chip:hover {
 }
 .vcols-view[data-stacked] > .vcols-col {
   flex-basis: auto;
+}
+.vcols-view[data-stacked] > .vcols-col ~ .vcols-col {
+  padding-top: var(--ui-gap-4);
+  border-top: var(--ui-sep) solid var(--ui-border);
 }
 .vcols-view[data-stacked] > .vcols-divider {
   display: none;
@@ -1102,6 +1229,74 @@ button.queryview-chip:hover {
   column-gap: var(--ui-gap-4);
 }
 
+/* 折叠三角在块标左侧，卡片边界会裁掉负偏移。读态和岛编辑共用这段留白。 */
+:is(.vcards, .vcol-cards)[data-layout='grid'] > .vcard > .vcard-body {
+  --vcard-gutter: calc(var(--ui-caret-out) + var(--ui-gutter-shift));
+
+  & > :is(.block-rows, .inline-editor) > .blk[data-depth='0'],
+  & > .inline-editor > .sec > .blk[data-depth='0'] {
+    column-gap: var(--ui-gap-4);
+
+    & > .left > .fold {
+      opacity: var(--ui-soft);
+    }
+    & > .blk-flow > .blk-alias {
+      font-size: var(--ui-fs-lg);
+      line-height: var(--ui-lh-tight);
+    }
+    & > .blk-flow > .blk-alias > .blk-alias-name {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-wrap: balance;
+    }
+    & > .blk-flow > .blk-alias > .blk-alias-btn {
+      flex: none;
+    }
+    & > .blk-flow > .blk-tags {
+      display: flex;
+      justify-content: flex-start;
+      margin: var(--ui-gap-2) 0;
+    }
+    & > .blk-flow > .blk-tags > .tag-chip {
+      margin-inline-start: 0;
+    }
+  }
+}
+
+/* 窄卡的属性按整组值换行，折叠计数和引用链接仍各占自己的可点击区域。 */
+:is(:is(.vcards, .vcol-cards)[data-layout='grid'] > .vcard > .vcard-body, .vm-node-body) {
+  & > :is(.block-rows, .inline-editor) > .blk[data-depth='0'] > .blk-props-line[data-props-density='summary'],
+  & > .inline-editor > .sec > .blk[data-depth='0'] > .blk-props-line[data-props-density='summary'] {
+    height: auto;
+    flex-wrap: wrap;
+    gap: var(--ui-gap-1) var(--ui-gap-4);
+    padding-inline-end: var(--props-mode-slot);
+    font-size: var(--ui-fs-sm);
+    line-height: var(--ui-lh-normal);
+
+    & > :is(.blk-prop, .blk-prop-more) {
+      flex: none;
+    }
+    & .blk-prop-name,
+    & .blk-prop-ico {
+      position: absolute;
+      clip-path: inset(50%);
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+    }
+    & .blk-prop-sep {
+      display: none;
+    }
+    & .blk-prop-value {
+      color: var(--ui-text-secondary);
+    }
+  }
+}
+
 /* 卡片的面不叠图片身体的 10px 底缝：卡片 padding 已经是底部的呼吸 */
 .vcard-body > .block-rows > .blk[data-depth='0'][data-asset='1'] > .blk-asset-body {
   --asset-bottom-gap: 0px;
@@ -1152,61 +1347,51 @@ button.queryview-chip:hover {
 }
 .vcard .vcard-cover {
   width: 100%;
-  aspect-ratio: 16 / 9;
+  padding: 0;
   overflow: hidden;
-  background: var(--ui-surface-sunken);
   flex: none;
-}
-.vcards[data-cover-ratio='4:3'] .vcard .vcard-cover {
-  aspect-ratio: 4 / 3;
-}
-.vcards[data-cover-ratio='1:1'] .vcard .vcard-cover {
-  aspect-ratio: 1 / 1;
+  cursor: zoom-in;
+  outline-offset: calc(-1 * var(--ui-focus-offset));
 }
 /*
  * 原比例＝固定卡宽、每张卡自己高度：宽度是版式的单位（每行几张、size 档位都按宽算），
  * 高度跟着图走；网格行随之参差（记录序即阅读序，不为对齐改走列序）。
  */
-.vcards[data-layout='grid'][data-cover-ratio='native'] {
+:is(.vcards, .vcol-cards)[data-layout='grid'][data-cover-ratio='native']:is([data-preset='gallery'], :has(> .vcard > .vcard-cover)) {
   align-items: start;
 }
-/*
- * 封面永远整图、不裁：封面是记录本身（或它选定的那张图），裁掉头尾等于在卡面上
- * 改动记录。比例档只管格子形状（16:9／4:3／1:1 改盒高、native 按像素尺寸定盒高，
- * 极端比例夹值防撑爆行）；余量留在 sunken 底上，与空封面位同一副读法。
- */
 .vcard .vcard-cover-img {
+  display: block;
   width: 100%;
-  height: 100%;
+  height: auto;
   object-fit: contain;
 }
 .vcard-gallery .vcard-summary {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-3);
   min-width: 0;
-  padding: var(--ui-gap-3);
+  padding: var(--ui-gap-4);
+  overflow-wrap: anywhere;
 }
 .vcard-gallery .vcard-title {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   color: var(--ui-text);
-  font-size: var(--ui-fs-md);
+  font-size: var(--ui-fs-lg);
   font-weight: var(--ui-fw-medium);
   line-height: var(--ui-lh-tight);
-  word-break: break-word;
 }
 .vcard-gallery .vcard-props {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-1);
+  display: grid;
+  grid-template-columns: fit-content(32%) minmax(0, 1fr);
+  gap: var(--ui-gap-1) var(--ui-gap-3);
   min-width: 0;
 }
 .vcard-gallery .vcard-prop {
-  display: flex;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
   width: 100%;
   margin: 0;
   padding: var(--ui-gap-1);
@@ -1217,17 +1402,17 @@ button.queryview-chip:hover {
   min-width: 0;
   color: var(--ui-text-secondary);
   font-family: inherit;
-  font-size: var(--ui-fs-xs);
-  line-height: var(--ui-lh-tight);
+  font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-normal);
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .vcard-gallery .vcard-prop:hover {
   background: var(--ui-surface-sunken);
 }
 .vcard-gallery .vcard-prop-name {
-  flex: 0 0 auto;
-  max-width: 45%;
+  min-width: 0;
   color: var(--ui-text-tertiary);
 }
 .vcard-gallery .vcard-prop:focus-visible {
@@ -1244,15 +1429,21 @@ button.queryview-chip:hover {
   text-underline-offset: 2px;
 }
 .vcard-gallery .vcard-prop-value {
-  flex: 1;
   min-width: 0;
+  white-space: pre-wrap;
   color: var(--ui-text);
 }
 .vcard-gallery .vcard-prop-value.blk-prop-multi {
   display: flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
-  overflow: hidden;
+  min-width: 0;
+}
+.vcard-gallery .vcard-prop-value :is(.blk-prop-chips, .blk-prop-assets) {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.vcard-gallery .vcard-prop-value .blk-prop-chip {
+  min-width: 0;
+  max-width: 100%;
 }
 .vcard-gallery .vcard-prop-value.blk-prop-progress {
   display: flex;
@@ -1262,14 +1453,6 @@ button.queryview-chip:hover {
 .vcard-gallery .vcard-prop-value .prop-asset-thumb {
   cursor: pointer;
 }
-.vcard-gallery .vcard-prop-value .blk-prop-assets {
-  min-width: 0;
-}
-.vcard-gallery .blk-prop-count {
-  flex: 0 0 auto;
-  white-space: nowrap;
-  color: var(--ui-text-tertiary);
-}
 .vcard-gallery .vcard-prop-pending .vcard-prop-value {
   color: var(--ui-text-tertiary);
 }
@@ -1278,36 +1461,53 @@ button.queryview-chip:hover {
 .vc {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-2);
-  /* 年视图格内数字按容器宽分档（见下方 @container）：容器就是这张视图的宽，量它不量视口 */
+  gap: var(--ui-gap-3);
+  min-width: 0;
+  max-width: 100%;
   container-type: inline-size;
 }
 .vc-head {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-1);
 }
-.vc-title {
-  font-weight: var(--ui-fw-medium);
-  color: var(--ui-text);
-  font-variant-numeric: tabular-nums;
-  padding: 0 var(--ui-gap-1);
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.vc-title:hover { color: var(--ui-accent); }
+.vc-title,
 .vc-nav {
+  min-height: var(--ui-btn-h);
   padding: 0 var(--ui-gap-2);
   border: 0;
+  border-radius: var(--ui-radius-lg);
   background: transparent;
-  color: var(--ui-text-secondary);
   cursor: pointer;
+}
+.vc-title {
+  min-width: 0;
+  font-weight: var(--ui-fw-medium);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-lh-tight);
+  text-wrap: balance;
+}
+.vc-nav {
+  display: grid;
+  flex: none;
+  width: var(--ui-btn-h);
+  place-items: center;
+  color: var(--ui-text-secondary);
+}
+.vc-title:hover, .vc-nav:hover {
+  color: var(--ui-text);
+  background: var(--ui-bg-hover);
 }
 .vc-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--ui-sep);
+  min-width: 0;
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-ctl-sm);
+  overflow: clip;
 }
 .vc-grid[data-weeknums='1'] {
   grid-template-columns: auto repeat(7, minmax(0, 1fr));
@@ -1316,60 +1516,69 @@ button.queryview-chip:hover {
 .vc-grid:not([data-weeknums='1']) > .vc-weeknum-head {
   display: none;
 }
-.vc-weeknum {
-  display: flex;
-  justify-content: center;
-  padding-top: var(--ui-gap-1);
-  font-size: var(--ui-fs-2xs);
+.vc-weeknum,
+.vc-week {
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  text-align: center;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-medium);
+  background: var(--ui-surface-sunken);
+}
+.vc-weeknum,
+.vc-weeknum-head {
   color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-normal);
   font-variant-numeric: tabular-nums;
 }
-.vc-week {
-  padding-block: var(--ui-gap-1);
-  text-align: center;
-  font-size: var(--ui-fs-2xs);
-  color: var(--ui-text-tertiary);
-}
-.vc-weeknum-head {
-  text-align: center;
-  padding-top: 0;
-  line-height: 1.6;
-}
+.vc-weeknum-head { align-content: center; }
+.vc-weeknum { padding-top: var(--ui-gap-3); }
 .vc-day {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-1);
-  min-height: 4.5rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  align-items: center;
+  row-gap: var(--ui-gap-1);
+  min-height: 4.75rem;
   padding: var(--ui-gap-2);
-  box-shadow: 0 0 0 var(--ui-sep) var(--ui-border-subtle);
+  box-shadow: 0 0 0 var(--ui-sep) var(--ui-border);
   min-width: 0;
+}
+.vc-day[data-date] { cursor: pointer; }
+.vc-day[data-other='1'] { background: var(--ui-surface-sunken); }
+.vc-day[data-today='1'] { background: var(--ui-accent-soft); }
+.vc-day[data-date]:not([data-today]):hover { background: var(--ui-bg-hover); }
+.vc-day-num {
+  min-width: 0;
+  width: 1.7em;
+  padding: 0;
+  line-height: 1.7;
+  border: 0;
+  border-radius: var(--ui-radius-pill);
+  background: transparent;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
   cursor: pointer;
 }
-.vc-day:hover { background: var(--ui-bg-hover); }
-/* 前后补白：在格子外那几天仍然画（用户要看到「上月末」的那种连续感） */
-.vc-day[data-other='1'] {
-  opacity: var(--ui-quiet);
+.vc-day[data-other='1'] .vc-day-num {
+  color: var(--ui-text-tertiary);
+  font-weight: var(--ui-fw-normal);
 }
-/* 今天的日期反白成一颗圆：一个没有「当前」的网格里，第一眼要找的就是今天 */
 .vc-day[data-today='1'] .vc-day-num {
-  align-self: flex-start;
-  min-width: 1.6em;
-  border-radius: var(--ui-radius-pill);
   background: var(--ui-accent);
   color: var(--ui-surface);
-  text-align: center;
-}
-.vc-day-num {
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
-  font-variant-numeric: tabular-nums;
 }
 .vc-day-lunar,
 .vc-day-festival {
   display: none;
+  padding-inline-end: var(--ui-gap-1);
+  text-align: end;
   font-size: var(--ui-fs-2xs);
-  line-height: 1.05;
-  white-space: nowrap;
+  line-height: 1.2;
   color: var(--ui-text-tertiary);
 }
 .vc-day-festival {
@@ -1380,24 +1589,48 @@ button.queryview-chip:hover {
 .vc-grid[data-festival-line='1'] .vc-day-festival {
   display: block;
 }
-.vc-grid[data-lunar-line='1'] .vc-day-lunar {
-  min-height: 1.05em;
-}
-.vc-grid[data-festival-line='1'] .vc-day-festival {
-  min-height: 1.05em;
-}
 .vc-item {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-gap-1);
   overflow: hidden;
-  padding: 0 var(--ui-gap-1);
+  padding: var(--ui-gap-1) var(--ui-gap-2);
   border: 0;
-  border-radius: var(--ui-radius-sm);
+  border-inline-start: 2px solid var(--ui-accent);
+  border-radius: var(--ui-radius-md);
   background: var(--ui-accent-soft);
   color: var(--ui-text);
   font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
   text-align: left;
   cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+}
+.vc-day > :is(.vc-item, .vc-more) { grid-column: 1 / -1; }
+.vc-item:hover, .vc-allday-bar:hover, .vc-bar:hover { box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent); }
+
+.vc-item-cover {
+  display: block;
+  flex: 0 0 1.75rem;
+  width: 1.75rem;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--ui-radius-xs);
+}
+.vc-item-cover:empty {
+  display: none;
+}
+.vc-item-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.vc-item-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   min-width: 0;
 }
 /*
@@ -1413,17 +1646,46 @@ button.queryview-chip:hover {
   font-size: var(--ui-fs-2xs);
 }
 .vc-more {
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-2xs);
+  padding: 0 var(--ui-gap-2);
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  background: transparent;
+  color: var(--ui-accent);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-medium);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
 }
-.vc-more[data-jump='1'] { padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
-.vc-more[data-jump='1']:hover { color: var(--ui-accent); }
+.vc-more:hover { background: var(--ui-accent-soft); }
+@container (max-width: 600px) {
+  .vc-day { padding: var(--ui-gap-1); }
+  .vc-day-lunar, .vc-day-festival {
+    grid-column: 1 / -1;
+    text-align: start;
+    padding: 0;
+  }
+  .vc-week, .vc-weeknum { padding-inline: var(--ui-gap-1); }
+  .vc-day .vc-item { padding-inline: var(--ui-gap-1); }
+  .vc-day .vc-item-cover { display: none; }
+}
+@container (max-width: 320px) {
+  .vc-day { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  .vc-day-num { width: min(100%, 1.65em); font-size: var(--ui-fs-xs); }
+  .vc-week { font-size: var(--ui-fs-2xs); padding-inline: 0; }
+  .vc-day .vc-item { width: 80%; height: var(--ui-gap-4); padding: 0; border: 0; background: var(--ui-accent); }
+  .vc-day .vc-item-info { overflow: hidden; height: 0; }
+  .vc-day .vc-more { padding: 0; font-size: var(--ui-fs-2xs); }
+}
+@container (max-width: 240px) {
+  .vc-week-tail { display: none; }
+}
 .vc-undated {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ui-gap-1);
-  padding-top: var(--ui-gap-2);
+  gap: var(--ui-gap-2);
+  padding-top: var(--ui-gap-3);
   border-top: 1px solid var(--ui-border-subtle);
 }
 .vc-undated-title {
@@ -1437,9 +1699,9 @@ button.queryview-chip:hover {
 */
 /* 整年一张 grid 共享列宽：月份名列与合计列都按全行最宽定宽，12 行逐列对齐（逐行 grid 时 auto 列各行各算、列错位） */
 .vc-years { display: grid; grid-template-columns: auto repeat(31, minmax(0, 1fr)) auto; gap: 2px; align-items: center; }
-.vc-year-month { color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0; border: 0; background: transparent; cursor: pointer; text-align: left; }
+.vc-year-month { color: var(--ui-text-secondary); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0; border: 0; background: transparent; cursor: pointer; text-align: left; }
 .vc-year-month:hover { color: var(--ui-text); }
-.vc-year-total { color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; text-align: right; padding-inline-start: var(--ui-gap-1); white-space: nowrap; }
+.vc-year-total { color: var(--ui-text); font-weight: var(--ui-fw-medium); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; text-align: right; padding-inline-start: var(--ui-gap-1); white-space: nowrap; }
 /* 不存在的日子的填充位：只占列、不画格（与真实存在的日子空心边框区分） */
 .vc-year-pad { aspect-ratio: 1; }
 /* 格内数字不贴边：格宽随容器流体变化，字号按容器宽比例缩放并封顶在 2xs 档——
@@ -1448,7 +1710,7 @@ button.queryview-chip:hover {
 .vc-year-day[data-level='1'] { background: var(--ui-heat-1); }
 .vc-year-day[data-level='2'] { background: var(--ui-heat-2); }
 .vc-year-day[data-level='3'] { background: var(--ui-heat-3); }
-.vc-year-day[data-level='4'] { background: var(--ui-accent); color: var(--ui-text-inverse); }
+.vc-year-day[data-level='4'] { background: var(--ui-accent); color: var(--ui-surface); }
 .vc-year-day[data-today='1'] { outline: 1px solid var(--ui-accent); }
 /* 空格也要成形：只靠底色时空格与面板底同色、整张网格在空白月份里消失（读作一个洞）；
    给 level 0 一道淡边框，网格结构在整年都站得住，有值格仍只由底色与数字说话 */
@@ -1471,9 +1733,9 @@ button.queryview-chip:hover {
 .vc-lane-heads, .vc-allday, .vc-timegrid { display: grid; grid-template-columns: var(--vc-gutter) minmax(0, 1fr); }
 .vc-head-days { display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); }
 .vc-alldays { position: relative; display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); --vc-all-row: 1.75rem; min-height: calc(var(--vc-all-lanes, 1) * var(--vc-all-row) + 4px); border-bottom: 1px solid var(--ui-border-subtle); }
-.vc-lane-day { color: var(--ui-text-tertiary); font-size: var(--ui-fs-xs); text-align: center; font-variant-numeric: tabular-nums; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.vc-lane-day { color: var(--ui-text-secondary); font-weight: var(--ui-fw-medium); min-height: var(--ui-btn-h); font-size: var(--ui-fs-xs); text-align: center; font-variant-numeric: tabular-nums; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .vc-lane-day:hover { color: var(--ui-text); }
-.vc-lane-day[data-today='1'] { color: var(--ui-accent); }
+.vc-lane-day[data-today='1'] { color: var(--ui-accent); background: var(--ui-accent-soft); border-radius: var(--ui-radius-md); }
 .vc-allday-col { min-width: 0; border-left: 1px solid var(--ui-border-subtle); }
 .vc-allday-bar { position: absolute; top: calc(2px + var(--vc-all-lane, 0) * var(--vc-all-row)); height: calc(var(--vc-all-row) - 2px); display: flex; align-items: center; gap: var(--ui-gap-1); box-sizing: border-box; overflow: hidden; padding: 0 var(--ui-gap-1); border: 0; border-radius: var(--ui-radius-sm); background: var(--ui-accent-soft); color: var(--ui-text); font-size: var(--ui-fs-2xs); text-align: left; cursor: pointer; }
 /* 时刻段是报出来的量、不是正文：固定、弱色、等宽数字；标题是可缩的那一件（`.ui-ellipsis`） */
@@ -1481,8 +1743,8 @@ button.queryview-chip:hover {
 .vc-bar-title { display: block; flex: 1; min-width: 0; }
 .vc-timegrid { display: grid; grid-template-columns: var(--vc-gutter) minmax(0, 1fr); }
 .vc-hours { display: flex; flex-direction: column; }
-.vc-hour { flex: 1; color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); border-top: 1px solid var(--ui-border-subtle); }
-.vc-daycols { position: relative; display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); }
+.vc-hour { flex: 1; font-variant-numeric: tabular-nums; color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); border-top: 1px solid var(--ui-border-subtle); }
+.vc-daycols { position: relative; background: repeating-linear-gradient(to bottom, var(--ui-border-subtle) 0 var(--ui-sep), transparent var(--ui-sep) calc(100% / 24)); display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); }
 .vc-daycol { position: relative; min-width: 0; border-left: 1px solid var(--ui-border-subtle); }
 .vc-dot { position: absolute; left: 50%; width: 6px; height: 6px; margin-left: -3px; padding: 0; border: 0; border-radius: 50%; background: var(--ui-accent); cursor: pointer; }
 .vc-dot[data-stack='1'] { transform: translateY(4px); }
@@ -1493,12 +1755,14 @@ button.queryview-chip:hover {
 .vc-dot[data-stack='6'] { transform: translateY(16px); }
 .vc-dot[data-stack='7'] { transform: translateY(-12px); }
 .vc-bar { position: absolute; top: 0; left: calc(var(--vc-lane, 0) * 100% / var(--vc-lanes, 1) + 1px); width: calc(100% / var(--vc-lanes, 1) - 2px); display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden; padding: 1px var(--ui-gap-1); border: 0; border-radius: var(--ui-radius-sm); background: var(--ui-accent-soft); color: var(--ui-text); font-size: var(--ui-fs-2xs); line-height: 1.25; text-align: left; cursor: pointer; }
-.vc-lane-more { position: absolute; right: 2px; bottom: 2px; }
+.vc-lane-more { grid-column: 2; min-height: var(--ui-btn-h); }
 
-/* ---------------------------------------------------------------- 思维导图
-   HTML 画节点（文字要在窄宽下省略）、SVG 画边。 */
+/* ---------------------------------------------------------------- 思维导图 */
 .vm {
+  position: relative;
   display: flex;
+  flex: 0 0 100%;
+  min-width: 0;
   flex-direction: column;
   gap: var(--ui-gap-2);
   /* 正文态主任务是读正文：滚轮停在导图上不该被它劫持（滚动陷阱）⇒ 不产生滚动，
@@ -1514,18 +1778,13 @@ button.queryview-chip:hover {
   color: var(--ui-warn);
   font-size: var(--ui-fs-xs);
 }
-/* 点阵网格：画布是一张纸，不是一段文；点用 token 色，随主题走 */
-.vm {
-  background-color: var(--ui-surface-sunken);
-  background-image: radial-gradient(var(--ui-border) 1px, transparent 1px);
-  background-size: 16px 16px;
-  background-position: -1px -1px;
-}
 /* 视口壳撑出滚动区（尺寸＝内容×scale），画布按同一 scale 变换：节点与 SVG 边同坐标系 */
 .vm-viewport {
   position: relative;
   flex: 0 0 auto;
-  margin-inline: auto;
+  margin: auto;
+  /* 缩小时 transform 前的原始尺寸不能继续撑出可平移的空白。 */
+  overflow: clip;
 }
 .vm-canvas {
   position: relative;
@@ -1539,11 +1798,13 @@ button.queryview-chip:hover {
   display: block;
   overflow: visible;
   pointer-events: none;
+  opacity: var(--ui-soft);
 }
 .vm-edge {
   fill: none;
-  stroke: var(--ui-border);
+  stroke: var(--ui-text-secondary);
   stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
 }
 /* 节点是纸面上的**卡片**：Sunken 底板上再铺 Sunken 会读成「没有卡片」，
    所以节点用 surface ＋ 细线 ＋ low 影浮起来；根用强调底色区分身份。 */
@@ -1552,8 +1813,8 @@ button.queryview-chip:hover {
   box-sizing: border-box;
   display: block;
   padding: 0;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-md);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-ctl-sm);
   background: var(--ui-surface);
   color: var(--ui-text);
   box-shadow: var(--ui-shadow-low);
@@ -1566,7 +1827,7 @@ button.queryview-chip:hover {
   overflow: visible;
 }
 .vm-node:hover {
-  border-color: var(--ui-border);
+  border-color: var(--ui-text-tertiary);
   box-shadow: var(--ui-shadow-mid);
 }
 .vm-node:focus-within {
@@ -1580,9 +1841,8 @@ button.queryview-chip:hover {
   color: var(--ui-text-secondary);
 }
 .vm-node[data-depth='0'] {
-  background: var(--ui-accent-soft);
-  border-color: transparent;
-  box-shadow: none;
+  background: linear-gradient(var(--ui-accent-soft), var(--ui-accent-soft)), var(--ui-surface);
+  border-color: var(--ui-accent);
   font-weight: var(--ui-fw-medium);
 }
 /* 节点标签随节点行一起画（与卡片/大纲同一份行渲染器），根节点不再另起标签头 */
@@ -1592,12 +1852,12 @@ button.queryview-chip:hover {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: var(--ui-gap-2) var(--ui-gap-3);
+  padding: var(--ui-gap-3) var(--ui-gap-4);
   cursor: text;
 }
 .vm-node-body .blk {
   padding-left: calc(var(--vm-node-gutter) + var(--depth, 0) * var(--ui-indent));
-  column-gap: var(--ui-gap-2);
+  column-gap: var(--ui-gap-4);
   --ui-blk-gutter: var(--vm-node-gutter);
 }
 .vm-node-body .blk-view-body {
@@ -1640,8 +1900,8 @@ button.queryview-chip:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: var(--ui-gap-6);
+  height: var(--ui-gap-6);
   padding: 0;
   border: 1px solid var(--ui-border);
   border-radius: 50%;
@@ -1655,30 +1915,9 @@ button.queryview-chip:hover {
   color: var(--ui-text);
   border-color: var(--ui-accent);
 }
-/* 空导图的首个子块入口（抬头新行已退场；空态里必留动作） */
-.vm-empty-add {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
-  margin-inline-start: var(--ui-gap-2);
-  padding: 2px var(--ui-gap-2);
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface);
-  color: var(--ui-text);
-  font: inherit;
-  cursor: pointer;
-}
-.vm-empty-add:hover,
-.vm-empty-add:focus-visible {
-  border-color: var(--ui-accent);
-}
 .vm-focus-exit {
-  position: absolute;
-  left: var(--ui-gap-3);
-  top: var(--ui-gap-3);
-  z-index: var(--ui-z-chrome);
   display: inline-flex;
+  margin: 0 0 var(--ui-gap-3) var(--ui-gap-3);
   align-items: center;
   gap: var(--ui-gap-1);
   padding: 2px var(--ui-gap-2);
@@ -1701,15 +1940,25 @@ button.queryview-chip:hover {
   border-color: var(--ui-accent);
   box-shadow: var(--ui-shadow-mid);
 }
-/* 不滚动外壳：工具条/看全貌钉在它上面，画布滚动时纹丝不动 */
-.vm-frame { position: relative; display: flex; flex-direction: column; min-width: 0; }
-/* 画布工具条：宽屏态常驻（左下），正文态藏——正文用角上的「看全貌」 */
+/* 控件独占底部一行，缩放、平移和窄栏都不遮住末端节点。 */
+.vm-frame {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  background-color: var(--ui-surface-sunken);
+  background-image: radial-gradient(var(--ui-border-subtle) 1px, transparent 1px);
+  background-size: 20px 20px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-ctl-sm);
+}
 .vm-tools {
-  position: absolute;
-  left: var(--ui-gap-3);
-  bottom: var(--ui-gap-3);
-  z-index: var(--ui-z-chrome);
   display: none;
+  order: 1;
+  margin: 0 var(--ui-gap-3) var(--ui-gap-3) auto;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: var(--ui-gap-1);
   width: max-content;
@@ -1732,7 +1981,13 @@ button.queryview-chip:hover {
   color: var(--ui-text-secondary);
   cursor: pointer;
 }
-.vm-tool:hover { background: var(--ui-bg-hover); color: var(--ui-text); }
+.vm-tool:enabled:hover { background: var(--ui-bg-hover); color: var(--ui-text); }
+.vm-tool:disabled { cursor: default; opacity: var(--ui-soft); }
+.vm-tool[aria-pressed='true'] { background: var(--ui-accent-soft); color: var(--ui-accent); }
+.vm-frame :is(.vm-tool, .vm-node-actions button, .vm-focus-exit, .vm-viewall, .vm-empty-add):focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: var(--ui-focus-offset);
+}
 .vm-zoom-pct {
   min-width: 44px;
   text-align: center;
@@ -1741,11 +1996,8 @@ button.queryview-chip:hover {
 }
 .vm-tool-sep { width: 1px; height: 16px; background: var(--ui-border); margin-inline: var(--ui-gap-1); }
 .vm-viewall {
-  position: absolute;
-  right: var(--ui-gap-3);
-  bottom: var(--ui-gap-3);
-  z-index: var(--ui-z-chrome);
-  display: block;
+  order: 1;
+  margin: 0 var(--ui-gap-3) var(--ui-gap-3) auto;
   width: max-content;
   padding: 2px var(--ui-gap-2);
   background: var(--ui-surface);
@@ -1763,9 +2015,8 @@ body[data-axis='wide'] .vm {
   overflow: auto;
   overscroll-behavior: contain; /* 滚导图，不漏给外层 */
 }
-body[data-axis='wide'] .vm-tools { display: flex; }
+body[data-axis='wide'] .vm-tools:not([hidden]) { display: flex; }
 body[data-axis='wide'] .vm-viewall { display: none; }
-/* 看全貌按钮在宽屏态也让位给工具条里的 fit；正文态固定右下角由 .vm-frame 承载 */
 
 /* ---------------------------------------------------------------- 提及栏的候选引用 */
 
@@ -1839,18 +2090,7 @@ body[data-axis='wide'] .vm-viewall { display: none; }
   color: var(--ui-text-tertiary);
 }
 
-/* ---------------------------------------------------------- 块操作按钮的显隐（**唯一一份**）
-
-   平表的行（`.tv-row`）与结构映射表的格（`.lt-cell`）都读这一条：块标与删除
-   只在**悬停**或**键盘聚焦**时露出，平时不占视觉。
-
-   两个坑都真踩过：
-   · 用 `visibility: hidden` 藏 ⇒ 元素**不在 Tab 序列里**（键盘永远到不了）；
-     两种表还各错一半：平表块标是 `opacity: 0`（能聚焦但不显形）、结构映射表的块标根本到不了。
-     所以统一成 `opacity` —— 聚焦态靠 `:focus-visible` 显形。
-   · 隐藏时连 `pointer-events` 一起关掉：这两枚按钮浮在文字上方，看不见却可点是误触
-     （`pointer-events` 会继承，`.lt-chrome` 上那一层也是为同一个原因）。
-   不加入场动画：这是每天见上百次的 hover 件（频率表里那一档是「不动画」）。 */
+/* 删除按钮保持在 Tab 序列里，未显形时不吃指针事件。 */
 .tv-del,
 .lt-del {
   opacity: 0;

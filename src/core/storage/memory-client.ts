@@ -28,7 +28,7 @@ import { DELETED_AT_PROP, aliasesOf, listsOf, isDeleted, type Block } from '../m
 import { journalDate, journalDateRefsOf, isJournal } from '../identity/journal.ts'
 import { normalizeAlias } from '../identity/address-key.ts'
 import { sameValue } from '../infra/same-value.ts'
-import { ensureIndexLists, relationsTo, type Index } from '../infra/index-port.ts'
+import { ensureVisibleLists, relationsTo, type Index } from '../infra/index-port.ts'
 import type { BlockStore } from '../model/store.ts'
 import { positionsOf, rowsOfBlock, type RawLibraryRows, type StoredWorkspace } from './db-rows.ts'
 import type { AliasTarget, CandidatePage, LibraryCatalog, LibraryDocRows, LibraryDocWindow } from './library-reads.ts'
@@ -387,7 +387,7 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
       )
       journals.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
       trash.sort((a, b) => (a.deleted !== b.deleted ? b.deleted - a.deleted : a.id < b.id ? -1 : 1))
-      const lists = ensureIndexLists(index(), forest())
+      const lists = ensureVisibleLists(index(), forest())
       const tags = lists.tags
         .filter((b) => !isDeleted(b) && aliasesOf(b).length > 0)
         .map((b) => ({ id: b.id, name: aliasesOf(b)[0]! }))

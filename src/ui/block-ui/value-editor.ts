@@ -41,7 +41,7 @@ import { renderIcon } from '../../view/icons.ts'
 import { EditableBlock } from './editable-block.ts'
 import { chipDel } from './config-sections.ts'
 import { onCommitKeys } from './keys.ts'
-import { assetRefSummary, makeAssetThumb } from './asset-value.ts'
+import { activateAssetRef, assetRefSummary, makeAssetThumb } from './asset-value.ts'
 import {
   assetGalleryAppend,
   assetGalleryMove,
@@ -74,7 +74,7 @@ export type CellEditorDeps = Partial<
     | 'refLabel'
     | 'tagName'
     | 'openRef'
-    | 'activateAsset'
+    | 'assetActivation'
     | 'refIcon'
     | 'assetContextMenu'
   >
@@ -486,7 +486,8 @@ function mountImageGallery(
       })
       thumb.classList.add('prop-asset-thumb--gallery')
       thumb.dataset.valueIndex = String(index)
-      if (deps?.activateAsset) {
+      const activation = deps?.assetActivation
+      if (activation) {
         thumb.dataset.assetOpen = '1'
         thumb.tabIndex = 0
         thumb.setAttribute('role', 'button')
@@ -497,7 +498,7 @@ function mountImageGallery(
         const activate = (e: Event): void => {
           if (performance.now() < ignoreClickUntil) return
           e.stopPropagation()
-          deps.activateAsset!(ref, row.label)
+          activateAssetRef(ref, row, thumb, activation)
         }
         thumb.addEventListener('click', activate)
         thumb.addEventListener('keydown', (e) => {
@@ -1276,11 +1277,12 @@ export function makeCellEditor(
             })
           },
         })
-        if (deps?.activateAsset) {
+        const activation = deps?.assetActivation
+        if (activation) {
           thumb.dataset.assetOpen = '1'
           thumb.addEventListener('click', (e) => {
             e.stopPropagation()
-            deps.activateAsset!(ref, row.label)
+            activateAssetRef(ref, row, thumb, activation)
           })
         }
         thumbs.appendChild(thumb)

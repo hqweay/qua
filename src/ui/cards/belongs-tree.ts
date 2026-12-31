@@ -28,6 +28,9 @@ import { assetRefView, onAssetsChange } from '../../view/asset-views.ts'
 import type { IdentityKind } from '../../core/model/model.ts'
 import { t } from '../../core/infra/msg.ts'
 import {
+  directoryPage,
+  directoryPageBudget,
+  directoryRowsByKey,
   filterDirectoryRows,
   sortDirectoryRows,
   type DirectorySort,
@@ -67,6 +70,7 @@ const SORT_DEFS = [
   { key: 'name', label: 'ui.belongs.sortName' },
   { key: 'time', label: 'ui.belongs.sortTime' },
 ] as const satisfies readonly { key: DirectorySort; label: string }[]
+const DIRECTORY_PAGE_SIZE = 80
 
 export interface BelongsTreeDeps {
   /**
@@ -110,6 +114,7 @@ export class BelongsTree {
   private face: DirectoryFace = 'page'
   /** 面内过滤词（视图状态，切面清空） */
   private query = ''
+  private shownRows = DIRECTORY_PAGE_SIZE
 
   /** 输入法组合闸：组合期不过滤，组合结束只发一次 */
   private readonly gate = new QueryGate()
@@ -121,12 +126,15 @@ export class BelongsTree {
   private readonly listEl: HTMLElement
   private readonly emptyEl: HTMLElement
   private readonly createBtn: HTMLButtonElement
+  private readonly countEl: HTMLElement
+  private readonly moreBtn: HTMLButtonElement
+  private readonly pageObserver: IntersectionObserver
   private readonly wraps = new KeyedNodes<string, BelongsWrapParts>()
-  // 长目录保留全部行以便搜索和拖放，但只为视口内的页求字段、取图片。
   private readonly visible = new Set<BelongsWrapParts>()
+  private cardVisible = false
   private readonly observer = new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {
-      const parts = this.wraps.peek((target as HTMLElement).dataset.belongsId ?? '')
+      const parts = this.wraps.peek((target as HTMLElement).dataset.belongsRowKey ?? '')
       if (!parts || parts.wrap !== target) continue
       if (isIntersecting) this.visible.add(parts)
       else this.visible.delete(parts)
@@ -136,6 +144,7 @@ export class BelongsTree {
   private readonly offAssets = onAssetsChange(() => {
     for (const parts of this.visible) this.syncCover(parts)
   })
+  private paintedRows = new Map<string, Map<string, BelongsRow>>()
   private readonly ctx: BlockRenderCtx
 
   constructor(deps: BelongsTreeDeps) {
@@ -163,6 +172,7 @@ export class BelongsTree {
         if (this.face === face) return
         this.face = face
         this.query = ''
+        this.resetPage()
         this.filterEl.value = ''
         this.gate.reset()
         this.deps.refresh()
@@ -181,12 +191,14 @@ export class BelongsTree {
     filter.addEventListener('compositionend', () => {
       if (this.gate.compositionEnd(filter.value)) {
         this.query = filter.value
+        this.resetPage()
         this.paintList()
       }
     })
     filter.addEventListener('input', () => {
       if (this.gate.input(filter.value)) {
         this.query = filter.value
+        this.resetPage()
         this.paintList()
       }
     })
@@ -213,6 +225,7 @@ export class BelongsTree {
       btn.addEventListener('click', () => {
         if (this.deps.sortOf(this.face) === def.key) return
         this.deps.setSort(this.face, def.key)
+        this.resetPage()
         this.sync()
       })
       this.sortBtns.set(def.key, btn)
@@ -225,6 +238,18 @@ export class BelongsTree {
 
     this.emptyEl = cardNote('')
 
+    this.countEl = document.createElement('span')
+    this.moreBtn = document.createElement('button')
+    this.moreBtn.type = 'button'
+    this.moreBtn.className = 'belongs-more'
+    this.moreBtn.addEventListener('click', () => this.showMore())
+    // 外槽可能裁掉目录下半截。分页看列表自己的视口，封面仍看整个窗口。
+    this.pageObserver = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return
+      // 换词或手动翻页后，上一批的相交通知可能才送到。
+      if (this.moreBtn.getBoundingClientRect().top <= this.listEl.getBoundingClientRect().bottom) this.showMore()
+    }, { root: this.listEl })
+
     this.createBtn = document.createElement('button')
     this.createBtn.type = 'button'
     this.createBtn.className = 'belongs-create'
@@ -232,13 +257,25 @@ export class BelongsTree {
   }
 
   /** 每次整槽重画都从这里取一张卡（身体恒为同一棵，只对账） */
-  card(): DockCard {
-    return this.sync()
+  card(visible: boolean): DockCard {
+    if (!visible) {
+      this.cardVisible = false
+      for (const parts of this.visible) this.syncCover(parts)
+      this.observer.disconnect()
+      this.pageObserver.disconnect()
+      this.visible.clear()
+    } else {
+      this.cardVisible = true
+      this.sync()
+    }
+    return { id: 'belongs', title: t('ui.belongs.treeTitle'), body: this.bodyEl }
   }
 
   dispose(): void {
+    this.cardVisible = false
     this.offAssets()
     this.observer.disconnect()
+    this.pageObserver.disconnect()
     this.visible.clear()
   }
 
@@ -269,7 +306,7 @@ export class BelongsTree {
   }
 
   /** 把静态零件与列表写成当前这一份的形状（同序的节点一个不动） */
-  sync(): DockCard {
+  private sync(): void {
     for (const [face, btn] of this.tabBtns) {
       const on = face === this.face
       if (on) btn.dataset.active = '1'
@@ -290,20 +327,21 @@ export class BelongsTree {
       btn.setAttribute('aria-pressed', on ? 'true' : 'false')
     }
     this.paintList()
-    return { id: 'belongs', title: t('ui.belongs.treeTitle'), body: this.bodyEl }
   }
 
   // 本面的有效行：先按名字过滤，再按一级段排序——根之间换序、子树整段跟随；
   // 平铺面每行 depth=0，各自成段，自然就是全排。一个算法覆盖两种面。
   private visibleRows(): readonly BelongsRow[] {
     const all = this.deps.rows(this.face)
-    const matched = filterDirectoryRows(all, this.query, this.deps.find)
-    return sortDirectoryRows(matched, this.deps.sortOf(this.face), this.deps.find)
+    const matched = this.query.trim() === '' ? all : filterDirectoryRows(all, this.query, this.deps.find)
+    const sort = this.deps.sortOf(this.face)
+    return sort === 'default' ? matched : sortDirectoryRows(matched, sort, this.deps.find)
   }
 
   private submitCreate(name: string): void {
     if (name === '' || this.deps.hasName(name)) return
     this.query = ''
+    this.resetPage()
     this.filterEl.value = ''
     this.deps.create(this.face, name)
   }
@@ -315,19 +353,42 @@ export class BelongsTree {
   relabel(ids: ReadonlySet<string>): void {
     if (ids.size === 0) return
     for (const id of ids) {
-      const parts = this.wraps.peek(id)
-      if (!parts?.row) continue
-      this.syncWrap(parts.row)
+      for (const [key, row] of this.paintedRows.get(id) ?? []) this.syncWrap(key, row)
     }
+  }
+
+  private resetPage(): void {
+    this.shownRows = DIRECTORY_PAGE_SIZE
+    this.listEl.scrollTop = 0
+  }
+
+  private showMore(): void {
+    if (!this.cardVisible || !this.moreBtn.isConnected) return
+    this.shownRows += DIRECTORY_PAGE_SIZE
+    this.paintList()
   }
 
   /** 局部重画列表：过滤/排序都不动过滤框与卡壳；行按块 id 复用外壳 */
   private paintList(): void {
-    const rows = this.visibleRows()
+    const allRows = this.visibleRows()
+    this.shownRows = directoryPageBudget(this.shownRows, allRows.length, DIRECTORY_PAGE_SIZE)
+    const page = directoryPage(allRows, this.shownRows)
+    const keyedRows = directoryRowsByKey(page.rows)
+    this.paintedRows = new Map()
+    for (const [key, row] of keyedRows) {
+      let occurrences = this.paintedRows.get(row.block.id)
+      if (!occurrences) this.paintedRows.set(row.block.id, (occurrences = new Map()))
+      occurrences.set(key, row)
+    }
     const name = this.query.trim()
     const creatable = name !== '' && !this.deps.hasName(name)
     const desired: Node[] = []
-    if (rows.length === 0) {
+    if (page.total > DIRECTORY_PAGE_SIZE) {
+      this.countEl.className = 'belongs-count'
+      this.countEl.textContent = `${page.shown} / ${page.total}`
+      desired.push(this.countEl)
+    }
+    if (page.shown === 0) {
       if (creatable) desired.push(this.syncCreateBtn(name))
       else {
         const text = t(FACE_EMPTIES[this.face])
@@ -335,11 +396,25 @@ export class BelongsTree {
         desired.push(this.emptyEl)
       }
     } else {
-      for (const row of rows) desired.push(this.syncWrap(row))
+      for (const occurrences of this.paintedRows.values()) {
+        for (const [key, row] of occurrences) desired.push(this.syncWrap(key, row))
+      }
       if (creatable) desired.push(this.syncCreateBtn(name))
     }
+    if (page.hasMore) {
+      this.moreBtn.textContent = t('ui.doctree.more')
+      desired.push(this.moreBtn)
+    }
     syncChildren(this.listEl, desired)
-    this.wraps.retain(rows.map((r) => r.block.id), (parts) => {
+    // 追加后若仍未撑满列表，页尾不会重新跨过视口边界，需要再观察一次。
+    this.pageObserver.disconnect()
+    if (this.cardVisible && page.hasMore) this.pageObserver.observe(this.moreBtn)
+    const pageKeys = [...keyedRows.keys()]
+    if (this.cardVisible) for (const key of pageKeys) {
+      const parts = this.wraps.peek(key)
+      if (parts) this.observer.observe(parts.wrap)
+    }
+    this.wraps.retain(pageKeys, (parts) => {
       this.observer.unobserve(parts.wrap)
       this.visible.delete(parts)
     })
@@ -353,11 +428,10 @@ export class BelongsTree {
     return this.createBtn
   }
 
-  private wrapFor(id: string): BelongsWrapParts {
-    return this.wraps.take(id, () => {
+  private wrapFor(key: string, id: string): BelongsWrapParts {
+    return this.wraps.take(key, () => {
       const wrap = document.createElement('div')
       wrap.className = 'belongs-row'
-      this.observer.observe(wrap)
       const parts: BelongsWrapParts = {
         wrap,
         rowEl: null,
@@ -398,8 +472,8 @@ export class BelongsTree {
   }
 
   /** 一行写成当前这一份：外壳复用，内层行按签名（块改过/激活/命中别名变了才换） */
-  private syncWrap(row: BelongsRow): HTMLElement {
-    const parts = this.wrapFor(row.block.id)
+  private syncWrap(key: string, row: BelongsRow): HTMLElement {
+    const parts = this.wrapFor(key, row.block.id)
     parts.row = row
     // 身份块不参与归属组织：给它亮一个「归到它下面」的落点，写了也不改变任何读路径
     const linkable = this.face === 'page' || this.face === 'tag'
@@ -407,6 +481,7 @@ export class BelongsTree {
     const { wrap } = parts
     wrap.dataset.depth = String(row.depth)
     wrap.dataset.belongsId = row.block.id
+    wrap.dataset.belongsRowKey = key
     if (linkable) wrap.dataset.peekTo = row.block.id
     else delete wrap.dataset.peekTo
     if (wrap.style.getPropertyValue('--depth') !== String(row.depth)) {

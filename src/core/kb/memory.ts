@@ -24,7 +24,7 @@ import { insertAtWithReport, normalizeSubtreeOrds, removeAt, type OrdChange } fr
 import { walkForest } from '../model/walk.ts'
 import { findTagByName, tagsOf as tagsOfBlock } from '../identity/tags.ts'
 import { findJournalDay } from '../identity/journal.ts'
-import { blockIdByAlias, blockMatchesSpec, ensureIndexLists, indexPathOf, liveRollupFace, openQuerySession, relationsFrom, relationsTo, type QuerySession } from '../infra/index-port.ts'
+import { blockIdByAlias, blockMatchesSpec, ensureTrashList, ensureVisibleLists, indexPathOf, liveRollupFace, openQuerySession, relationsFrom, relationsTo, type QuerySession } from '../infra/index-port.ts'
 import {
   declaredFields,
   fieldRowsWithParent,
@@ -51,37 +51,11 @@ import { textRuns, type Anno } from '../model/runs.ts'
 import { settleEmbedLook } from '../views/embed.ts'
 import { AliasClaimError } from './unsupported.ts'
 
-/** 按含**被删块**的遍历找块（可见遍历看不见它们；恢复路径用） */
-function findIncludingDeleted(forest: readonly Block[], id: string): Block | undefined {
-  let hit: Block | undefined
-  walkForest(
-    forest,
-    (b) => {
-      if (b.id === id) {
-        hit = b
-        return false
-      }
-    },
-    { includeDeleted: true },
-  )
-  return hit
-}
-
 /** 一层的兄弟列表；`null` 父 ⇒ 森林顶层 */
 function siblings(store: BlockStore, parentId: string | null): Block[] | undefined {
   if (parentId === null) return store.blocks
   // 同 `get`：索引优先，miss 退回遍历（批内刚建出来的父块还不在索引里）
   const p = store.find(parentId) ?? findInForest(store.blocks, parentId)
-  return p?.children
-}
-
-/**
- * `Tx.move` 的**源父**兄弟列表：含软删的父也要能摘（从被删祖先下把子块拖出来）。
- * 目标父仍走可见 `siblings`——不能把块搬进删除态父里。
- */
-function sourceSiblings(store: BlockStore, parentId: string | null): Block[] | undefined {
-  if (parentId === null) return store.blocks
-  const p = store.undoLookup().get(parentId) ?? findInForest(store.blocks, parentId)
   return p?.children
 }
 
@@ -352,12 +326,12 @@ export class MemoryKb implements KbClient {
   }
 
   trash(): readonly Block[] {
-    return this.indexLists().trash
+    return ensureTrashList(this.store.index, this.store.blocks)
   }
 
-  /** 派生全局列表的缓存入口（见 `ensureIndexLists`：按 op 标脏、读时重建） */
+  /** 可见派生列表入口；回收站单独读，避免普通页面/字段读取扫描隐藏子树。 */
   private indexLists() {
-    return ensureIndexLists(this.store.index, this.store.blocks)
+    return ensureVisibleLists(this.store.index, this.store.blocks)
   }
 
   purgeTrash(ids: readonly string[]): readonly Op[] {
@@ -842,10 +816,13 @@ export class MemoryKb implements KbClient {
       touched.set(b.id, { block: b, before: null, afterPlacement: placement })
     }
 
+    // 索引在事务出口才更新，同笔新建的块只在 touched 里。源父可以软删，目标父仍按可见性取。
+    const includingDeleted = (id: string): Block | undefined => touched.get(id)?.block ?? this.getIncludingDeleted(id)
+
     /** 结构变化可能让父块离开/回到引用块形状；只把带 `_look` 的父块纳入出口结清。 */
     const touchLookParent = (parentId: string | null): void => {
       if (parentId === null) return
-      const parent = findIncludingDeleted(store.blocks, parentId)
+      const parent = includingDeleted(parentId)
       if (parent?.props && LOOK_PROP in parent.props) touch(parent)
     }
 
@@ -939,7 +916,7 @@ export class MemoryKb implements KbClient {
       const parentBefore = parentOverride.has(id)
         ? parentOverride.get(id)!
         : (store.index.parentOfAll.get(id) ?? null)
-      const from = sourceSiblings(store, parentBefore)
+      const from = parentBefore === null ? store.blocks : includingDeleted(parentBefore)?.children
       const list = siblings(store, parentId)
       if (!from || !list) throw new Error(`kb: no such parent "${parentId}"`)
       // 先摘再夹取下标：`index` 是**最终**位置，同列表往后挪时调用方不必自己减一
@@ -1106,15 +1083,14 @@ export class MemoryKb implements KbClient {
       },
 
       restore(id) {
-        // 按含被删块的遍历找（可见遍历看不见它）：摘掉标记，块回到原位
-        const b = findIncludingDeleted(store.blocks, id)
+        const b = includingDeleted(id)
         if (!b || !isDeleted(b)) throw new Error(`kb: no deleted block "${id}"`)
         stripDeleted(b)
         touchLookParent(parentOverride.get(id) ?? store.index.parentOfAll.get(id) ?? null)
       },
 
       restoreAt(id, parentId, index) {
-        const b = findIncludingDeleted(store.blocks, id)
+        const b = includingDeleted(id)
         if (!b || !isDeleted(b)) throw new Error(`kb: no deleted block "${id}"`)
         stripDeleted(b)
         // 恢复与移动同笔：块仍按 deleted 态在树上，索引出口才更新 ⇒ 见的兄弟表与父都走含删口径

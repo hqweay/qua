@@ -121,6 +121,19 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     if (columns !== null && !(Number.isInteger(columns) && columns >= 1 && columns <= 6)) return false
     return app.viewSetCardsColumns(owner, S(a.viewId), columns)
   },
+  'core.view/set-cards-group-direction': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const viewId = S(a.viewId)
+    const direction = a.direction
+    if (!owner || !viewId || (direction !== 'vertical' && direction !== 'horizontal')) return false
+    return app.viewSetCardsGroupDirection(owner, viewId, direction)
+  },
+  'core.view/set-cards-masonry': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const viewId = S(a.viewId)
+    if (!owner || !viewId || typeof a.enabled !== 'boolean') return false
+    return app.viewSetCardsMasonry(owner, viewId, a.enabled)
+  },
   /** 卡片的呈现 preset：块卡／画廊卡（不是新 kind；只换卡面） */
   'core.view/set-cards-preset': (a, app) => {
     const owner = ownerOrCur(a, app)
@@ -146,7 +159,6 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     if (!owner || !viewId) return false
     return app.viewSetGalleryCoverProp(owner, viewId, S(a.propId))
   },
-  /** 画廊封面比例：16:9（缺省）／4:3／1:1／native */
   'core.view/set-cover-ratio': (a, app) => {
     const owner = ownerOrCur(a, app)
     const viewId = S(a.viewId)

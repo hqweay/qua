@@ -117,7 +117,6 @@ import { BUILTIN_LABEL, MountArea, type RetargetScope, type ViewBodyHost } from 
 import { PropertiesPanel, makeCellEditor, type AssetSourceRequest, type PropertiesDeps } from '../../ui/block-ui/properties.ts'
 import { openCalcFlow as openCalcFlowShared } from '../../ui/block-ui/calc-flow.ts'
 import type { ValueExpr } from '../../core/index.ts'
-import { activateAssetRef } from '../../ui/block-ui/asset-value.ts'
 import { assetMetaOf, assetRefView, onAssetsChange } from '../../view/asset-views.ts'
 import { assetViewUsable, isImageMime } from '../../core/infra/assets.ts'
 import { isAssetGalleryDragging } from '../../ui/block-ui/asset-drag.ts'
@@ -200,6 +199,7 @@ export type PanelsDeps = {
    * ViewHost 给静态面养身体用——卡片读态与岛吃同一批实例。
    */
   rowBodyMounts: {
+    tagActions: import('../../view/editor/field-affordance.ts').TagActionControls
     automationBody: (block: Block, into: HTMLElement) => { root: HTMLElement; dispose(): void }
     defBody: (block: Block, into: HTMLElement) => { root: HTMLElement; dispose(): void }
     codeLangMenu: (via: string) => (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
@@ -355,13 +355,9 @@ export function setupPanels(deps: PanelsDeps) {
     })
   }
 
-  /** 值里的资产：默认动作按指向分派（图→lightbox／外链→浏览器／其余→一句详情） */
-  const activateAssetValue = (ref: string, label: string): void => {
-    activateAssetRef(ref, {
-      label,
-      openUrl: (url) => app.openExternal(url),
-      onDetails: () => app.toast(t('ui.props.assetNoPreview'), 'info'),
-    })
+  const assetActivation: PropertiesDeps['assetActivation'] = {
+    openUrl: (url) => app.openExternal(url),
+    onDetails: () => app.toast(t('ui.props.assetNoPreview'), 'info'),
   }
 
   /* 挂载区（每段一个）：装配在文件末尾的 renderMounts 里 —— 它要按段根建实例，
@@ -963,7 +959,7 @@ export function setupPanels(deps: PanelsDeps) {
       // 属性区里的标签名也是「指向标签块的一处露面」，与正文 chip 同一条口径
       openRef: (to, mods) => refClick({ to }, { ...mods, altKey: false }),
       /** 值里的资产：默认动作按指向分派（图→lightbox／外链→浏览器／其余→一句详情） */
-      activateAsset: activateAssetValue,
+      assetActivation,
       /** 图片属性缩略图右键：原子提升所点图片并记属性来源；其余图片保持原序。 */
       assetContextMenu: (blockId, propId, ref, trigger) => {
         layers.openMenu({
@@ -2314,18 +2310,12 @@ export function setupPanels(deps: PanelsDeps) {
       // 行内查询体＝嵌一台 ViewHost（与正文行内体同一扇门；source 按此刻解析）
       mountViewBody: (b, into, source) => {
         const vh = mountBlockView(b, into, source, 'inline')
-        return () => vh.dispose()
+        return { root: vh.root, dispose: () => vh.dispose() }
       },
-      // 面级身体：编辑器无关的挂载直给；查询体在这台 ViewHost 内嵌（source 按此刻解析）
-      mountAutomationBody: (b, into) => {
-        const body = deps.rowBodyMounts.automationBody(b, into)
-        return () => body.dispose()
-      },
-      mountDefBody: (b, into) => {
-        const body = deps.rowBodyMounts.defBody(b, into)
-        return () => body.dispose()
-      },
+      mountAutomationBody: deps.rowBodyMounts.automationBody,
+      mountDefBody: deps.rowBodyMounts.defBody,
       codeLangMenu: deps.rowBodyMounts.codeLangMenu('query'),
+      tagActions: deps.rowBodyMounts.tagActions,
       codeWraps: (blockId) => codeWrapsOf(deps.prefs(), blockId),
       sql: deps.sqlPort,
       widget: deps.widgetPort,
@@ -2350,7 +2340,7 @@ export function setupPanels(deps: PanelsDeps) {
       pickAsset: (onPick, opts) => app.pickAssetValue(onPick, opts),
       ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
       openAssetSource: openAssetSourceMenu,
-      activateAsset: activateAssetValue,
+      assetActivation,
       confirm: (o) => layers.confirm(o),
       pickTag: pickTagValue,
       tagLabel,

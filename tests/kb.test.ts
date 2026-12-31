@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
 import type { Op } from '../src/core/kb/types.ts'
-import { BlockStore, ensureIndexLists, fingerprint, indexFieldTable, mkBlock, mkPropDef, mkTagBlock, rebuild, setValue, TASK_STATUS_PROP_ID, writeBlockContent } from '../src/core/index.ts'
+import { BlockStore, ensureIndexLists, ensureVisibleLists, fingerprint, indexFieldTable, mkBlock, mkPropDef, mkTagBlock, rebuild, setValue, TASK_STATUS_PROP_ID, writeBlockContent } from '../src/core/index.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
 import { seedWorkspace } from '../src/core/infra/seed.ts'
@@ -103,6 +103,25 @@ test('读面：fieldsOf 是「标签属性 ∪ 块属性」的派生，只转调
   assert.deepEqual(kb.fieldsOf('x1').map((r) => r.propId), [def.id])
   assert.equal(kb.fieldsOf('x1')[0]?.filled, false, '没填值是「待填」，不是「没有这一行」')
   assert.deepEqual(kb.fieldsOf('不存在'), [])
+})
+
+test('显示与查询复用字段索引，定义更新后都读新值，视图的求值器不污染索引', () => {
+  const def = mkPropDef('进度', 'number')
+  const store = new BlockStore([def])
+  const kb = new MemoryKb(store)
+  assertDerivedCaches(store.index, store.blocks, '初始')
+  for (const [key, value] of Object.entries({
+    _unit: 'kg', _format: 'percent', _target: 20, _targetProp: 'other',
+    _formula: { from: 'prop', prop: 'other' },
+    _rollup: { domain: { kind: 'children' }, measure: { kind: 'count' } },
+  })) {
+    const before = indexFieldTable(store.index, store.blocks)
+    kb.tx((tx) => tx.setProp(def.id, key, value))
+    kb.fieldsOf(def.id)
+    assert.notEqual(store.index.fields, before, key)
+    assert.equal(store.index.fields?.evaluateRollup, undefined)
+    assertDerivedCaches(store.index, store.blocks, key)
+  }
 })
 
 test('读面：tagsOf 返回标签块活引用（删了标签块 ⇒ 那一格跳过，不造假目标）', () => {
@@ -613,4 +632,60 @@ test('派生缓存：内容/标签归属/别名/anno 写不重建列表与字段
   assert.deepEqual(index.cacheProbe, before, '内容写不许触发列表/字段表重建')
   assert.equal(ensureIndexLists(index, store.blocks), lists, '列表数组保持同一份（没有换引用）')
   assert.equal(indexFieldTable(index, store.blocks), index.fields, '字段表保持同一份')
+})
+
+test('删普通空块只失效回收站；读字段/页面不重建可见列表或字段表', () => {
+  const def = mkPropDef('评分', 'number')
+  const page = b('page-for-cache', '页', { props: { _aliases: ['页'], _lists: ['page'], _ownProps: [def.id] } })
+  const store = new BlockStore([page, def])
+  const kb = new MemoryKb(store)
+  const visible = ensureVisibleLists(store.index, store.blocks)
+  const pages = visible.pages
+  const propDefs = visible.propDefs
+  const fields = indexFieldTable(store.index, store.blocks)
+  kb.trash()
+  const before = { ...store.index.cacheProbe }
+  const blank = mkBlock('')
+
+  kb.tx((tx) => tx.insert(blank, page.id, 0))
+  kb.tx((tx) => tx.remove(blank.id))
+
+  assert.equal(store.index.lists.pages, pages, '普通块软删不替换页面列表')
+  assert.equal(store.index.lists.propDefs, propDefs, '普通块软删不替换字段定义列表')
+  assert.equal(store.index.fields, fields, '普通块软删不失效字段表')
+  assert.equal(store.index.lists.trash, null, '存在性变化只把回收站打脏')
+  assert.deepEqual(kb.pages().map((item) => item.id), [page.id])
+  assert.deepEqual(kb.propDefs().map((item) => item.id), [def.id])
+  assert.deepEqual(kb.fieldsOf(page.id).map((row) => row.propId), [def.id])
+  assert.equal(indexFieldTable(store.index, store.blocks), fields)
+  assert.equal(store.index.cacheProbe.listsBuilds, before.listsBuilds, '普通列表读取不触发回收站重建')
+  assert.equal(store.index.cacheProbe.fieldBuilds, before.fieldBuilds, '普通字段读取不重建字段表')
+  assert.deepEqual(kb.trash().map((item) => item.id), [blank.id], '回收站读取时仍重建并包含软删空块')
+})
+
+test('身份子树软删与恢复按子树内容失效页面/定义/字段表', () => {
+  const def = mkPropDef('评分', 'number')
+  const page = b('identity-page', '页', { props: { _aliases: ['身份页'], _lists: ['page'] }, children: [def] })
+  const store = new BlockStore([page])
+  const kb = new MemoryKb(store)
+  assert.deepEqual(kb.pages().map((item) => item.id), [page.id])
+  assert.deepEqual(kb.propDefs().map((item) => item.id), [def.id])
+  const fields = indexFieldTable(store.index, store.blocks)
+
+  kb.tx((tx) => tx.remove(page.id))
+  assert.equal(store.index.lists.pages, null, '含页面的子树删除使页面列表失效')
+  assert.equal(store.index.lists.propDefs, null, '含定义的子树删除使定义列表失效')
+  assert.equal(store.index.fields, null, '含定义的子树删除使字段表失效')
+  assert.deepEqual(kb.pages(), [])
+  assert.deepEqual(kb.propDefs(), [])
+  assert.deepEqual(kb.trash().map((item) => item.id), [page.id])
+
+  kb.tx((tx) => tx.restore(page.id))
+  assert.equal(store.index.lists.pages, null, '恢复同一身份子树仍按成员变化失效')
+  assert.equal(store.index.lists.propDefs, null)
+  assert.equal(store.index.fields, null)
+  assert.deepEqual(kb.pages().map((item) => item.id), [page.id])
+  assert.deepEqual(kb.propDefs().map((item) => item.id), [def.id])
+  assert.notEqual(indexFieldTable(store.index, store.blocks), fields, '恢复后按当前森林重建字段表')
+  assert.deepEqual(kb.trash(), [])
 })

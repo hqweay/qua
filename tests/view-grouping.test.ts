@@ -10,6 +10,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock, mkPageBlock, PAGE_COLUMN, type Block, type ViewRecord } from '../src/core/index.ts'
 import { builtinCalloutTypes, calloutGroupChoices } from '../src/core/infra/callout.ts'
+import { groupAxisOf } from '../src/ui/views/arrange-model.ts'
 import { bucketize, bucketLabel, orderBuckets, GROUP_UNSET } from '../src/ui/views/grouping.ts'
 
 const rec = (id: string, values: Record<string, unknown> = {}): ViewRecord => ({
@@ -111,6 +112,43 @@ test('bucketize：重复的多值字段值在每个组内只出现一次', () =>
   )
   assert.deepEqual(buckets.find((b) => b.raw === 'x')?.records.map((r) => r.title), ['a', 'b'], '同一记录每组只放一次，其他记录不被去重掉')
   assert.deepEqual(buckets.find((b) => b.raw === 'y')?.records.map((r) => r.title), ['a', 'b'], '不同组仍保留正常 fan-out')
+})
+
+test('多值分组只把没有有效值的记录放入未设置，保留 0、各组顺序和空组位置', () => {
+  const rows = [
+    rec('a', { p: ['', 'c2', null, 'c1', 'c2'] }),
+    rec('b', { p: ['', undefined, null] }),
+    rec('c', { p: ['c1', 0, 0, '0'] }),
+    rec('d', { p: [] }),
+  ]
+  const { buckets, order } = bucketize(rows, 'p', {
+    choices: () => CHOICES,
+    groupOrder: ['c2', 'empty', 'c2'],
+    cardinalityOf: () => 'many',
+  })
+  assert.deepEqual(order, ['s:c2', 's:empty', 's:c1', 'n:0', 's:0', GROUP_UNSET])
+  assert.deepEqual(
+    orderBuckets(buckets, order).map((b) => [b.raw, b.records.map((r) => r.title)]),
+    [['c2', ['a']], ['c1', ['a', 'c']], [0, ['c']], ['0', ['c']], [undefined, ['b', 'd']]],
+  )
+})
+
+test('分组面板允许逐组展示标签和多值字段，大纲保留首组提示', () => {
+  const input = {
+    current: '',
+    records: [rec('a', { _tags: ['t1', 't2'], p: ['x', 'y'] })],
+    fields: [{ id: 'p', label: '地区' }],
+    cardinalityOf: () => 'many' as const,
+    pick: () => undefined,
+  }
+  const each = groupAxisOf({ ...input, multi: 'each' })
+  const first = groupAxisOf({ ...input, multi: 'first' })
+  for (const key of ['_tags', 'p']) {
+    const option = each.options.find((o) => o.id === key)
+    assert.ok(option && !option.disabled)
+    assert.equal(option.tip, undefined)
+    assert.ok(first.options.find((o) => o.id === key)?.tip)
+  }
 })
 
 test('bucketLabel：块 id 值翻译成名字；解析不到原样显示；「未设置」给专名', () => {

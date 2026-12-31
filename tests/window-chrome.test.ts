@@ -12,6 +12,7 @@ import {
   normalizePageZoom,
   pageZoomCssVars,
   parseChromeTheme,
+  stepPageZoom,
 } from '../electron/window-chrome.ts'
 
 const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8')
@@ -37,6 +38,36 @@ test('100% 时顶栏基准高 42 DIP，页面缩放补偿变量都是 1', () => 
   assert.equal(TITLEBAR_H, 42)
   assert.equal(normalizePageZoom(1), 1)
   assert.deepEqual(pageZoomCssVars(1), { zoom: '1', inverse: '1' })
+})
+
+test('页面每次缩放四分之一级，放大 11 次逐档可逆，顶栏补偿始终抵消原生倍率', () => {
+  let level = 0
+  const contents = { getZoomLevel: () => level, setZoomLevel: (value: number) => { level = value } }
+  for (const direction of ['in', 'out'] as const) {
+    for (let i = 1; i <= 11; i++) {
+      stepPageZoom(contents, direction)
+      assert.equal(level, (direction === 'in' ? i : 11 - i) / 4)
+      const { zoom, inverse } = pageZoomCssVars(1.2 ** level)
+      assert.ok(Math.abs(Number(zoom) * Number(inverse) - 1) < 1e-12)
+    }
+  }
+  stepPageZoom(contents, 'out')
+  assert.equal(level, -0.25)
+  level = Math.log(1.25) / Math.log(1.2)
+  stepPageZoom(contents, 'in')
+  assert.ok(Math.abs(1.2 ** level - 1.25 * 1.2 ** 0.25) < 1e-12)
+})
+
+test('开发与发布共用缩放菜单，保留原生重置，加号和等号都放大，滚轮同档', () => {
+  const main = read('../electron/main.ts')
+  assert.equal(main.match(/\.\.\.zoomItems,/g)?.length, 2)
+  assert.doesNotMatch(main, /role: 'zoom(?:In|Out)'/)
+  assert.match(main, /role: 'resetZoom'/)
+  for (const accelerator of ['Plus', '=']) {
+    assert.ok(main.includes(`accelerator: 'CommandOrControl+${accelerator}', click: zoom('in')`))
+  }
+  assert.ok(main.includes("accelerator: 'CommandOrControl+-', click: zoom('out')"))
+  assert.match(main, /on\('zoom-changed',[^}]+stepPageZoom\(contents, direction\)/)
 })
 
 test('缩放系数收进 Electron 范围，反值用于把顶栏抵回固定物理尺寸', () => {

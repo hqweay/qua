@@ -57,11 +57,13 @@ export class ViewColumns {
 
   render(): void {
     const groups = columnGroups(this.deps.columns().map((g) => g.block))
-    this.heads = groups.map((g) => g[0]!.id)
+    const heads = groups.map((g) => g[0]!.id)
+    if (heads.length !== this.heads.length || heads.some((head, i) => this.heads[i] !== head)) this.endDrag?.()
+    this.heads = heads
     for (const head of [...this.columns.keys()]) if (!this.heads.includes(head)) this.drop(head)
     if (groups.length === 0) {
-      this.endDrag?.()
-      this.root.replaceChildren(viewNote(t('ui.columns.empty')))
+      this.root.removeAttribute('data-stacked')
+      this.root.replaceChildren(viewNote(t('ui.columns.empty'), t('ui.columns.emptyHint')))
       return
     }
     const row = groups.flatMap((roots, i) => {
@@ -84,7 +86,13 @@ export class ViewColumns {
 
   private fit(): void {
     const width = this.root.clientWidth
-    if (width > 0) this.root.toggleAttribute('data-stacked', columnsStack(width, this.heads.length))
+    if (!width) return
+    const count = this.heads.length
+    // 堆叠时分隔条不占位，仍要按并排时的 flex-basis 预算，否则临界宽度会来回翻转。
+    const gap = count > 1 ? parseFloat(getComputedStyle(this.dividers[0]!).flexBasis) : 0
+    const stacked = count > 1 && columnsStack(width - gap * (count - 1), count)
+    if (stacked) this.endDrag?.()
+    this.root.toggleAttribute('data-stacked', stacked)
   }
 
   private drop(head: string): void {
@@ -121,6 +129,7 @@ export class ViewColumns {
     block.ensureEditor()
     const el = document.createElement('div')
     el.className = 'vcols-col'
+    el.style.minWidth = `min(100%, ${CSS.px(COLUMN_MIN_PX).toString()})`
     el.dataset.column = head
     el.append(block.root)
     const column = { el, block }
@@ -166,10 +175,13 @@ export class ViewColumns {
   /** 拖动中只改画面，松手才写一次：一次拖动一步撤销 */
   private startDrag(el: HTMLElement, at: number, down: PointerEvent): void {
     this.endDrag?.()
-    const from = this.shares
-    const text = this.heads.reduce((sum, head) => sum + this.columns.get(head)!.el.getBoundingClientRect().width, 0)
+    const widths = this.heads.map((head) => this.columns.get(head)!.el.getBoundingClientRect().width)
+    const text = widths.reduce((sum, w) => sum + w, 0)
     if (text <= 0) return
     const perPx = this.heads.length / text
+    // 窗口缩小后部分列可能已经贴住最小宽度，拖动从屏上实际分配的份数起步。
+    const from = widths.map((w) => w * perPx)
+    const saved = this.shares
     const shield = raiseShield('col-resize')
     el.setPointerCapture(down.pointerId)
     el.dataset.active = '1'
@@ -184,11 +196,11 @@ export class ViewColumns {
     }
     const commit = (): void => {
       stop()
-      if (this.shares !== from) this.save(Object.fromEntries(this.heads.map((head, i) => [head, this.shares[i]!])))
+      if (this.shares !== saved) this.save(Object.fromEntries(this.heads.map((head, i) => [head, this.shares[i]!])))
     }
     const cancel = (): void => {
       stop()
-      this.paint(from)
+      this.paint(saved)
     }
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', commit)

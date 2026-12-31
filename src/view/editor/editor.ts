@@ -100,9 +100,11 @@ import {
 import { indexPathOf } from '../../core/infra/index-port.ts'
 import { isLibraryDoc } from '../../core/library/library.ts'
 import type { KernelUndo } from '../../core/kernel/protocol.ts'
+import { caretPlacementOf } from './caret-placement.ts'
 import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
 import { resolveRef } from '../../core/relations/ref.ts'
 import type { RelationEdge } from '../../core/relations/relations.ts'
+import type { RelationOrder, RelationSide } from './subject-relations.ts'
 import { currentDraggedBlockIds, currentDraggedId } from '../dnd.ts'
 import { withFoldMotion } from './fold-motion.ts'
 import { withEditMotion, withHistoryMotion } from './edit-motion.ts'
@@ -209,6 +211,7 @@ import { AliasClaimError } from '../../core/kb/unsupported.ts'
 // 用户可见文案一律走 t
 import { t } from '../../core/infra/msg.ts'
 import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, isReadonlyBlock, makeCaretAnchor, patchRowRefBadge, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
+import type { TagActionControls } from './field-affordance.ts'
 import { rowFlowEl, rowTxEl, txShown } from './row-dom.ts'
 import { ReloadPolicy } from './reload-policy.ts'
 import { spanAt, type PlainSpan } from './hit-paint.ts'
@@ -403,6 +406,18 @@ export function refreshAppearanceInLiveEditors(): void {
   for (const ed of liveEditors) ed.refreshAppearance()
 }
 
+export function refreshTagActionsInLiveEditors(tags: ReadonlySet<string>): void {
+  if (!tags.size) return
+  for (const ed of liveEditors) {
+    const ids: string[] = []
+    for (const id of ed.mounted) {
+      const block = ed.store.find(id)
+      if (block && tagIdsOf(block).some((tag) => tags.has(tag))) ids.push(id)
+    }
+    ed.renderLabelSources(ids)
+  }
+}
+
 /**
  * **命令事务出口的可写槽兜底**：命令层绕过编辑器 `write`（批量删除、库级软删等）
  * 直接提交事务时，装在活编辑器里的 journal 天同样不能在写完后失去唯一可写子块。
@@ -589,6 +604,8 @@ export interface ViewOpts {
    * （槽卡的收起是**另一个轴**，走 `collapsedCards`，不是这张折叠表）。
    */
   focusSurface?: boolean
+  /** 流的首屏可能只有一天，根数不能区分日记流与单日。 */
+  isJournalFeed?: () => boolean
   /** 文档模式根标题下显示创建/最近修改时间；装配层读设备偏好 */
   showDocInfo?: () => boolean
   /**
@@ -670,6 +687,9 @@ export interface ViewEvents {
    * ⚠️ 未接 ⇒ 什么都不做，不退化成打开标签类。
    */
   tagFields?: (hostId: string, tagId: string, el: HTMLElement) => void
+  tagActions?: TagActionControls
+  subjectRelationOrder?: RelationOrder
+  reorderSubjectRelations?: (id: string, side: RelationSide, ids: readonly string[]) => void
   /**
    * **右键落在被备注的文本上**：「对这一处做什么」的菜单（打开／侧栏／删除），
    * 与 `atomMenu` 同族——右键原子是对一枚原子做什么，右键标记是对这一处做什么。
@@ -1276,6 +1296,7 @@ export class BlockEditor {
   readonly embeds: EmbedBodies
   /** 这一面是不是「一屏就是这一块」的聚焦面（见 `ViewOpts.focusSurface`） */
   readonly focusSurface: boolean
+  readonly isJournalFeed?: () => boolean
   readonly showDocInfo?: () => boolean
   /** 空块占位（见 `ViewOpts.emptyPlaceholder`；省略＝默认）；渲染协作对象画行时读它 */
   readonly emptyPlaceholder: string | undefined
@@ -1383,6 +1404,7 @@ export class BlockEditor {
     this.mirrorBody = o.mirrorBody === true
     this.returnEmbedMirror = o.returnEmbedMirror
     this.focusSurface = o.focusSurface === true
+    this.isJournalFeed = o.isJournalFeed
     this.showDocInfo = o.showDocInfo
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId
@@ -2240,6 +2262,11 @@ export class BlockEditor {
     for (const id of delta.targets) this.paintRefBadge(id)
   }
 
+  reorderSubjectRelations(id: string, side: RelationSide, ids: readonly string[]): void {
+    this.events.reorderSubjectRelations?.(id, side, ids)
+    for (const ed of liveEditors) if (ed.store === this.store) ed.render.refreshSubjectRelations(id)
+  }
+
   private restartRefBadgePrefetch(): void {
     if (this.relationsTimer !== null) {
       window.clearTimeout(this.relationsTimer)
@@ -2314,6 +2341,7 @@ export class BlockEditor {
     const row = this.blockEl(id)
     if (!row) return
     patchRowRefBadge(row, id, refSourcesOf(this.badgeSourcesOf(id)))
+    if (this.store.partial && row.dataset.subjectRoot) this.render.refreshSubjectRelations(id)
   }
 
   /**
@@ -6610,40 +6638,43 @@ export class BlockEditor {
      * 只看 `canWriteText` 会把露面（镜像）行的隐藏 `.tx` 当落点：`placeCaret` 能把
      * Range 写进去，但屏幕上既没有光标也打不进字。
      */
-    const writable = (r: VisibleRow): boolean => {
-      const tx = this.txEl(r.block.id)
-      return canWriteText(r.block) && txShown(tx)
-    }
-    const at = anchor ? rows.findIndex((r) => r.block.id === anchor) : -1
-    if (at >= 0 && writable(rows[at]!)) return rows[at]!.block.id
-    for (let i = at + 1; i < rows.length; i++) if (writable(rows[i]!)) return rows[i]!.block.id
-    for (let i = (at >= 0 ? at : rows.length) - 1; i >= 0; i--) if (writable(rows[i]!)) return rows[i]!.block.id
-    return null
+    const at = anchor ? rows.findIndex((r) => r.block.id === anchor) : 0
+    const caret = caretPlacementOf(rows, at, (r) => (this.caretRowWritable(r) ? 'caret' : null))
+    return caret ? rows[caret.row]!.block.id : null
+  }
+
+  private caretRowWritable(r: VisibleRow): boolean {
+    return canWriteText(r.block) && txShown(this.txEl(r.block.id))
   }
 
   /**
-   * 删除块后统一落光标（单块删除与批量删除共用同一份判据）：
-   * 按可见行序选锚点，经 `writableCaretRowId` 跳过折叠/只读/隐藏 `.tx` 行；
-   * 若删掉的是末尾行（锚点退回前一行），光标落到行尾，否则落到行首；
-   * 没有可写行时仍把焦点留给编辑器，绝不失焦。
+   * 删除后把光标交给删除点附近的可写行。`firstVisible` 是删前首个目标的位置；
+   * 后方可见行不存在时，前方回落行落行尾。隐藏目标不改变当前光标。
    */
   settleCaretAfterDelete(firstVisible: number): void {
-    const rowsAfter = this.rows().filter((r) => !r.hidden)
-    if (rowsAfter.length === 0) {
+    if (firstVisible < 0) return
+    const rows = this.rows().filter((r) => !r.hidden)
+    if (rows.length === 0) {
       this.focusSelf({ preventScroll: true })
       return
     }
-    const fellBack = firstVisible >= rowsAfter.length
-    const idx = Math.min(Math.max(0, firstVisible), rowsAfter.length - 1)
-    const anchorId = rowsAfter[idx]?.block.id
-    const caretId = this.writableCaretRowId(anchorId)
-    if (!caretId) {
+    const caret = caretPlacementOf(rows, firstVisible, (r) => {
+      if (this.isMirrorAtomicRow(r.block.id) || this.mirrorPlacementOf(r.block.id)) return 'mirror'
+      return this.caretRowWritable(r) ? 'caret' : null
+    })
+    if (!caret) {
       this.focusSelf({ preventScroll: true })
       return
     }
-    const loc = locate(this.doc, caretId)
-    const off = fellBack && loc ? plainLen(loc.block.content) : 0
-    this.placeCaretAndFocus(caretId, off)
+    const blockId = rows[caret.row]!.block.id
+    if (caret.destination === 'mirror') {
+      if (this.selectMirrorElement(blockId)) this.focusSelf({ preventScroll: true })
+      else this.mirrorPlacementOf(blockId)?.enterFrom(caret.atEnd ? -1 : 1)
+      return
+    }
+    const loc = locate(this.doc, blockId)
+    const off = caret.atEnd && loc ? plainLen(loc.block.content) : 0
+    this.placeCaretAndFocus(blockId, off)
   }
 
   /** 把焦点交给编辑器并落到第一条可写可见行；没有可写行就不造光标。 */

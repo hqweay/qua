@@ -33,6 +33,7 @@ import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { bindCellBrowseKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { buildMarker } from '../../view/editor/marker.ts'
+import { createIcon } from '../../view/icons.ts'
 
 export interface ViewListTableDeps {
   store: BlockStore
@@ -295,6 +296,7 @@ export class ViewListTable {
       more.type = 'button'
       more.className = 'lt-more edit-secondary'
       more.dataset.tip = t('ui.view.moreItemsTitle')
+      more.setAttribute('aria-expanded', String(open))
       more.textContent = open ? t('ui.view.fewerItems') : t('ui.view.moreItems', { count: String(item.children.length) })
       more.addEventListener('click', (e) => {
         e.preventDefault()
@@ -353,7 +355,7 @@ export class ViewListTable {
       add.className = 'lt-add'
       add.dataset.tip = t('ui.view.newItemTitle')
       add.setAttribute('aria-label', t('ui.view.newItem'))
-      add.textContent = '＋'
+      add.appendChild(createIcon('plus', 'sm'))
       add.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -368,7 +370,8 @@ export class ViewListTable {
     del.type = 'button'
     del.className = 'lt-del'
     del.dataset.tip = opts.insertItem ? t('ui.view.deleteColumn') : t('ui.view.deleteItem')
-    del.textContent = '×'
+    del.setAttribute('aria-label', del.dataset.tip)
+    del.appendChild(createIcon('x', 'sm'))
     del.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()

@@ -5,12 +5,13 @@
  * 不可当步骤用）；参数由自动化步骤与机器接口给，面板裸按只会「未处理」⇒ 不进面板。
  */
 import type { Handler } from '../../core/infra/ports.ts'
+import { tagPinOf } from '../../core/storage/prefs.ts'
 import { curBlock, S, targetsOfThisCall } from './shared.ts'
 
 export const AUTOMATION_HANDLERS: Record<string, Handler> = {
   'core.automation/create': (a, app) => {
-    app.createAutomation(S(a.name))
-    return true
+    if (a.tagId !== undefined && !S(a.tagId)) return false
+    return app.createAutomation(S(a.name), S(a.tagId) || undefined) !== ''
   },
   /**
    * 块菜单「我的自动化…」：目标优先用菜单请求显式给的 `blockId`（记录面没有光标）；
@@ -33,6 +34,12 @@ export const AUTOMATION_HANDLERS: Record<string, Handler> = {
     const automationId = S(a.automationId)
     if (automationId === '') return false
     return app.setAutomationSlashPinned(automationId, a.on !== false)
+  },
+  'core.automation/tag-pin': ({ tagId, on, ...raw }, app) => {
+    if (typeof tagId !== 'string' || !tagId || (on !== undefined && typeof on !== 'boolean')) return false
+    if (on === false) return Object.keys(raw).length === 0 && app.setAutomationTagPin(tagId, null)
+    const pin = tagPinOf(raw)
+    return pin !== null && app.setAutomationTagPin(tagId, pin)
   },
   /**
    * 手动链目标：显式 `blockId` 优先（菜单/面板给的）；没有就看块选区——

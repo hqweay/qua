@@ -29,6 +29,7 @@ export const STATE_FIELD_KIND = {
   keys: 'map',
   palettePins: 'string-list',
   slashPins: 'string-list',
+  tagPins: 'map',
   aiMenuRecipes: 'string-list',
   journalMounts: 'records',
   filterPresets: 'records',

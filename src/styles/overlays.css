@@ -1176,13 +1176,13 @@
    会反过来压过下面按 0,4,1 校准的重置（实测：加六枚排除后无框控件全部变回带框）。
    组件自己的小键（`+`／`×`／铅笔／资产投放区）一律在字段卡里定点重置，不往这里加排除。 */
 /* `ui-bare`：自己管样子的按钮，不吃浮层给素按钮的那套边框 */
-.popover button:not(.ui-btn, .ui-bare):not(.prop-clear) {
+.popover button:not(.ui-btn, .ui-bare, .ui-switch):not(.prop-clear) {
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-sm);
   padding: var(--ui-gap-2) var(--ui-gap-4);
   color: var(--ui-text-secondary);
 }
-.popover button:not(.ui-btn, .ui-bare):not(.prop-clear):hover {
+.popover button:not(.ui-btn, .ui-bare, .ui-switch):not(.prop-clear):hover {
   /* 悬停是中性的「指针在这儿」，不是「我选定了它」——与选中态分家 */
   background: var(--ui-bg-hover);
   color: var(--ui-text);
@@ -1203,15 +1203,15 @@
   /* 浮层整体滚、内里还有滚动件：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;
 }
-/* `.ui-btn` 是原语：它的几何/悬停留给 `.popover button` 与原语自己，不参与复位 */
-.popover.lenspop button:not(.ui-btn) {
+/* 按钮和开关原语自持几何与悬停，不参与复位。 */
+.popover.lenspop button:not(.ui-btn, .ui-switch) {
   border: 0;
   padding: 0;
   background: none;
   color: inherit;
   font: inherit;
 }
-.popover.lenspop button:not(.ui-btn):hover {
+.popover.lenspop button:not(.ui-btn, .ui-switch):hover {
   background: none;
   color: inherit;
 }
@@ -2806,6 +2806,83 @@ body[data-platform]:not([data-platform='darwin']) .drawer-head {
   max-height: min(48vh, 22rem);
   overflow: auto;
   overscroll-behavior: contain;
+}
+.popover.ref-filter h4 {
+  margin: 0;
+  font-size: var(--ui-fs-md);
+}
+.ref-filter-close {
+  margin-left: auto;
+}
+.ref-filter-controls {
+  color: var(--ui-text-tertiary);
+}
+.ref-filter-controls .quick-filter-search {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text);
+}
+.ref-filter-controls .quick-filter-search:focus {
+  border-color: var(--ui-accent);
+}
+.ref-filter button.ui-btn:disabled {
+  color: var(--ui-text-tertiary);
+  border-color: var(--ui-border-subtle);
+  cursor: default;
+  background: none;
+}
+.ref-filter .quick-filter-cols {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  padding-block: var(--ui-gap-1) var(--ui-gap-3);
+}
+.ref-filter .quick-filter-col {
+  flex: 1 1 12rem;
+  align-content: flex-start;
+  gap: var(--ui-gap-2);
+}
+.ref-filter-heading,
+.ref-filter .quick-filter-col-title {
+  color: var(--ui-text);
+  font-weight: var(--ui-fw-medium);
+  font-size: var(--ui-fs-sm);
+}
+.ref-filter .quick-filter-col-title {
+  flex-basis: 100%;
+}
+.ref-filter-heading .quick-filter-hint {
+  flex: 1;
+}
+.ref-filter-heading :is(.quick-filter-count, .quick-filter-hint) {
+  font-weight: var(--ui-fw-normal);
+}
+@media (max-width: 32rem) {
+  .ref-filter-heading {
+    flex-wrap: wrap;
+    row-gap: var(--ui-gap-1);
+  }
+  .ref-filter-heading .quick-filter-hint {
+    flex-basis: 100%;
+    order: 1;
+  }
+}
+.ref-filter .quick-filter-candidates {
+  padding: var(--ui-gap-1);
+}
+.ref-filter-scope {
+  justify-content: space-between;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.ref-filter-scope .ui-btn,
+.ref-filter .quick-filter-candidates .ui-btn {
+  flex: none;
+  align-self: center;
+}
+.ref-filter .quick-filter-empty {
+  overflow-wrap: anywhere;
 }
 
 /* ============================================================ 确认框 */

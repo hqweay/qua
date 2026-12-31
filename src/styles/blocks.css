@@ -143,7 +143,8 @@
   /* 卡片文字左缘对到正文块标列（块标圆心），整条面板随之左移；外圆点再让出卡片外一寸。 */
   --ref-panel-shift: calc(var(--ui-marker-slot) / 2 - var(--ui-gutter-shift) - var(--ui-content-offset));
   --ref-card-pad: calc(var(--ui-gap-4) + var(--ui-gutter-shift));
-  --ref-card-start: calc(var(--ui-blk-gutter) + var(--ui-content-offset) - var(--ref-card-pad));
+  --ref-card-offset: calc(var(--ui-content-offset) - var(--ref-card-pad));
+  --ref-card-start: calc(var(--ui-blk-gutter) + var(--ref-card-offset));
   --ref-dot-shift: calc(
     var(--ui-blk-gutter) - var(--ui-gutter-shift) + var(--ui-marker-slot) / 2 -
       (var(--ref-card-start) - var(--ref-card-pad))
@@ -157,10 +158,15 @@
   padding-inline-end: calc(var(--result-count-w) + 2 * var(--ui-gap-4));
 }
 /* 只有根块标和第 0 层导轨在卡片外，子块的折叠钮随正文缩进。 */
-:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .left,
-:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .blk-embed-body[data-embed-body='mirror'] > .blk-embed-holder > .editable-block > .embed-mirror > .sec > .blk[data-depth='0'] > .left {
+:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .left {
   margin-left: calc(-1 * var(--ui-gutter-shift) - var(--ref-dot-shift));
   margin-right: calc(var(--ui-gutter-shift) - var(--ui-marker-tighten) + var(--ref-dot-shift));
+}
+/* 镜像内的根也有 depth=0，但其块标、折叠钮与编辑框共用卡片内侧的起点。 */
+:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .blk-embed-body[data-embed-body='mirror'] {
+  margin-inline-start: calc(var(--ref-card-offset) + var(--ui-gap-3));
+  --ui-blk-gutter: calc(var(--ui-caret-out) + var(--ui-gutter-shift) + var(--ui-gap-2));
+  --mirror-edit-inset: 0px;
 }
 :is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .rail-self {
   margin-inline-start: calc(-1 * var(--ref-dot-shift));
@@ -1450,8 +1456,46 @@
     块标就会与正文首行错位，且**只在部分行**错位，看起来像随机漂移。
 */
 .blk[data-depth='0'][data-role~='page']:not([data-inline-alias]) > .blk-flow > .tx,
+.blk[data-depth='0'][data-role~='journal'] > .tx,
 .blk[data-depth='0'][data-role~='journal'] > .blk-flow > .tx {
   font-weight: 600;
+}
+.sec[data-shell] > .blk[data-role~='journal'] > .left {
+  width: var(--ui-marker-slot);
+  justify-content: center;
+  color: var(--ui-text-secondary);
+}
+/* 横排复盘进入单日时，长日期不能撑宽整列，把右箭头挤出视口。 */
+#editor[data-layout='row'] > .sec > .journal-title {
+  contain: inline-size;
+}
+.journal-title > .blk-flow {
+  display: flex;
+  flex: 0 1 auto;
+}
+.journal-title > .tx,
+.journal-title > .blk-flow > .tx {
+  white-space: nowrap;
+}
+.journal-step {
+  flex: none;
+  border: 0;
+}
+.journal-title > .journal-step {
+  margin-block-start: calc((var(--blk-lh) - var(--ui-btn-h)) / 2);
+  margin-inline-start: calc(var(--ui-gap-2) - var(--ui-gap-4));
+}
+.journal-step:disabled {
+  cursor: default;
+  opacity: var(--ui-faint);
+}
+/* 折叠键贴着块标，翻日键借用外侧页边距。侧槽没有这段页边距。 */
+.left > .journal-step {
+  position: absolute;
+  right: calc(100% + var(--ui-caret-out));
+}
+.dock-window-editor > .sec[data-journal] {
+  --ui-blk-gutter: calc(var(--ui-blk-gutter-base) + var(--ui-btn-h));
 }
 .blk[data-inline-alias='description'] > .blk-flow > .tx {
   display: block;
@@ -1709,12 +1753,6 @@
   align-items: center;
   gap: var(--ui-gap-1);
   flex: 0 0 auto;
-  opacity: 0;
-  transition: opacity var(--ui-dur-1) ease;
-}
-.blk[data-subject-root='1'][data-alias='1'] .blk-alias:hover .blk-alias-acts,
-.blk[data-subject-root='1'][data-alias='1'] .blk-alias:focus-within .blk-alias-acts {
-  opacity: 1;
 }
 .blk[data-subject-root='1'][data-alias='1'] .blk-alias-acts > .blk-alias-btn {
   width: var(--ui-btn-h);
@@ -1730,16 +1768,6 @@
   margin-inline-start: auto;
   font-size: var(--blk-fs);
   line-height: 1;
-}
-@media (hover: none) {
-  .blk[data-subject-root='1'][data-alias='1'] .blk-alias-acts {
-    opacity: var(--ui-quiet);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .blk[data-subject-root='1'][data-alias='1'] .blk-alias-acts {
-    transition: none;
-  }
 }
 .blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-tags {
   flex: 1 1 auto;
@@ -1801,6 +1829,33 @@
 }
 .blk[data-subject-root='1'][data-alias='1'] > .blk-props-manage {
   margin-top: var(--ui-gap-4);
+}
+.blk-belongs {
+  flex: 0 0 calc(100% - var(--ui-content-offset));
+  margin-inline-start: var(--ui-content-offset);
+  margin-block-start: var(--ui-gap-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-normal);
+  user-select: none;
+}
+.blk-belongs [data-relation-side] {
+  display: contents;
+}
+.blk-belongs .tag-chip {
+  max-width: 100%;
+  min-width: 0;
+  border: 0;
+}
+.blk-belongs-sep {
+  flex: none;
+  margin-inline: var(--ui-gap-1);
+  color: var(--ui-text-secondary);
 }
 /* 行首头纵向公式：根大标题的别名头替换一档 `--ui-head-h`，隐藏正文行时块标上移到标题行 */
 .blk[data-subject-root='1'][data-alias='1'] > .rail-self,
@@ -3816,7 +3871,6 @@
 .queryview-stale,
 .queryview-hidden,
 .queryview-views,
-.queryview-refresh,
 .queryview-newrow {
   flex: none;
 }
@@ -3845,6 +3899,11 @@
 }
 .qv-tool[data-active='1'] {
   color: var(--ui-accent);
+}
+.qv-tool:disabled {
+  cursor: default;
+  background: none;
+  color: var(--ui-text-tertiary);
 }
 .queryview-title {
   font-weight: 600;
@@ -3960,22 +4019,6 @@
 }
 .queryview-hidden[hidden] {
   display: none;
-}
-.queryview-refresh {
-  margin-left: auto;
-  background: none;
-  border: 0;
-  padding: 0;
-  font: inherit;
-  color: var(--ui-text-secondary);
-  cursor: pointer;
-}
-.queryview-refresh:hover {
-  color: var(--ui-text);
-}
-.queryview-refresh:disabled {
-  cursor: default;
-  color: var(--ui-text-tertiary);
 }
 /* SQL 查询块的结果动作与刷新、视图切换同在右上角：不再占结果区底部一行 */
 .queryview[data-query-source='sql'] .queryview-head > .queryview-sql-actions {
@@ -4964,9 +5007,6 @@
      塌穿会让身体顶边漂移，整页高度跟着变（换栏抖动的又一来源）。 */
   display: flow-root;
 }
-/* 派生栏抬头簇：条数 ＋ 切看法 ＋ 更多，住在 tab 行右侧（不再是 body 里的第二行）。
-   它没有拥有者，所以这颗簇只做「条数 ＋ 切看法」，没有刷新/新建/改名；
-   「为什么是这栏」退回镜头弹层（同一句 DERIVED_WHY 在弹层条件段已有），抬头不常驻说明文本。 */
 .mount-derived-head {
   display: flex;
   align-items: center;
@@ -4993,7 +5033,17 @@
 }
 .mount-derived-kinds {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--ui-gap-1);
+}
+.mount-derived-count {
+  font-size: var(--ui-fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mount-derived-more:not([hidden]) {
+  display: flex;
+  margin: var(--ui-gap-3) auto;
 }
 /* 「类型」按钮挂 `.ui-btn` 原语：几何/悬停/选中态归原语，这里只留容器排布 */
 /* 抬头右侧的动作簇：折/展与镜头并排，靠 margin-left:auto 推右 */
@@ -5487,6 +5537,41 @@
 }
 .blk .blk-flow > .blk-tags > .tag-chip:first-child {
   margin-inline-start: 0;
+}
+:is(.blk-tags, .tv-tags) > .tag-action {
+  display: inline-flex;
+  align-items: center;
+  max-inline-size: min(16em, 100%);
+  padding: var(--ui-gap-1) var(--ui-gap-3);
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  font-weight: 500;
+  line-height: var(--ui-lh-tight);
+  vertical-align: baseline;
+  cursor: pointer;
+}
+.blk .blk-flow > .blk-tags > .tag-action {
+  margin-inline-start: var(--ui-gap-2);
+}
+:is(.blk-tags, .tv-tags) > .tag-action::before {
+  content: '\200B';
+  width: 0;
+}
+:is(.blk-tags, .tv-tags) > .tag-action > .ico {
+  margin-inline-end: var(--ui-gap-2);
+  width: 1em;
+  height: 1em;
+  flex: none;
+}
+:is(.blk-tags, .tv-tags) > .tag-action:hover {
+  box-shadow: inset 0 0 0 var(--ui-sep) currentColor;
+}
+:is(.blk-tags, .tv-tags) > .tag-action:focus-visible {
+  box-shadow: var(--ui-focus-ring);
 }
 /*
   **行尾徽标槽**：引用数／冲突数这类派生徽章。与标签槽分开：标签跟着正文末尾流，
@@ -6139,7 +6224,7 @@
 .blk[data-mirror-page-root='1'][data-mirror-state='editing']::before {
   content: '';
   position: absolute;
-  left: calc(var(--ui-blk-gutter) - 5px);
+  left: var(--mirror-edit-inset, calc(var(--ui-blk-gutter) - 5px));
   right: 0;
   top: 0;
   bottom: 0;
@@ -6168,6 +6253,15 @@
   z-index: var(--ui-z-find-reveal);
   box-shadow: var(--ui-shadow-low);
   transition: opacity var(--ui-dur-1) var(--ui-ease-out);
+}
+:is(.mount-editor, .queryview-editor) .blk[data-mirror-page-root='1'] > .mirror-sync-badge {
+  position: static;
+  align-self: center;
+  min-width: 0;
+  max-width: 50%;
+}
+:is(.mount-editor, .queryview-editor) .blk[data-mirror-page-root='1'] > .mirror-sync-badge:not([data-visible='1']) {
+  display: none;
 }
 .blk[data-mirror-page-root='1'] > .mirror-sync-badge[data-visible='1'] {
   opacity: 1;
@@ -8090,9 +8184,18 @@ button.blk-auto-chip {
  * **图注**：图在上、说明在正下方居中。只换画的次序（`order`），`.tx` 仍是这一行的正文——
  * 光标、撤销、搜索、导出都不必知道它住在下面。块标出流，留在图的左上角。
  */
+.blk[data-figure] {
+  /* 嵌套卡片不能继承外层块的行首高度。图片自己的别名和封面由行内样式给出。 */
+  --head-rows: 0;
+  --cover-h: 0px;
+}
 .blk[data-figure] > .left {
   position: absolute;
   top: calc(var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
+}
+.blk[data-figure] > .blk-tags {
+  justify-content: flex-start;
+  margin-inline-start: calc(var(--ui-content-offset) + var(--ui-gap-2));
 }
 .blk[data-figure] > .blk-asset-body {
   --asset-bottom-gap: var(--ui-gap-1);
@@ -8789,7 +8892,7 @@ button.blk-auto-chip {
  */
 [data-render-settling]
   :is(
-    .marker, .grip, .marker-mark, .marker-ring, .fold, .fold .ico, .rail, .blk-insert, .blk-acts, .blk-act .ico, .blk-alias-acts,
+    .marker, .grip, .marker-mark, .marker-ring, .fold, .fold .ico, .rail, .blk-insert, .blk-acts, .blk-act .ico,
     .blk-props-manage, .blk-props-line, .props-section-ico, .blk-cover-resize, .blk-widget-resize, .tx-caret-anchor, .atom-handle-face, .atom-handle-caret,
     .tag-chip-caret .ico, .shell-row, .mirror-hug-ring, .mirror-sync-badge, .blk-auto-help-caret, .asset-book, .asset-book-act, .asset-resize,
     .vcol, .vcard, .vm-node-actions

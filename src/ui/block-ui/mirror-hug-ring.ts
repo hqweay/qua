@@ -25,6 +25,13 @@ function cssPx(el: Element, name: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback
 }
 
+/** 窄槽字盒和旁注会越过行盒；保留分数像素，避免舍入后右侧再溢出。 */
+export function mirrorHugBounds(row: Pick<Box, 'left' | 'right'>, minL: number, maxR: number): { left: number; width: number } {
+  const left = Math.min(row.right, Math.max(row.left, minL - HUG_PAD_LEFT))
+  const right = Math.max(left, Math.min(row.right, maxR + HUG_PAD_X))
+  return { left: left - row.left, width: right - left }
+}
+
 /** 文本的可见字面框：Range 量出各行的字盒（页镜像标题是 block 盒，直接量会拿到整行行高） */
 function textRects(el: HTMLElement): Box[] {
   const out: Box[] = []
@@ -121,11 +128,8 @@ export function positionMirrorHugRing(hugRing: HTMLElement, row: HTMLElement, co
   const maxTop = rowRect.bottom - HUG_ROW_GAP_Y - height
   const top = maxTop >= minTop ? Math.min(Math.max(centerY - height / 2, minTop), maxTop) : minTop
 
-  const leftEdge = minL - HUG_PAD_LEFT
-  const rightEdge = maxR + HUG_PAD_X
-  const left = Math.round(leftEdge - rowRect.left)
+  const { left, width } = mirrorHugBounds(rowRect, minL, maxR)
   const topPx = Math.round(top - rowRect.top)
-  const width = Math.max(0, Math.round(rightEdge - rowRect.left) - left)
   const heightPx = Math.max(0, Math.round(height))
   hugRing.style.left = CSS.px(left).toString()
   hugRing.style.top = CSS.px(topPx).toString()

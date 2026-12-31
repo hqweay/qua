@@ -67,3 +67,111 @@ test('同一块、两份缓存（两台编辑器）各建各的实例；重复 d
   await tick()
   assert.equal(calls.disposals, 2, '各拆各的；重复 dispose 不多拆')
 })
+
+// 真实 appendChild 会把节点从旧宿主移走。只记录 append 次数会漏掉“后一组把前一组搬空”。
+class Slot {
+  parent?: Slot
+  children: Slot[] = []
+
+  appendChild(node: Slot): void {
+    node.remove()
+    this.children.push(node)
+    node.parent = this
+  }
+
+  remove(): void {
+    if (this.parent) this.parent.children = this.parent.children.filter((x) => x !== this)
+    this.parent = undefined
+  }
+
+  get el(): HTMLElement {
+    return this as unknown as HTMLElement
+  }
+}
+
+function groupedBody() {
+  const calls = { mounts: 0, disposals: 0 }
+  const root = new Slot()
+  const block = mkBlock('嵌套查询')
+  const cache = createRowBodyCache((_b, into) => {
+    calls.mounts++
+    into.appendChild(root.el)
+    return { root: root.el, dispose: () => { calls.disposals++; root.remove() } }
+  })
+  const show = (slot: Slot) => cache(block, slot.el, () => new Slot().el)
+  return { root, calls, block, cache, show }
+}
+
+test('同块在两组只挂一台身体，先卸任一份，剩余组都能展示原实例', async () => {
+  for (const first of [true, false]) {
+    const { root, calls, show } = groupedBody()
+    const a = new Slot()
+    const b = new Slot()
+    const dropA = show(a)
+    const dropB = show(b)
+    assert.equal(root.parent, a)
+    assert.equal(b.children.length, 1)
+    assert.notEqual(b.children[0], root)
+    const drop = first ? dropA : dropB
+    drop()
+    await tick()
+    const remaining = first ? b : a
+    assert.equal(root.parent, remaining)
+    assert.equal(remaining.children.length, 1, '接管后不残留轻量入口')
+    drop()
+    await tick()
+    assert.deepEqual(calls, { mounts: 1, disposals: 0 })
+    if (first) dropB()
+    else dropA()
+    await tick()
+    assert.equal(calls.disposals, 1)
+  }
+})
+
+test('编辑第二组时首组保留入口，岛内重画与退出编辑后两组仍有内容', async () => {
+  const { root, calls, block, cache, show } = groupedBody()
+  const a = new Slot()
+  const b = new Slot()
+  const dropA = show(a)
+  const dropB = show(b)
+  const editor = new Slot()
+  const exit = cache(block, editor.el)
+  assert.equal(root.parent, editor)
+  assert.equal(a.children.length, 1)
+  assert.notEqual(a.children[0], root)
+  dropB()
+  exit()
+  const next = new Slot()
+  const close = cache(block, next.el)
+  exit()
+  const c = new Slot()
+  const dropC = show(c)
+  await tick()
+  assert.equal(root.parent, next)
+  assert.equal(c.children.length, 1)
+  close()
+  await tick()
+  assert.equal(root.parent, a)
+  assert.equal(a.children.length, 1)
+  assert.equal(c.children.length, 1)
+  assert.deepEqual(calls, { mounts: 1, disposals: 0 })
+  dropA()
+  dropC()
+  cache.dispose()
+  await tick()
+  assert.equal(calls.disposals, 1, '整面卸载与在途回收不能重拆')
+})
+
+test('先重绘后收到旧回收，普通编辑器新宿主仍持有身体', async () => {
+  const { root, calls, block, cache } = groupedBody()
+  const release = cache(block, new Slot().el)
+  const next = new Slot()
+  const close = cache(block, next.el)
+  release()
+  await tick()
+  assert.equal(root.parent, next)
+  assert.equal(calls.disposals, 0)
+  close()
+  await tick()
+  assert.equal(calls.disposals, 1)
+})

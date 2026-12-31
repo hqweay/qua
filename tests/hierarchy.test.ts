@@ -254,6 +254,18 @@ test('手工删一条归属：只动子侧，别处不受影响', () => {
 
 /* ------------------------------------------------------------ 归属树（根重算） */
 
+test('目录从已索引的露面列表建边，不再遍历每页正文；嵌套页与整库结果同序', () => {
+  const a = page('A', 'A')
+  const b = page('B', 'B')
+  const c = page('C', 'C')
+  a.children.push(b)
+  edge(c, b)
+  const full = belongsToTree(buildAdjacency([a, c]), 'page')
+  Object.defineProperty(a, 'children', { get: () => { throw new Error('目录重走了正文') } })
+  const indexed = belongsToTree(buildAdjacency([a, b, c], 'listed'), 'page')
+  assert.deepEqual(indexed, full)
+})
+
 test('归属树：只含带本树露面的块；根按「本树内没有可见父」重算', () => {
   const A = page('A', '页 A')
   const B = page('B', '页 B')

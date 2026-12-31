@@ -259,15 +259,6 @@
   /* 跨块文字选区覆盖块的淡底：比块选区再轻一档，只预告「结构动作会动这几块」 */
   --ui-textsel-block-bg: color-mix(in srgb, var(--ui-accent) 4%, transparent);
   /*
-    年视图热力格的三档底色（第四档是 --ui-accent 本色）：
-    格内要印计数，元素级 opacity 会连字一起压淡、且最常见的 level1（1–2 条）恰好最难读，
-    ⇒ 梯度走底色混合、字保持全色。固定百分比档位（不是按当年最大值相对缩放）：
-    同一档色逐年同义，翻年份时颜色可比。
-  */
-  --ui-heat-1: color-mix(in srgb, var(--ui-accent) 16%, transparent);
-  --ui-heat-2: color-mix(in srgb, var(--ui-accent) 34%, transparent);
-  --ui-heat-3: color-mix(in srgb, var(--ui-accent) 55%, transparent);
-  /*
     命中底色：**提及命中与搜索命中共用这一条**。
     两个入口画的是同一件事，各定一档就会「同一处命中在两处深浅不同」。
 
@@ -760,6 +751,10 @@ body {
     若在 :root 上求值，预设会拿到默认主题的混合结果、与自己的色系对不上。
   */
   --ui-seg-thumb: light-dark(var(--ui-surface-raised), color-mix(in srgb, var(--ui-text) 16%, var(--ui-surface-raised)));
+  /* 预设在 body 覆盖强调色。热力格只混底色，保留计数对比度，各年共用固定档位。 */
+  --ui-heat-1: color-mix(in srgb, var(--ui-accent) 16%, transparent);
+  --ui-heat-2: color-mix(in srgb, var(--ui-accent) 34%, transparent);
+  --ui-heat-3: color-mix(in srgb, var(--ui-accent) 55%, transparent);
   /* 键盘焦点统一：向外扩 2px 的灰色空心环（不涂底），只在 :focus-visible 出现；写进 body 让主题预设覆盖生效 */
   --ui-focus-ring-color: light-dark(#8e9196, #9a9da3);
   /* 环离控件边多远；贴着边又裁切的窄条改成负值，环画在控件里面（见 primitives.css） */

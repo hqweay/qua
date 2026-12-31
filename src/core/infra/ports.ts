@@ -1,4 +1,5 @@
 import type { AutomationStep } from '../automation/automation.ts'
+import type { TagPin } from '../storage/prefs.ts'
 import type { ClipboardTagPayload } from './clipboard-payload.ts'
 /**
  * 端口声明（**只有类型，零运行时代码**）。
@@ -33,7 +34,7 @@ import type { SecLayout } from '../query/feed.ts'
 import type { DerivedSource, MountHost } from '../views/mount.ts'
 import type { SettingsSection } from '../views/surface.ts'
 import type { DerivedLensPatch } from '../views/mount.ts'
-import type { CalendarMode, CardsPreset, ChartConfig, CoverRatio, MindmapDirection, TabsDirection, ViewConfig } from '../views/view.ts'
+import type { CalendarMode, CardGroupDirection, CardsPreset, ChartConfig, CoverRatio, MindmapDirection, TabsDirection, ViewConfig } from '../views/view.ts'
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 import type { CiteLocator } from '../relations/cite.ts'
@@ -958,6 +959,7 @@ export interface App {
    * 都走这一口，避免每处各拼一遍回调。
    */
   openAiRecipeSteps(ids: readonly string[], recipeId: string): void
+  openTagAction(hostId: string, tagId: string, recipeId: string, automationId?: string): void
   openAiBatch(place?: 'dock' | 'tab'): void
   /**
    * **文本配方**（如总结）：问一次模型 → 审阅面看全文 →
@@ -1473,6 +1475,8 @@ export interface App {
   viewSetCardsPreset(owner: ViewOwnerRef, viewId: string, preset: CardsPreset): boolean
   /** 网格每行固定几张（`null` ＝ 自动）；只对 cards 视图有意义 */
   viewSetCardsColumns(owner: ViewOwnerRef, viewId: string, columns: number | null): boolean
+  viewSetCardsGroupDirection(owner: ViewOwnerRef, viewId: string, direction: CardGroupDirection): boolean
+  viewSetCardsMasonry(owner: ViewOwnerRef, viewId: string, enabled: boolean): boolean
   /** 画廊封面的来源（`own` 缺省自动取图／`none` 纯文字卡）。只对 cards 视图有意义 */
   viewSetGalleryCover(owner: ViewOwnerRef, viewId: string, cover: 'own' | 'none'): boolean
   /** 画廊封面钉在哪一栏（`''` ＝ 自动取图）。只对 cards 视图有意义 */
@@ -1526,6 +1530,7 @@ export interface App {
    * 不进任何手动投影，加入也没有意义（身体上的开关在那种定义下置灰）。
    */
   setAutomationSlashPinned(automationId: string, on: boolean): boolean
+  setAutomationTagPin(tagId: string, pin: TagPin | null): boolean
   /** 打开**视图选项**面板（四轴一个面；块菜单入口与抬头「选项」共用这一台） */
   showViewOptions(owner: ViewOwnerRef): void
   /** 打开**条件构建器**（一个浮层；草稿改在本地，点「应用」才写一次） */
@@ -1560,7 +1565,7 @@ export interface App {
   setEmbedView(blockId: string, view: string): boolean
   /* ---- 自动化（命令块）：创建物化顶层；手动链目标＝当前块，防自改 ---- */
   /** 新建一条自动化（默认手动触发、停用、空步骤），跳到那一块开始写定义 */
-  createAutomation(name: string): string
+  createAutomation(name: string, tagId?: string): string
   /** 手动运行一条自动化（`targetId` 缺省＝当前块）；guards 与面板灰态同一份判据 */
   runAutomation(automationId: string, targetId?: string): boolean
   /**

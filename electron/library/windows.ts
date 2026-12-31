@@ -113,6 +113,11 @@ export class LibraryManager {
     return loadRegistry(this.deps.io)
   }
 
+  /** 只列主库窗口；快记等 client 窗口不在这张管理表里。 */
+  liveWindows(): readonly BrowserWindow[] {
+    return [...this.windows.values()].filter((win) => !win.isDestroyed())
+  }
+
   saveRegistry(): void {
     saveRegistry(this.deps.io, this.registry.registry)
   }

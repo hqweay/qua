@@ -83,6 +83,7 @@ export function renderViewGrid(
   grid.append(...items.map((it) => button(it, 'viewgrid-cell')))
   grid.setAttribute('role', 'group')
   panel.setAttribute('role', 'region')
+  panel.dataset.popoverContent = ''
   const active = [...items, ...extra].find((it) => it.on)
   if (active) {
     panel.dataset.viewSettings = active.id
@@ -122,6 +123,8 @@ export function renderViewGrid(
   }
   if (auto || key) {
     const target = key ? host.querySelector<HTMLElement>(`[data-view-pick="${CSS.escape(key)}"]`) : null
-    ;(target ?? host.querySelector<HTMLElement>('[data-view-pick][aria-pressed="true"]'))?.focus({ preventScroll: true })
+    const current = target ?? host.querySelector<HTMLElement>('[data-view-pick][aria-pressed="true"]')
+    // 首次绘制时浮层还没挂到文档，直接 focus 会让方向键仍落在触发器上。
+    queueMicrotask(() => current?.focus({ preventScroll: true }))
   }
 }

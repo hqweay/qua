@@ -9,7 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
 import { mkBlock } from '../src/core/index.ts'
-import { filterDirectoryRows, sortDirectoryRows } from '../src/core/views/directory-rows.ts'
+import { directoryPage, directoryPageBudget, directoryRowsByKey, filterDirectoryRows, sortDirectoryRows } from '../src/core/views/directory-rows.ts'
 import { belongsRowRenderSignature } from '../src/ui/cards/belongs-tree.ts'
 
 const named = (id: string, name: string, created = 0): Block =>
@@ -21,6 +21,37 @@ const ids = (rows: readonly { block: { id: string } }[]) => rows.map((r) => r.bl
 
 const forest = [named('b1', 'Alpha'), named('b2', 'beta'), named('b3', 'Gamma'), named('b4', '阿尔法')].map(rowOf)
 const find = (id: string) => forest.find((r) => r.block.id === id)?.block
+
+test('目录分页：只交付请求批次，仍报告过滤结果总量并可继续', () => {
+  const first = directoryPage(forest, 2)
+  assert.deepEqual(ids(first.rows), ['b1', 'b2'])
+  assert.deepEqual({ shown: first.shown, total: first.total, hasMore: first.hasMore }, { shown: 2, total: 4, hasMore: true })
+  const last = directoryPage(forest, 20)
+  assert.deepEqual(ids(last.rows), ['b1', 'b2', 'b3', 'b4'])
+  assert.deepEqual({ shown: last.shown, total: last.total, hasMore: last.hasMore }, { shown: 4, total: 4, hasMore: false })
+})
+
+test('目录分页：空目录渲染后增长仍保留首批预算', () => {
+  const budget = 80
+  const empty = directoryPage([], directoryPageBudget(budget, 0, 80))
+  assert.equal(empty.shown, 0)
+  const grown = directoryPage(forest, directoryPageBudget(budget, forest.length, 80))
+  assert.equal(grown.shown, forest.length, '增长后不会因空目录曾经显示 0 行而仍显示 0 行')
+  assert.equal(directoryPageBudget(160, 5, 80), 80, '收缩后预算回到一批，不携带超出总量的扩页额度')
+})
+
+test('目录分页：同一块的不同归属行保留独立 key', () => {
+  const block = named('shared', 'Shared')
+  const rows = [
+    { block, depth: 1, parentId: 'left' },
+    { block, depth: 1, parentId: 'right' },
+  ]
+  const nested = { block: named('leaf', 'Leaf'), parentId: block.id, depth: 2 }
+  const occurrences = [rows[0]!, nested, rows[1]!, { ...nested }]
+  assert.deepEqual([...directoryRowsByKey(occurrences).values()], occurrences, '上级多父时，同一条下级边也出现两次')
+  assert.deepEqual(directoryPage(rows, 1).rows, [rows[0]])
+  assert.deepEqual(directoryPage(rows, 2).rows, rows)
+})
 
 test('目录过滤：空白词放行全部', () => {
   assert.deepEqual(ids(filterDirectoryRows(forest, '', find)), ['b1', 'b2', 'b3', 'b4'])

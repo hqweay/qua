@@ -94,7 +94,7 @@ function readTextOf(kb: Reader, id: string): { text: string; node?: ReadNode } {
   }
 }
 
-function writable(def: Block, tag: Block): boolean {
+export function writableBatchField(def: Block, tag: Block): boolean {
   return isPropDef(def) && canTagUseDef(def, tag.id) && !isFieldHidden(tag, def.id)
     && !def.id.startsWith('_') && def.props?.[FORMULA_PROP] === undefined && def.props?.[ROLLUP_PROP] === undefined
     && def.props?._fetch === undefined && !['asset', 'ref'].includes(propKindOf(def))
@@ -141,7 +141,7 @@ export function batchInput(
   for (const id of declaredFieldIds(tag)) {
     const def = kb.get(id)
     if (!def) throw new BatchIssue('scope')
-    if (writable(def, tag)) defs.push(remember(def))
+    if (writableBatchField(def, tag)) defs.push(remember(def))
   }
   const candidates = {
     tag: { id: tag.id, name: displayNameOf(tag) },
@@ -238,7 +238,7 @@ function literal(text: string, value: string): boolean {
   return true
 }
 
-function supported(def: Block, value: unknown, evidence: string, text: string): boolean {
+export function supportedBatchValue(def: Block, value: unknown, evidence: string, text: string): boolean {
   if (!evidence.trim() || !text.includes(evidence) || !validBatchValue(def, value)) return false
   const kind = propKindOf(def)
   const list = Array.isArray(value) ? value : [value]
@@ -296,7 +296,7 @@ export function parseBatch(input: BatchInput, text: string): BatchReview {
     const cells = !row.match ? [] : defs.map((def): Cell => {
       if (Object.hasOwn(b.props ?? {}, def.id)) return { def, kind: 'keep', value: b.props![def.id] }
       const v = values.get(def.id)
-      if (!v || !supported(def, v.value, v.evidence, source)) return { def, kind: 'skip' }
+      if (!v || !supportedBatchValue(def, v.value, v.evidence, source)) return { def, kind: 'skip' }
       return { def, kind: 'fill', ...v }
     })
     return { id: b.id, text: source, match: row.match, quote: row.quote, add: row.match && !hasTag(b, input.tag.id), cells }

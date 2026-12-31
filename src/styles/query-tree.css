@@ -464,10 +464,14 @@
 }
 .qt-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--ui-gap-2);
 }
-.qt .qt-foot .qt-word {
+.qt-foot [data-qt='refFilter'] {
+  margin-inline-end: auto;
+}
+.qt :where(.qt-foot) .qt-word {
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
 }
@@ -610,18 +614,20 @@
 /* ---------------------------------------------------------------- 换视图：四格 */
 .popover.viewgrid {
   min-width: 0;
-  padding: var(--ui-gap-2);
+  padding: 0 var(--ui-gap-3) var(--ui-gap-3);
 }
 .viewgrid-cells {
   display: grid;
-  grid-template-columns: repeat(4, 62px);
-  gap: 2px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--ui-gap-2);
+  padding-block: var(--ui-gap-3);
 }
 .popover.viewgrid :is(.viewgrid-cell, .viewgrid-row) {
   display: flex;
   align-items: center;
   border: 0;
-  border-radius: var(--ui-radius-lg);
+  border-radius: var(--ui-radius-menu-row);
   background: none;
   color: var(--ui-text-secondary);
   font: inherit;
@@ -629,32 +635,44 @@
 }
 .popover.viewgrid .viewgrid-cell {
   flex-direction: column;
+  justify-content: center;
   gap: var(--ui-gap-2);
-  padding: var(--ui-gap-4) 0 var(--ui-gap-3);
-  font-size: var(--ui-fs-xs);
+  padding: var(--ui-gap-3) var(--ui-gap-1);
+  line-height: var(--ui-lh-tight);
 }
-.popover.viewgrid :is(.viewgrid-cell, .viewgrid-row):hover {
+.viewgrid-cell .ui-ellipsis {
+  max-inline-size: 100%;
+}
+.popover.viewgrid :is(.viewgrid-cell, .viewgrid-row):where(:enabled):hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-.popover.viewgrid [data-view-pick][aria-pressed='true'] {
+.popover.viewgrid :is(.viewgrid-cell, .viewgrid-row)[aria-pressed='true'],
+.popover.viewgrid .viewmenu-row[data-selected='1'] {
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
+  font-weight: var(--ui-fw-medium);
 }
 .viewgrid-ico {
   display: inline-flex;
+  flex: none;
 }
 .viewgrid-list {
   margin-top: var(--ui-gap-2);
   padding-top: var(--ui-gap-2);
   border-top: var(--ui-sep) solid var(--ui-border-subtle);
 }
-.viewgrid-group {
-  padding: var(--ui-gap-1) var(--ui-gap-3) 0;
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-2xs);
+.viewgrid-group,
+.viewgrid-settings .vopt-title {
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-medium);
   line-height: var(--ui-lh-tight);
   user-select: none;
+}
+.viewgrid-group:not(:first-child) {
+  margin-block-start: var(--ui-gap-3);
 }
 .popover.viewgrid.viewmenu {
   min-width: 0;
@@ -671,9 +689,9 @@
   align-items: center;
   gap: var(--ui-gap-1);
   width: 100%;
-  height: 30px;
-  padding: 0 var(--ui-gap-2);
-  border-radius: var(--ui-radius-sm);
+  min-height: var(--ui-ctl-h-sm);
+  padding: 0 var(--ui-gap-3);
+  border-radius: var(--ui-radius-menu-row);
   color: var(--ui-text-secondary);
   font: inherit;
   cursor: pointer;
@@ -694,11 +712,8 @@
 .viewmenu-body {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--ui-gap-1);
   min-width: 14rem;
-}
-.popover.viewgrid .viewmenu-row {
-  gap: var(--ui-gap-2);
 }
 .viewmenu-label {
   flex: 1 1 auto;
@@ -721,45 +736,145 @@
   flex: 0 0 auto;
   color: var(--ui-text-tertiary);
 }
-.popover.viewgrid .viewmenu-row[data-selected='1'] {
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
-}
 .popover.viewgrid .viewmenu-row[disabled] {
   opacity: var(--ui-faint);
   cursor: default;
 }
 .popover.viewgrid .viewgrid-row {
-  gap: var(--ui-gap-3);
+  gap: var(--ui-gap-4);
   width: 100%;
-  height: 30px;
-  padding: 0 var(--ui-gap-3);
+  min-height: var(--ui-ctl-h-sm);
+  padding: 0 var(--ui-gap-4);
 }
 
 .popover.viewgrid-inline {
   box-sizing: border-box;
-  inline-size: min(21rem, calc(100vw - 16px));
+  inline-size: 22rem;
   max-inline-size: calc(100vw - 16px);
   max-block-size: min(72vh, 38rem);
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-block-start: calc(2 * var(--ui-ctl-h-sm));
 }
 .viewgrid-inline .viewgrid-cells {
   position: sticky;
   top: 0;
   z-index: var(--ui-z-sticky-head);
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  min-block-size: calc(2 * var(--ui-ctl-h-sm));
   background: var(--ui-surface-raised);
 }
 .viewgrid-settings:not([hidden]) {
   min-inline-size: 0;
-  padding: var(--ui-gap-3) var(--ui-gap-2);
-  margin-block-start: var(--ui-gap-2);
+  padding-block: var(--ui-gap-3) var(--ui-gap-2);
   border-block-start: var(--ui-sep) solid var(--ui-border-subtle);
 }
-.viewgrid-settings .viewmenu-body { min-inline-size: 0; }
-.viewgrid-settings .vopt { min-inline-size: 0; }
-.viewgrid-settings .vopt-seg { flex-wrap: wrap; }
+.viewgrid-settings .viewmenu-body,
+.viewgrid-settings .vopt {
+  min-inline-size: 0;
+}
+.viewgrid-settings .vopt {
+  gap: var(--ui-gap-4);
+  padding-inline: var(--ui-gap-2);
+}
+.viewgrid-settings .vopt-title {
+  gap: var(--ui-gap-2);
+  padding-block-end: 0;
+}
+.viewgrid-settings .vopt-body,
+.viewgrid-settings .vopt-section {
+  gap: var(--ui-gap-3);
+}
+.viewgrid-settings .vopt-seg {
+  padding: var(--ui-gap-1);
+  border-radius: var(--ui-radius-ctl);
+  background: var(--ui-surface-sunken);
+}
+.viewgrid-settings :is(.vopt-seg-btn, .mount-derived-kind, .vopt-decl) {
+  justify-content: center;
+  gap: var(--ui-gap-2);
+  min-block-size: var(--ui-row-h);
+  block-size: auto;
+  max-inline-size: 100%;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border: 0;
+  border-radius: var(--ui-radius-ctl-sm);
+  font: inherit;
+  line-height: var(--ui-lh-tight);
+  overflow-wrap: anywhere;
+}
+.viewgrid-settings .vopt-seg-btn {
+  flex: 1 1 0;
+  min-inline-size: min(4em, 100%);
+}
+.viewgrid-settings .vopt-seg-btn[data-active='1'] {
+  background: var(--ui-seg-thumb);
+  color: var(--ui-text);
+  font-weight: var(--ui-fw-medium);
+  box-shadow: var(--ui-shadow-low);
+}
+.viewgrid-settings .mount-derived-kind {
+  font-variant-numeric: tabular-nums;
+}
+.viewgrid-settings .vopt-field-ico {
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: 0 0 38%;
+  padding-inline-start: var(--ui-gap-3);
+  color: var(--ui-text-secondary);
+  overflow-wrap: anywhere;
+}
+.viewgrid-settings .vopt-field-ico::after,
+.vopt label.vopt-row .vopt-field-ico::after {
+  content: attr(aria-label);
+}
+/* 目录按钮与原生下拉同一行高，覆盖信息浮层给普通按钮的内距和边框。 */
+.popover.viewgrid .viewgrid-settings :is(button.ui-dirpick, select.ui-pick) {
+  height: var(--ui-ctl-h-sm);
+  max-inline-size: 100%;
+  padding: 0 var(--ui-gap-4);
+  border: 0;
+  border-radius: var(--ui-radius-ctl-sm);
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+  cursor: pointer;
+}
+.popover.viewgrid .viewgrid-settings :is(button.ui-dirpick, select.ui-pick):enabled:hover {
+  background: var(--ui-bg-current);
+}
+.viewgrid-settings .vopt-row:has(> select) {
+  position: relative;
+}
+.popover.viewgrid .viewgrid-settings select.ui-pick {
+  appearance: none;
+  padding-inline-end: var(--ui-ctl-h-sm);
+  text-overflow: ellipsis;
+}
+.viewgrid-settings .vopt-row:has(> select)::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: calc(var(--ui-gap-4) + var(--ui-gap-2));
+  inline-size: var(--ui-gap-3);
+  block-size: var(--ui-gap-3);
+  border: solid var(--ui-text-tertiary);
+  border-width: 0 var(--ui-sep) var(--ui-sep) 0;
+  transform: translateY(-25%) rotate(45deg);
+  pointer-events: none;
+}
+.popover.viewgrid .viewgrid-settings .ui-dirpick:disabled {
+  color: var(--ui-text-tertiary);
+  cursor: default;
+}
+.popover.viewgrid .viewgrid-settings :is(button.vopt-grip, .qsp-ops button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--ui-row-h);
+  block-size: var(--ui-row-h);
+  border: 0;
+  border-radius: var(--ui-radius-menu-row);
+  background: none;
+  padding: 0;
+}
 
 /* ---------------------------------------------------------------- 批量条：浮在结果底部 */
 .pickbar {
@@ -926,6 +1041,25 @@
 .vopt-field {
   flex: 1;
   min-width: 0;
+}
+.vopt label.vopt-row {
+  min-block-size: var(--ui-ctl-h-sm);
+  cursor: pointer;
+}
+.vopt label.vopt-row .vopt-field-ico {
+  flex: 1;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  cursor: inherit;
+}
+.vopt .ui-switch {
+  transition: none;
+}
+.vopt .ui-switch[aria-checked='false'] {
+  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-text-tertiary);
+}
+.vopt .ui-switch[aria-checked='false']::after {
+  background: var(--ui-text);
 }
 .vopt-body {
   display: flex;

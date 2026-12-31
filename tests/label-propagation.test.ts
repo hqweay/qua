@@ -68,6 +68,18 @@ function scene(): { blocks: Block[]; store: BlockStore; kb: MemoryKb; deltas: Re
   return { blocks, store, kb, deltas }
 }
 
+test('下级改名、添加和移除归属只通知直接上级，修改有主名块的描述不触发标题更新', () => {
+  const { kb, deltas } = scene()
+  kb.tx((tx) => tx.setProp('childTag', '_aliases', ['改名']))
+  assert.deepEqual(deltas.at(-1)?.labelSources, ['page'])
+  kb.tx((tx) => tx.patch('childTag', (b) => { b.content = textRuns('新描述') }))
+  assert.equal(deltas.at(-1)?.labelSources, undefined)
+  kb.tx((tx) => tx.setProp('childTag', '_belongsTo', ['unrelated']))
+  assert.deepEqual(new Set(deltas.at(-1)?.labelSources), new Set(['page', 'unrelated']))
+  kb.tx((tx) => tx.patch('childTag', (b) => { delete b.props!._belongsTo }))
+  assert.deepEqual(deltas.at(-1)?.labelSources, ['unrelated'])
+})
+
 test('改名 ⇒ labelTargets 报目标，labelSources 沿入向边两跳收全依赖源（含镜像链，不含三跳与无关块）', () => {
   const { kb, deltas } = scene()
   kb.tx((tx) => tx.setProp('page', '_aliases', ['死亡笔记1']))

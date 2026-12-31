@@ -161,6 +161,36 @@ test('粘贴条目独占一步：不并进前一条打字，后一条打字也�
 
 /* ------------------------------------------------------------ 真实按键链路 */
 
+test('页末回车：从事务插块到记录撤销都不读取其他根，条目大小与库体量无关', () => {
+  const measure = (n: number) => {
+    const others = Array.from({ length: n - 2 }, () => mkBlock('其他根'))
+    const page = mkBlock('当前页')
+    page.children.push(mkBlock('正文'))
+    const store = new BlockStore([...others, page])
+    const kb = new MemoryKb(store)
+    void store.index
+    let reads = 0
+    for (const root of others) {
+      const id = root.id
+      Object.defineProperty(root, 'id', {
+        get() {
+          reads++
+          return id
+        },
+      })
+    }
+
+    const next = mkBlock('')
+    const { undo } = kb.tx((tx) => tx.insert(next, page.id, 1))
+    store.record(undo, null, 'structural', 1_000_000)
+    assert.equal(store.find(next.id), next)
+    assert.equal(store.index.parentOf.get(next.id), page.id)
+    assert.equal(reads, 0, `${n} 块库中读取了 ${reads} 次无关根，插块只需读目标层`)
+    return JSON.stringify(undo).length
+  }
+  assert.equal(measure(100), measure(10_000))
+})
+
 /**
  * **「用户按一下」的撤销条目字节，不随库体量增长**（首次按键与连续按键都一样）。
  *

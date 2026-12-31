@@ -23,7 +23,14 @@ import {
   CARDINALITY_PROP,
   DEFAULT_PROP,
   FIELD_DEFS_PROP,
+  FORMAT_PROP,
+  FORMULA_PROP,
+  ROLLUP_PROP,
+  TARGET_PROP,
+  TARGET_PROPERTY_PROP,
+  UNIT_PROP,
   USE_PROP,
+  enginePropDefs,
   fieldTableOf,
   propKindOf,
   type FieldTable,
@@ -360,7 +367,7 @@ export function indexInsertedSubtrees(
 
 /* ------------------------------------------------------------ 派生缓存 */
 
-/** `ensureIndexLists` 的返回值：六张表都保证已建好（`Index.lists` 的可空是「未建」标记） */
+/** 索引列表缓存；`null` 表示尚未构建或已失效。 */
 export interface IndexLists {
   pages: Block[]
   tags: Block[]
@@ -370,24 +377,17 @@ export interface IndexLists {
   automations: Block[]
 }
 
-/**
- * **按需重建派生列表**（页／标签／字段定义／回收站）。
- *
- * 只填 `null` 的那些：一次 `block.exist` 只需重建 trash 时，已建好的 pages/tags 不换数组
- * （换数组会让调用方手里的快照凭空过期，而它们本来没变）。
- *
- * 口径与 `MemoryKb` 原来那四个方法逐字一致：可见 `walkForest` 收前三张；`includeDeleted`
- * 一趟 + `isDeleted` 收回收站——顺序都是森林先序，回收站与 `trashOf(forest)` 同解。
- */
-export function ensureIndexLists(index: Index, forest: readonly Block[]): IndexLists {
+export type VisibleIndexLists = Omit<IndexLists, 'trash'>
+
+/** 重建可见身份列表；回收站走 `ensureTrashList`，不带进普通读路径。 */
+export function ensureVisibleLists(index: Index, forest: readonly Block[]): VisibleIndexLists {
   const lists = index.lists
   const wantPages = lists.pages === null
   const wantTags = lists.tags === null
   const wantDefs = lists.propDefs === null
-  const wantTrash = lists.trash === null
   const wantJournals = lists.journals === null
   const wantAutomations = lists.automations === null
-  if (!wantPages && !wantTags && !wantDefs && !wantTrash && !wantJournals && !wantAutomations) return lists as IndexLists
+  if (!wantPages && !wantTags && !wantDefs && !wantJournals && !wantAutomations) return lists as VisibleIndexLists
 
   index.cacheProbe.listsBuilds++
   if (wantPages) lists.pages = []
@@ -406,19 +406,30 @@ export function ensureIndexLists(index: Index, forest: readonly Block[]): IndexL
     })
   }
 
-  if (wantTrash) {
-    const trash: Block[] = []
-    walkForest(
-      forest,
-      (b) => {
-        if (isDeleted(b)) trash.push(b)
-      },
-      { includeDeleted: true },
-    )
-    lists.trash = trash
-  }
+  return lists as VisibleIndexLists
+}
 
-  return lists as IndexLists
+/** 回收站单独按需重建：普通列表和查询候选不必遍历隐藏子树。 */
+export function ensureTrashList(index: Index, forest: readonly Block[]): Block[] {
+  if (index.lists.trash !== null) return index.lists.trash
+  index.cacheProbe.listsBuilds++
+  const trash: Block[] = []
+  walkForest(
+    forest,
+    (b) => {
+      if (isDeleted(b)) trash.push(b)
+    },
+    { includeDeleted: true },
+  )
+  index.lists.trash = trash
+  return trash
+}
+
+/** 完整列表面（含回收站）；普通读面应使用 `ensureVisibleLists`。 */
+export function ensureIndexLists(index: Index, forest: readonly Block[]): IndexLists {
+  ensureVisibleLists(index, forest)
+  ensureTrashList(index, forest)
+  return index.lists as IndexLists
 }
 
 /**
@@ -486,7 +497,7 @@ function refreshAllRelations(idx: Index): void {
  * 走 `includeDeleted`：可见子树里也可能挂着被单独软删的后代（标签/定义进了回收站），
  * 移动/插入这棵子树会改变 trash 的顺序。普通单块插入只访问一块，成本可忽略。
  */
-function invalidateForSubtree(index: Index, block: Block): boolean {
+function invalidateForSubtree(index: Index, block: Block, trashChanged = false): boolean {
   let pages = false
   let tags = false
   let defs = false
@@ -514,7 +525,7 @@ function invalidateForSubtree(index: Index, block: Block): boolean {
     index.lists.propDefs = null
     index.fields = null
   }
-  if (trash) index.lists.trash = null
+  if (trash || trashChanged) index.lists.trash = null
   if (journals) index.lists.journals = null
   if (automations) index.lists.automations = null
   return journals
@@ -544,6 +555,12 @@ function invalidateForProp(index: Index, name: string): void {
   if (
     name === FIELD_DEFS_PROP ||
     name === DEFAULT_PROP ||
+    name === FORMAT_PROP ||
+    name === FORMULA_PROP ||
+    name === ROLLUP_PROP ||
+    name === UNIT_PROP ||
+    name === TARGET_PROP ||
+    name === TARGET_PROPERTY_PROP ||
     name === USE_PROP ||
     name === CARDINALITY_PROP
   ) {
@@ -615,18 +632,11 @@ export function applyOps(index: Index, ops: readonly Op[], forest: readonly Bloc
             if (b && invalidateForSubtree(index, b)) journalsDirty = true
           }
         } else {
+          const affected = index.all.get(op.id)
           if (applyBlockExist(index, op.id, op.state, forest)) journalsDirty = true
-          /**
-           * 删除/恢复/清除会带走或带回整棵子树：里面可能有页/标签/定义，
-           * 也可能改变回收站的成员与顺序。低频动作，保守全失效。
-           */
-          index.lists.pages = null
-          index.lists.tags = null
-          index.lists.propDefs = null
-          index.lists.trash = null
-          index.lists.journals = null
-          index.lists.automations = null
-          index.fields = null
+          // 存在性变化必然改回收站；其它列表只按这棵子树里实际存在的身份失效。
+          // `all` 在软删/清除后仍给到原子树，避免删空白块打回全库列表与字段表。
+          if (affected && invalidateForSubtree(index, affected, true)) journalsDirty = true
         }
         break
       case 'prop':
@@ -713,7 +723,9 @@ function applyBlockUpsert(
     markOrderTouched(orderTouched, parent, id)
     return
   }
-  const block = findInForest(forest, id)
+  // 新块已在父级的活 children 中。同批新父尚未入表或位置随后又变过时才需回查整棵树。
+  const siblings = parent === null ? forest : index.all.get(parent)?.children
+  const block = siblings?.find((b) => b.id === id) ?? findInForest(forest, id)
   if (!block) return
   for (const bid of indexSubtree(index, block, rootId, parent)) refreshRelations(index, bid)
   // 新子树：子孙的 rank 由 `indexSubtree` 记；根的 rank 取决于父级邻居，批次末尾统一放
@@ -1372,6 +1384,11 @@ export interface RollupFaceStore {
 export function liveRollupFace(store: RollupFaceStore): RollupFaceOverrides {
   const index = store.index
   return {
+    indexedRows(forest) {
+      const defs = [...enginePropDefs(), ...ensureVisibleLists(index, forest).propDefs]
+      // 汇总求值器随视图与日期变化，不能写回索引共用的字段表。
+      return { defs: new Map(defs.map((d) => [d.id, d])), fields: { ...indexFieldTable(index, forest) } }
+    },
     childrenOf: childrenOfIndex(index),
     referrersOf: inlineReferrersOf(index),
     pendingOf: (id) => store.partial && !store.throughRefsSettled(id),
@@ -1534,10 +1551,10 @@ export function queryByIndex(
 
 /**
  * 抽取要的读数：全部取自索引已有表／派生列表，不为查询新建表。
- * 列表按需重建（`ensureIndexLists`），与 `pages()/tags()` 的读面同一条失效口径。
+ * 列表按需重建（`ensureVisibleLists`），与 `pages()/tags()` 的读面同一条失效口径。
  */
 function candidateTablesOf(index: Index, forest: readonly Block[], env: QueryEnv): CandidateTables {
-  const lists = (): IndexLists => ensureIndexLists(index, forest)
+  const lists = (): VisibleIndexLists => ensureVisibleLists(index, forest)
   return {
     tagUnion: () => {
       const out = new Set<string>()
@@ -1644,7 +1661,7 @@ function specContextOf(
  */
 function journalDaysOfIndex(index: Index, forest: readonly Block[]): Block[] {
   const byDate = new Map<string, Block>()
-  for (const b of ensureIndexLists(index, forest).journals) {
+  for (const b of ensureVisibleLists(index, forest).journals) {
     const d = journalDate(b)
     if (d !== '' && !byDate.has(d)) byDate.set(d, b)
   }

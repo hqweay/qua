@@ -29,6 +29,9 @@ import {
   type ClickMods,
 } from '../../core/index.ts'
 import { remoteMediaOf } from '../../core/infra/remote-media.ts'
+import { tagActionChoices } from '../../core/automation/tag-actions.ts'
+import type { MemoryKb } from '../../core/kb/memory.ts'
+import type { Prefs } from '../../core/storage/prefs.ts'
 import { isShortVideoLink } from '../../core/infra/video-link.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Workspace } from '../../core/infra/workspace.ts'
@@ -51,6 +54,8 @@ import type { MenuRequest, PanelKind } from '../../core/infra/ports.ts'
 import type { Registry } from '../../core/commands/index.ts'
 
 export interface AtomPopoverDeps {
+  kb: MemoryKb
+  prefs: () => Prefs
   /* —— panelDeps 的形状（唯一把 ws/ed/registry 交给 UI 组件的地方）—— */
   uiCtx: () => CtxKeys
   isMac: () => boolean
@@ -321,12 +326,11 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
    *    但用户点的是同一种「指向 X 的露面」——⌥ 在两者上必须同答（属性抽屉）。
    *    详情浮层的主语是「这一次露面」，入口在右键菜单的「查看详情」
    *    （`handleAtomMenu`），不占修饰键：修饰键这一轴只回答被指块去哪／看哪一层。
-   * ⚠️ 判断「目标可解析」用 `findInForest`，不是看解析状态：状态是快照，
-   *    目标可能在这之后被删掉。
+   * ⚠️ 解析状态是快照，目标可能已删掉。点击时重查块索引。
    * ⚠️ `el` 只是浮层的**锚点**，可省：没有 run 的露面（chip／属性区）永远不弹浮层。
    */
   const handleRefClick = (ref: RefClickHit, mods: RefClickMods, el?: HTMLElement): void => {
-    const target = ref.to !== '' && findInForest(deps.getWs().blocks, ref.to) ? ref.to : undefined
+    const target = ref.to && deps.getMainEd().store.index.blocks.has(ref.to) ? ref.to : undefined
     const action = openActionOf(mods)
     if (target) {
       deps.openBlockRoute(target, action)
@@ -423,7 +427,8 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
    * 用户会以为删字摘了标签（模型里没有），或者摘了归属却发现正文里还留着。
    */
   const handleAtomMenu = (hit: AtomMenuHit, el: HTMLElement, rect: DOMRect): void => {
-    const host = findInForest(deps.getWs().blocks, hit.blockId)
+    const byId = deps.getMainEd().store.index.blocks
+    const host = byId.get(hit.blockId)
     const writable = host !== undefined && canRewriteContent(host)
     // 摘归属只写 props（`_tags`），与正文可写是两件事：判据跟 handler 同源
     // （块在场且真挂着这条）。借 `writable` 会把日志块（正文是日期投影、恒只读）
@@ -431,7 +436,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     const canRemoveTag = (tagId: string | undefined): boolean =>
       host !== undefined && tagId !== undefined && hasTag(host, tagId)
     const run = hit.runId ? findRunOrNull(hit.runId) : null
-    const target = hit.to !== undefined && hit.to !== '' && findInForest(deps.getWs().blocks, hit.to) ? hit.to : undefined
+    const target = hit.to && byId.has(hit.to) ? hit.to : undefined
     const rows: Row[] = []
     const add = (id: string, label: string, command: string, args: Record<string, unknown>, icon: string): void => {
       rows.push({ id, label, command, args, icon })
@@ -439,16 +444,48 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
 
     if (hit.tagId) {
       /**
-       * chip ＝ 归属。本支四行全由身份决定出现：打开/复制（含带值）看 `target` 在场，
+       * chip ＝ 归属。打开/复制（含带值）看 `target` 在场，
        * 摘归属两档看 `canRemoveTag`（与 handler 同源的 `hasTag`）。值况（有没有可带/
        * 可清的值）只在命令执行时现算，建行不预检——预检就是第二份
        * 实现，两份还会漂移（日志块那次两行整段消失即此）。
        */
       const tagId = hit.tagId
       if (target) {
-        add('atom/open-tag', t('ui.popover.openPage'), 'core.block/focus-block', { blockId: target }, 'lucide:arrow-up-right')
+        add('atom/open-tag', t('ui.atomMenu.openTag'), 'core.block/focus-block', { blockId: target }, 'lucide:arrow-up-right')
         add('atom/copy-tag', t('ui.atomMenu.copyTag'), 'core.tags/copy', { blockId: hit.blockId, tagId }, 'lucide:copy')
         add('atom/copy-tag-values', t('ui.atomMenu.copyTagWithValues'), 'core.tags/copy-with-values', { blockId: hit.blockId, tagId }, 'lucide:clipboard-copy')
+        const prefs = deps.prefs()
+        const pin = prefs.tagPins[tagId]
+        const choices = tagActionChoices(deps.kb, prefs, tagId).map(({ title, automationId, recipeId, disabled }): Row => ({
+          id: `atom/bind-tag/${automationId ?? recipeId}`,
+          label: title,
+          icon: automationId ? 'lucide:zap' : 'lucide:sparkles',
+          ...(disabled ? { hint: t('ui.atomMenu.disabledTagAction') } : {}),
+          command: 'core.automation/tag-pin',
+          args: automationId ? { tagId, automationId } : { tagId, recipeId },
+          selected: !!pin && ('automationId' in pin ? pin.automationId === automationId : !automationId && pin.recipeId === recipeId),
+        }))
+        if (choices.length > 0) {
+          const current = choices.find((row) => row.selected)
+          rows.push({
+            id: 'atom/bind-tag',
+            label: t('ui.atomMenu.bindTag'),
+            icon: 'lucide:zap',
+            hint: current?.hint ?? current?.label,
+            tip: t('ui.atomMenu.bindTagHint'),
+            children: choices,
+          })
+          const create = pin ? t('cmd.automation.create') : t('ui.atomMenu.createTagAction')
+          add('atom/create-tag-action', create, 'core.automation/create', { tagId }, 'lucide:plus')
+        }
+        if (pin) rows.push({
+          id: 'atom/unbind-tag',
+          label: t('ui.atomMenu.unbindTag'),
+          tip: t('ui.atomMenu.unbindTagHint'),
+          icon: 'lucide:unlink',
+          command: 'core.automation/tag-pin',
+          args: { tagId, on: false },
+        })
       }
       if (canRemoveTag(tagId)) {
         add('atom/remove-tag', t('ui.atomMenu.removeTag'), 'core.tags/remove', { blockId: hit.blockId, tagId }, 'lucide:x')
@@ -456,7 +493,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       }
     } else if (run?.t === 'ref') {
       const isMention = hasRefFlavor(run)
-      const targetBlock = target ? findInForest(deps.getWs().blocks, target) : undefined
+      const targetBlock = target ? byId.get(target) : undefined
       const date = run.date
       /** 这一枚引用屏幕上的种类：普通引用 / 行内标签 / 行内实例（带标签目标的普通引用仍是 page） */
       const refKind = refRunKind(run)
@@ -724,7 +761,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
         }
         if (row.id === ATOM_ROW_REMOVE_TAG_FIELDS) {
           if (!host) return
-          const tagBlock = target ? findInForest(deps.getWs().blocks, target) : undefined
+          const tagBlock = target ? byId.get(target) : undefined
           const fields = tagBlock ? cleanableValues(host, tagBlock, deps.getWs().blocks) : []
           if (!tagBlock || fields.length === 0) {
             // 无可清（含标签块已不在）：与「摘除标签」同结果，直接摘、不弹空确认——

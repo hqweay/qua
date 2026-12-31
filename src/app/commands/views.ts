@@ -14,6 +14,7 @@
  */
 import {
   canonicalQuerySource,
+  cardLayoutOf,
   isDeleted,
   isQueryBlock,
   isQueryNode,
@@ -48,6 +49,8 @@ import {
   withStructureGroup,
   withCardsPreset,
   withCardsColumns,
+  withCardsGroupDirection,
+  withCardsMasonry,
   withGalleryCover,
   withGalleryCoverProp,
   withGalleryCoverRatio,
@@ -135,6 +138,8 @@ export function viewConfigCommands(
   | 'viewSetMindmapDirection'
   | 'viewSetCardsPreset'
   | 'viewSetCardsColumns'
+  | 'viewSetCardsGroupDirection'
+  | 'viewSetCardsMasonry'
   | 'viewSetGalleryCover'
   | 'viewSetGalleryCoverProp'
   | 'viewSetGalleryCoverRatio'
@@ -567,6 +572,26 @@ export function viewConfigCommands(
       const view = resolveView(data, viewId)
       if (!view || view.kind !== 'cards') return false
       d.owners.write(owner, { views: upsertView(data.views, withCardsColumns(view, columns)) })
+      reveal(owner)
+      return true
+    },
+
+    viewSetCardsGroupDirection: (owner, viewId, direction) => {
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'cards' || cardLayoutOf(view) === 'grid') return false
+      d.owners.write(owner, { views: upsertView(data.views, withCardsGroupDirection(view, direction)) })
+      after(owner)
+      return true
+    },
+
+    viewSetCardsMasonry: (owner, viewId, enabled) => {
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'cards' || cardLayoutOf(view) === 'columns') return false
+      d.owners.write(owner, { views: upsertView(data.views, withCardsMasonry(view, enabled)) })
       reveal(owner)
       return true
     },

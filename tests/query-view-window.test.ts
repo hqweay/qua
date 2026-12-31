@@ -11,7 +11,7 @@ import { createDerivedRowStream } from '../src/app/boot/derived-stream.ts'
 class Element {
   isConnected = true
   children: Element[] = []
-  classList = { add() {} }
+  classList = { add() {}, remove() {}, toggle() {} }
   dataset: Record<string, string> = {}
   textContent = ''
   click?: () => void
@@ -19,6 +19,17 @@ class Element {
   appendChild(child: Element) { this.children.push(child) }
   append(child: Element) { this.appendChild(child) }
   replaceChildren() { this.children = [] }
+  setAttribute() {}
+  toggleAttribute() {}
+}
+
+class DelayedSql {
+  disposed = false
+  state: (s: { pending: boolean; count: string | null }) => void
+  constructor(opts: { onState: DelayedSql['state'] }) { this.state = opts.onState }
+  update() { this.state({ pending: true, count: null }) }
+  reply() { if (!this.disposed) this.state({ pending: false, count: '79' }) }
+  dispose() { this.disposed = true }
 }
 
 // 只替换渲染依赖。真实宿主的方法、窗口、求值器和分页流在 Node 内跑，不挂编辑器。
@@ -31,6 +42,7 @@ function loadSurface(path: string, name: string) {
   const imports: Record<string, unknown> = {
     '../../core/index.ts': core,
     '../../core/infra/msg.ts': { t: (id: string) => id },
+    './sql-query-body.ts': { SqlQueryBody: DelayedSql },
     '../views/view-axes.ts': { ViewAxesPanel: class { root = new Element(); render() {} } },
   }
   compileFunction(js, ['exports', 'require', 'document'])(
@@ -40,6 +52,116 @@ function loadSurface(path: string, name: string) {
 }
 
 const queryPrototype = loadSurface('query/query-view.ts', 'ViewHost')
+const cardsPrototype = loadSurface('views/view-cards.ts', 'ViewCards')
+
+test('网格卡片只默认折页面和标签，首次长出子块也折，手动展开跨编辑保存', () => {
+  const cards = Object.create(cardsPrototype)
+  const parent = core.mkBlock('简介', { props: { _lists: ['page'] } })
+  const store = new BlockStore([parent])
+  Object.assign(cards, {
+    root: { dataset: { layout: 'grid' } },
+    deps: { store, view: () => null, records: () => [{ block: parent }] },
+    folds: new Map(), treeFolds: new Map(),
+    render() {}, repaintCard() {}, refreshRowFields() {},
+  })
+  cards.afterEdit(parent.id)
+  assert.deepEqual(cards.treeFoldOf(parent), {})
+  parent.children.push(core.mkBlock('子行'))
+  assert.equal(cards.anyExpanded(), false)
+  cards.root.dataset.layout = 'rows'
+  assert.equal(cards.anyExpanded(), false, '横式组内与独立网格共用默认折态')
+  cards.root.dataset.layout = 'columns'
+  assert.equal(cards.anyExpanded(), true, '看板不受网格的默认值影响')
+  cards.root.dataset.layout = 'grid'
+  for (const lists of [['page'], ['tag'], ['page', 'tag'], ['doc'], []]) {
+    const row = core.mkBlock('正文', { props: { _lists: lists, _aliases: ['标题'], _display: 'text', _tags: ['分类'] } })
+    row.children.push(core.mkBlock('子行'))
+    assert.equal(cards.treeFoldOf(row)[row.id] === true, lists.includes('page') || lists.includes('tag'))
+  }
+  cards.toggleFold(parent.id, parent.id)
+  cards.afterEdit(parent.id)
+  assert.equal(cards.anyExpanded(), true)
+  cards.toggleAll()
+  assert.equal(cards.anyExpanded(), false)
+  cards.toggleAll()
+  assert.equal(cards.anyExpanded(), true)
+  cards.toggleFold(parent.id, parent.id)
+  cards.unfoldEverywhere(parent.id)
+  assert.equal(cards.anyExpanded(), true, '拖入的孩子立即可见')
+})
+
+test('卡片翻页只插新卡，原节点与编辑岛保留，有图记录可插到旧卡之前', () => {
+  const cards = Object.create(cardsPrototype)
+  const view = { kind: 'cards', id: 'cards' }
+  const blocks = [core.mkBlock('A'), core.mkBlock('B'), core.mkBlock('C')]
+  const store = new BlockStore(blocks)
+  const records = blocks.map((block) => ({ block }))
+  const tile = (r: typeof records[number]) => ({ dataset: { blockId: r.block.id }, classList: { contains: () => true } })
+  const a = tile(records[0]!)
+  const b = tile(records[1]!)
+  const children = [a, b]
+  const refreshed: string[] = []
+  Object.assign(cards, {
+    deps: { store, view: () => view, records: () => records },
+    root: {
+      dataset: { layout: 'grid' }, children,
+      get childElementCount() { return children.length },
+      insertBefore(el: typeof a, at: typeof a | null) { children.splice(at ? children.indexOf(at) : children.length, 0, el) },
+    },
+    gridRevision: store.revision, skeletonSig: 'grid', card: tile,
+    refreshRowFields(xs: typeof blocks) { refreshed.push(...xs.map((x) => x.id)) },
+    coverRefOf(r: typeof records[number]) { return r === records[2] ? 'cover' : '' },
+  })
+  cards.shapeSig = `${cards.faceKeyOf(view, true)}|${cards.skeletonSig}`
+  cards.render()
+  assert.deepEqual(refreshed, [blocks[2]!.id])
+  assert.equal(children[0]!.dataset.blockId, blocks[2]!.id)
+  assert.equal(children[1], a)
+  assert.equal(children[2], b)
+  records.push({ block: core.mkBlock('D') })
+  assert.equal(cards.appendGrid({ ...view, cards: { columns: 4 } }), false, '卡面改变不能复用')
+  cards.gridRevision--
+  assert.equal(cards.appendGrid(view), false, '未同步的块修订必须重画')
+  cards.gridRevision++
+  ;[records[0], records[1]] = [records[1]!, records[0]!]
+  assert.equal(cards.appendGrid(view), false, '旧卡换序不走追加')
+})
+
+test('多值分组按每组自己的节点排序，编辑第二份结束后两份都恢复读态', () => {
+  const cards = Object.create(cardsPrototype)
+  const view = { kind: 'cards', groupBy: '_tags', cards: { groupDirection: 'horizontal' } }
+  const block = core.mkBlock('A')
+  const a = { block }
+  const b = { block: core.mkBlock('B') }
+  const c = { block: core.mkBlock('C') }
+  const refreshed: string[] = []
+  const tile = (r: typeof a, group: string) => ({
+    dataset: { blockId: r.block.id },
+    replaceWith() { refreshed.push(group) },
+  })
+  const a1 = tile(a, 'one')
+  const a2 = tile(a, 'two')
+  const list = (items: typeof a1[]) => ({
+    querySelectorAll: () => items,
+    appendChild(el: typeof a1) { items.splice(items.indexOf(el), 1); items.push(el) },
+  })
+  const one = [a1, tile(b, 'one')]
+  const two = [a2, tile(c, 'two')]
+  const groups = [{ records: [b, a] }, { records: [c, a] }]
+  Object.assign(cards, {
+    deps: { store: new BlockStore([a.block, b.block, c.block]), view: () => view, records: () => [a, b, c] },
+    root: { querySelectorAll: () => [list(one), list(two)] },
+    folds: new Map(), treeFolds: new Map(), valueGroups: () => groups,
+    cardNodes: () => [a1, a2], refreshRowFields() {}, discardCardBodies() {}, card() {},
+    coverRefOf: () => '',
+  })
+  cards.skeletonSig = cards.skeletonOf(view, groups)
+  assert.equal(cards.reorderInPlace(view, groups), true)
+  assert.equal(one[1], a1)
+  assert.equal(two[1], a2)
+  cards.afterEdit(block.id)
+  assert.deepEqual(refreshed, ['one', 'two'])
+})
 
 function delayedQuery(fail = false) {
   const gate = Promise.withResolvers<void>()
@@ -47,12 +169,13 @@ function delayedQuery(fail = false) {
   const warnings: string[] = []
   const view = Object.create(queryPrototype, {
     effective: { value: { where: { is: 'A' } }, writable: true },
-    source: { value: { kind: 'query' } },
+    source: { get() { return this.effective ? { kind: 'query', spec: this.effective } : { kind: 'sql', spec: { sql: 'select 1' } } } },
+    view: { value: null },
     viewKey: { value: '' },
   })
   Object.assign(view, {
     deps: {
-      store: { revision: 0 }, host: () => undefined, queryEvaluated: true,
+      store: { revision: 0 }, host: () => undefined, queryEvaluated: true, onChange() {},
       toast: (id: string) => warnings.push(id),
       async loadCandidateWindow(spec: { where: { is: string } }) {
         const id = spec.where.is
@@ -62,6 +185,7 @@ function delayedQuery(fail = false) {
         return { ids: [id], hits: [{ blockId: id, path: [] }], next: null }
       },
     },
+    els: { refresh: { disabled: false } }, staleIds: new Set(),
     frozen: null, pendingRefresh: null, evalHitIds: new Set(),
     queryCacheable: () => false, evalContext: () => ({}), loadsChildren: () => false,
     sync: () => view.ensureFrozen(),
@@ -109,6 +233,162 @@ test('旧页在途时销毁窗口，不再拉取排队的条件或发布刷新�
   assert.equal(published, 0)
 })
 
+async function loadedQuery() {
+  const { view, warnings, running, release } = delayedQuery()
+  release()
+  await running
+  const fill = view.fillPages.bind(view)
+  let pending = running
+  view.fillPages = () => (pending = fill())
+  return { view, warnings, settled: () => pending }
+}
+
+test('12,000 条查询打开引用筛选不预读工作集，每次继续统计只追加一页，换窗丢弃旧回包', async () => {
+  const { view, settled } = await loadedQuery()
+  const pages: (string | null)[] = []
+  const gate = Promise.withResolvers<void>()
+  view.deps.loadCandidateWindow = async (spec: { where: { is: string } }, _ctx: unknown, _host: unknown, { after }: { after: string | null }) => {
+    pages.push(after)
+    if (after === '800') await gate.promise
+    if (spec.where.is === 'new') return { ids: ['new'], hits: [{ blockId: 'new', path: [] }], next: null }
+    const ids = Array.from({ length: 400 }, (_, i) => String(Number(after) + i))
+    const next = Number(after) + 400
+    return { ids, hits: ids.map((blockId) => ({ blockId, path: [] })), next: next < 12_000 ? String(next) : null }
+  }
+  view.refresh()
+  await settled()
+  const first = view.refPage()
+  assert.equal(first.shown, 400)
+  assert.equal(first.total, undefined)
+  assert.equal(first.ids().length, 400)
+  assert.deepEqual(pages, [null])
+  first.more()
+  assert.equal(view.refPage(), null)
+  await settled()
+  assert.deepEqual(pages, [null, '400'])
+  assert.equal(view.refPage().shown, 800)
+  view.refPage().more()
+  const pending = settled()
+  view.effective = { where: { is: 'new' } }
+  view.ensureFrozen()
+  gate.resolve()
+  await pending
+  assert.deepEqual(pages, [null, '400', '800', null])
+  assert.deepEqual(view.refPage().ids(), ['new'])
+  assert.equal(view.refPage().more, undefined)
+})
+
+test('未标过期也可刷新，取页中再按不重复请求，失败保留原命中并允许重试', async () => {
+  const { view, warnings, settled } = await loadedQuery()
+  const gate = Promise.withResolvers<void>()
+  const old = view.frozen
+  let calls = 0
+  view.deps.loadCandidateWindow = async () => {
+    calls++
+    await gate.promise
+    if (calls === 1) throw new Error('read failed')
+    return { ids: ['C', 'new'], hits: [{ blockId: 'C', path: [] }, { blockId: 'new', path: [] }], next: null }
+  }
+  view.refresh()
+  assert.equal(view.els.refresh.disabled, true)
+  view.refresh()
+  gate.resolve()
+  await settled()
+  assert.equal(calls, 1)
+  assert.equal(view.frozen, old)
+  assert.equal(view.els.refresh.disabled, false)
+  assert.deepEqual(warnings, ['ui.query.refreshFailed'])
+  view.refresh()
+  await settled()
+  assert.equal(calls, 2)
+  assert.equal(view.rowCount(), 2)
+  assert.equal(view.els.refresh.disabled, false)
+  assert.deepEqual(warnings, ['ui.query.refreshFailed', 'ui.query.refreshed'])
+})
+
+test('刷新只补到已滚过的窗口，命中变少时停在新末尾，后续滚动不再请求', async () => {
+  const { view, settled } = await loadedQuery()
+  const pages: (string | null)[] = []
+  let total = 100
+  view.deps.loadCandidateWindow = async (_spec: unknown, _ctx: unknown, _host: unknown, { after }: { after: string | null }) => {
+    pages.push(after)
+    const start = Number(after)
+    const end = Math.min(total, start + 40)
+    const ids = Array.from({ length: end - start }, (_, i) => String(start + i))
+    return { ids, hits: ids.map((blockId) => ({ blockId, path: [] })), next: end < total ? String(end) : null }
+  }
+  view.refresh()
+  await settled()
+  assert.equal(view.rowCount(), 40)
+  view.loadMore()
+  await settled()
+  assert.equal(view.rowCount(), 80)
+  pages.length = 0
+  view.refresh()
+  await settled()
+  assert.deepEqual(pages, [null, '40'])
+  assert.equal(view.rowCount(), 80)
+  pages.length = 0
+  total = 41
+  view.refresh()
+  await settled()
+  view.loadMore()
+  assert.equal(view.rowCount(), 41)
+  assert.deepEqual(pages, [null, '40'])
+
+  pages.length = 0
+  total = 100
+  view.refresh()
+  const refreshing = settled()
+  view.effective = { where: { is: 'other' } }
+  view.ensureFrozen()
+  await refreshing
+  assert.deepEqual(pages, [null, null], '刷新中改变筛选，只加载新条件首窗')
+  assert.equal(view.rowCount(), 40)
+  assert.equal(view.els.refresh.disabled, false)
+})
+
+test('同一宿主切换 SQL 和普通查询，两个方向的旧回包都不能覆盖当前计数或解锁刷新', async () => {
+  const { view, settled } = await loadedQuery()
+  const spec = view.effective
+  const gate = Promise.withResolvers<void>()
+  view.deps.loadCandidateWindow = async () => {
+    await gate.promise
+    return { ids: ['C'], hits: [{ blockId: 'C', path: [] }], next: null }
+  }
+  delete view.sync
+  Object.assign(view, {
+    warned: true, viewConfigKey: () => '', bindPageScroll() {}, defaultView: () => null,
+    dropBodies() {}, paintChrome() {}, showOutline() {}, render() {}, paintSelection() {}, reconcileSelection() {},
+    els: Object.fromEntries(['root', 'editor', 'table', 'sqlActions', 'refresh', 'count', 'stale', 'pending', 'body']
+      .map((key) => [key, new Element()])),
+  })
+  view.effective = null
+  view.sync(true)
+  const first = view.sqlBody
+  view.sync(true)
+  assert.equal(view.sqlBody, first, '同源同步复用原 SQL 身体')
+  view.effective = spec
+  view.sync(true)
+  first.reply()
+  assert.equal(first.disposed, true)
+  assert.equal(view.filling, true)
+  assert.equal(view.els.refresh.disabled, true)
+  assert.equal(view.els.count.textContent, '—')
+
+  view.effective = null
+  view.sync(true)
+  gate.resolve()
+  await settled()
+  assert.equal(view.queryWindow, null)
+  assert.equal(view.els.pending.hidden, true)
+  assert.equal(view.els.refresh.disabled, true)
+  assert.equal(view.els.count.textContent, '—')
+  view.sqlBody.reply()
+  assert.equal(view.els.refresh.disabled, false)
+  assert.equal(view.els.count.textContent, '79')
+})
+
 const mountPrototype = loadSurface('chrome/mount-area.ts', 'MountArea')
 
 function refButtons() {
@@ -133,8 +413,27 @@ function refButtons() {
     const root: Element = lens.paintDerivedLens(new Element(), host, { source: 'refs' })
     return new Map(root.children[0]?.children.map(b => [b.dataset.kind, b]))
   }
-  return { buttons, win, swapped: () => swapped }
+  return { buttons, win, swapped: () => swapped, refPage: () => lens.refPage(host) }
 }
+
+test('底部引用筛选复用派生行窗，计数到达只补总数，继续统计只补下一页', async () => {
+  const { win, refPage } = refButtons()
+  await win.open()
+  assert.equal(refPage().shown, 2)
+  assert.equal(refPage().total, undefined)
+  await win.fetchCount()
+  assert.equal(refPage().total, 3)
+  assert.equal(refPage().ids().length, 2)
+  assert.equal(win.snapshot().rows.length, 2)
+  const arrived = Promise.withResolvers<void>()
+  win.subscribe(() => arrived.resolve())
+  refPage().more()
+  assert.equal(refPage(), null)
+  await arrived.promise
+  assert.equal(refPage().shown, 3)
+  assert.equal(refPage().more, undefined)
+  win.dispose()
+})
 
 test('反链类型只展示完整、未按类型收窄的计数', async () => {
   const { buttons, win, swapped } = refButtons()

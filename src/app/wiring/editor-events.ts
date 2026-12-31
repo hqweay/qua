@@ -71,7 +71,8 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import { aliasClaimBlockReason, deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { resolveKey } from '../../core/infra/bindings.ts'
-import { codeWrapsOf, readingFractionOf } from '../../core/storage/prefs.ts'
+import { sameValue } from '../../core/infra/same-value.ts'
+import { codeWrapsOf, readingFractionOf, subjectRelationOrderKey } from '../../core/storage/prefs.ts'
 import { openChoicePicker } from '../../app/choice-picker.ts'
 import { openCalloutTypeCreator, openCalloutTypesManager } from '../../ui/overlay/callout-types.ts'
 import { renderPropsLine } from '../../ui/block-ui/props-line.ts'
@@ -88,6 +89,8 @@ import { automationName, readAutomation, firstMatchingBranch } from '../../core/
 import { actionIdOf, keymapSettingsRows } from '../../core/infra/bindings.ts'
 import { aiRecipeLabel, allAiRecipes } from '../../core/ai/recipe.ts'
 import { matchesAutomationWhen, targetWhens } from '../../core/automation/run.ts'
+import { tagActionsForBlock } from '../../core/automation/tag-actions.ts'
+import type { TagActionControls } from '../../view/editor/field-affordance.ts'
 import { type Registry, type MenuRequest } from '../../core/commands/index.ts'
 import { BLOCK_MENU_WIDTH, Layers, MENU_WIDTHS, type Row } from '../../ui/overlay/layers.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -152,6 +155,8 @@ export interface EditorEventsDeps {
   shortId: (id: string) => string
   /** 当前偏好（活引用；面板固定等库态格从这里读） */
   prefs: () => import('../../core/storage/prefs.ts').Prefs
+  libraryId: () => string
+  scheduleDeviceSave: () => void
   getPanels: () => Pick<ReturnType<typeof import('../../app/wiring/panels.ts').setupPanels>, 'mountBlockView' | 'mountEmbedView' | 'propDeps'>
   getApp: () => import('../../core/infra/ports.ts').App
   focusSourceInMain: (blockId: string) => void
@@ -203,6 +208,17 @@ export function createEditorEvents(deps: EditorEventsDeps) {
         onMenu: (id, anchor) => openPropsLineMenu(id, anchor),
       }),
     })
+  }
+
+  const tagActionKb = { get: (id: string) => blocks.find(id), matchesSpec: kb.matchesSpec.bind(kb) }
+  const tagActions: TagActionControls = {
+    forBlock: (block) => tagActionsForBlock(tagActionKb, prefs(), block),
+    run: (hostId, action) => {
+      const app = getApp()
+      if (app.ed.composingNow()) return
+      app.ed.commitLeavingLine()
+      app.openTagAction(hostId, action.tagId, action.recipeId, action.automationId)
+    },
   }
 
   /* ---- 编辑器无关的身体挂载（升到面级：静态面与各编辑岛共用同一批实例） ---- */
@@ -1192,6 +1208,22 @@ function viewEvents(
     refClick: (ref, mods, el) => getPopovers().handleRefClick(ref, mods, el),
     refFields: (runId, el) => getPopovers().handleRefFields(runId, el),
     tagFields: (hostId, tagId, el) => getPopovers().handleTagFields(hostId, tagId, el),
+    subjectRelationOrder: (id, side) => prefs().subjectRelationOrders[subjectRelationOrderKey(deps.libraryId(), id, side)] ?? [],
+    reorderSubjectRelations: (id, side, ids) => {
+      const orders = prefs().subjectRelationOrders
+      const key = subjectRelationOrderKey(deps.libraryId(), id, side)
+      if (sameValue(orders[key] ?? [], ids)) return
+      if (ids.length < 2) delete orders[key]
+      else orders[key] = [...ids]
+      deps.scheduleDeviceSave()
+    },
+    tagActions: {
+      forBlock: tagActions.forBlock,
+      run: (hostId, action) => {
+        adoptEditor()
+        tagActions.run(hostId, action)
+      },
+    },
     /** 行尾引用数徽标：不弹预览，zoom 到本体并打开底部反链栏（预览归 hover） */
     refCountClick: (id) => refPeek.openAtBar(id),
     /** 行尾冲突徽章：打开「哪几处两版、各留哪一版」的浮层（浮层归装配层，这里只转发） */
@@ -1213,7 +1245,10 @@ function viewEvents(
     clozePick: (blockId, cloze) => void getRegistry().invoke('core.card/pick-cloze', { blockId, cloze }, 'view'),
     onAtomClick: (atom, el, mods) => getPopovers().handleAtomClick(atom, el, mods, via),
     /** 右键一枚行内原子：引用改锚文本、标签摘归属、图看详情——三类身份三组动作 */
-    atomMenu: (hit, el, rect) => getPopovers().handleAtomMenu(hit, el, rect),
+    atomMenu: (hit, el, rect) => {
+      adoptEditor()
+      getPopovers().handleAtomMenu(hit, el, rect)
+    },
     /** 右键被备注的文本：打开（浮窗）／侧栏／删除——「对这一处做什么」 */
     annoMenu: (hit, rect) => getPopovers().handleAnnoMenu(hit, rect),
     onCopy: (ids, text) => {
@@ -1751,6 +1786,11 @@ function wireViewEditor(
     /** 读态面（卡片）画块下属性行用：与编辑器同一份渲染器/同一份输入 */
     propsLine: propsLineRenderer,
     rowBodyMounts: {
+      tagActions: {
+        ...tagActions,
+        menu: (blockId: string, tagId: string, el: HTMLElement, rect: DOMRect) =>
+          getPopovers().handleAtomMenu({ blockId, tagId, to: tagId }, el, rect),
+      },
       automationBody: mountAutomationBody,
       defBody: mountDefBody,
       codeLangMenu: codeLangMenuOf,

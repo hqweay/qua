@@ -51,6 +51,10 @@ import {
   type RunProposalRefusalReason,
 } from '../../core/automation/proposal.ts'
 import { t } from '../../core/infra/msg.ts'
+import { EXTRACT_TODOS_RECIPE_ID } from '../../core/ai/recipe.ts'
+import { tagActionOf } from '../../core/automation/tag-actions.ts'
+import { sameValue } from '../../core/infra/same-value.ts'
+import type { Prefs, TagPin } from '../../core/storage/prefs.ts'
 
 /** 新建自动化的出生定义：手动触发、**默认停用**（分享来的规则不自觉生效）、空步骤 */
 export function freshAutomationDef(): { enabled: false; triggers: ['manual']; branches: [{ steps: [] }] } {
@@ -58,6 +62,10 @@ export function freshAutomationDef(): { enabled: false; triggers: ['manual']; br
 }
 
 export interface AutomationDeps {
+  tagActions?: {
+    prefs: () => Pick<Prefs, 'tagPins' | 'aiRecipes'>
+    changed: (tagId: string) => void
+  }
   /** 读门面（`automations`／`get`／`matchesSpec`／`query` 都是 guards 与批量目标要的窄口） */
   kb: Omit<AutomationKb, 'tx'> & {
     automations(): readonly Block[]
@@ -130,16 +138,39 @@ export function automationCommands(d: AutomationDeps) {
     ...(d.annoQuote ? { annoQuote: (id: string) => d.annoQuote!(id) } : {}),
   }
 
+  const setAutomationTagPin = (tagId: string, pin: TagPin | null): boolean => {
+    if (!d.tagActions) return false
+    const prefs = d.tagActions.prefs()
+    if (pin && !tagActionOf(d.kb, prefs, tagId, pin)) return false
+    if (sameValue(prefs.tagPins[tagId] ?? null, pin)) return false
+    const next = { ...prefs.tagPins }
+    if (pin) next[tagId] = pin
+    else delete next[tagId]
+    prefs.tagPins = next
+    d.tagActions.changed(tagId)
+    return true
+  }
+
   /**
    * 建一条自动化（**身份块物化顶层**，与属性定义块同一条落点口径——位置对身份
    * 不承载信息，树操作会把住在子树里的身份块当货物搬走）。
    */
-  const createAutomation = (name: string): string => {
-    const label = name.trim() === '' ? t('ui.automation.untitled') : name.trim()
-    const block = mkAutomationBlock({ name: label, def: freshAutomationDef(), icon: 'lucide:zap' })
+  const createAutomation = (name: string, tagId?: string): string => {
+    const def: AutomationDef = freshAutomationDef()
+    let label = name.trim()
+    if (tagId !== undefined) {
+      if (!d.tagActions) return ''
+      const action = tagActionOf(d.kb, d.tagActions.prefs(), tagId, { recipeId: EXTRACT_TODOS_RECIPE_ID })
+      if (!action) return ''
+      def.branches[0]!.recipeId = action.recipeId
+      label ||= action.title
+    }
+    label ||= t('ui.automation.untitled')
+    const block = mkAutomationBlock({ name: label, def, icon: 'lucide:zap' })
     d.tx((tx) => {
       tx.insert(block, null, d.kb.roots().length)
     })
+    if (tagId !== undefined && !d.tagActions?.prefs().tagPins[tagId]) setAutomationTagPin(tagId, { automationId: block.id })
     d.openBlock(block.id)
     d.toast(t('ui.automation.created', { name: label }))
     return block.id
@@ -645,6 +676,7 @@ export function automationCommands(d: AutomationDeps) {
 
   return {
     createAutomation,
+    setAutomationTagPin,
     runAutomationTargets,
     runAutomation,
     runAutomationOnClick,

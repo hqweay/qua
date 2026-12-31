@@ -188,9 +188,23 @@ function summarizeBuiltin(): AiRecipe {
   }
 }
 
+export const EXTRACT_TODOS_RECIPE_ID = 'builtin/extract-todos'
+
+export function extractTodosRecipe(): AiRecipe {
+  return {
+    id: EXTRACT_TODOS_RECIPE_ID,
+    name: t('ui.ai.builtin.extractTodos'),
+    icon: 'lucide:list-checks',
+    instruction: t('ui.ai.recipe.extractTodosInstruction'),
+    context: { blocks: true, children: false, candidates: true, properties: [] },
+    budget: { maxBlocks: 41, maxChildren: 1, maxChars: 4000 },
+    allow: ['core.tags/add', 'core.props/set-value'],
+  }
+}
+
 /** Fresh records on every call: callers must not be able to mutate a shared builtin. */
 export function builtinAiRecipes(): readonly AiRecipe[] {
-  return [iconBuiltin(), organizeBuiltin(), summarizeBuiltin()]
+  return [iconBuiltin(), organizeBuiltin(), summarizeBuiltin(), extractTodosRecipe()]
 }
 
 /**

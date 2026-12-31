@@ -15,11 +15,12 @@ import type { QueryContext, QuerySpec } from '../src/core/query/query.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { Workset } from '../src/core/storage/workset.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
-import type { LibraryClient } from '../src/core/storage/library-client.ts'
+import type { LibraryClient, QueryPageHitReply } from '../src/core/storage/library-client.ts'
 import { createDerivedRowStream } from '../src/app/boot/derived-stream.ts'
 import { countDerivedByScan } from '../src/app/wiring/derived-count.ts'
 import { DerivedRowWindow, RowWindow } from '../src/core/views/row-stream.ts'
 import { derivedRecordsOf } from '../src/core/views/mount.ts'
+import { withRefFilter } from '../src/core/views/ref-filter.ts'
 import type { Block } from '../src/core/model/model.ts'
 
 const dirs: string[] = []
@@ -46,7 +47,7 @@ function seed(): RowWrite[] {
     row('a1', 'PAGE_A', null),
     row('PAGE_B', null, 'PAGE_A'),
     row('b1', 'PAGE_B', null),
-    row('b2', 'PAGE_B', 'b1'),
+    row('b2', 'PAGE_B', 'b1', { created: 3 }),
     row('n1', 'PAGE_B', 'b2'),
     { table: 'Block', op: 'update', key: { id: 'a1' }, values: { content: runs('被引用的一段') } },
     { table: 'Block', op: 'update', key: { id: 'b1' }, values: { content: runs('看 ', { to: 'PAGE_A' }) } },
@@ -58,7 +59,7 @@ function seed(): RowWrite[] {
       values: { multi: 0, value: JSON.stringify([{ block: 'a1', anno: 'anno1' }]) },
     },
     row('PAGE_C', null, 'PAGE_B'),
-    row('c1', 'PAGE_C', null),
+    row('c1', 'PAGE_C', null, { created: 3 }),
     { table: 'Block', op: 'update', key: { id: 'c1' }, values: { content: runs('第三页引用 ', { to: 'PAGE_A' }) } },
   ]
 }
@@ -101,25 +102,241 @@ function queryPageFor(db: Db) {
 
 test('部分装载：引用栏按页装载，计数来自关系表且页拼起来等于整库', async () => {
   const { db, close } = tmpDb()
-  applyRowWrites(db, seed())
-  applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
-  const { store, workset, kb } = partialView(db)
-  const host = kb.get('PAGE_A')!
-  const stream = createDerivedRowStream({ client: readClient(db), workset, store, kb, queryPage: queryPageFor(db) }, host, 'refs', { refKind: 'all' })
-  assert.deepEqual(await stream.count(), { kind: 'exact', value: 3 })
-  const first = await stream.page(null, 1)
-  assert.deepEqual(first.rows.map((r) => r.block.id), ['b1'])
-  assert.equal(first.next !== null, true, '还有下一页，不能一次把全部来源装进来')
-  const second = await stream.page(first.next, 2)
-  assert.deepEqual(second.rows.map((r) => r.block.id), ['b2', 'c1'])
-  assert.equal(second.next, null)
-  const full = partialView(db)
-  full.workset.loadBlocks(readContentRows(db), true)
-  assert.deepEqual(
-    derivedRecordsOf(full.kb.get('PAGE_A')!, full.kb, 'refs').map((r) => r.block.id),
-    ['b1', 'b2', 'c1'],
-  )
-  close()
+  try {
+    applyRowWrites(db, seed())
+    applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+    const { store, workset, kb } = partialView(db)
+    const host = kb.get('PAGE_A')!
+    const stream = createDerivedRowStream({ client: readClient(db), workset, store, kb, queryPage: queryPageFor(db) }, host, 'refs', { refKind: 'all' })
+    assert.equal(stream.order, 'sorted', '默认 created desc 在候选快路中仍标为 sorted')
+    assert.deepEqual(await stream.count(), { kind: 'exact', value: 3 })
+    const first = await stream.page(null, 1)
+    assert.equal((await stream.refCounts?.())?.get('inline'), 3, '类型总数不随装载页大小变化')
+    assert.deepEqual(first.rows.map((r) => r.block.id), ['b2'], '最新块先行')
+    assert.equal(first.next !== null, true, '还有下一页，不能一次把全部来源装进来')
+    assert.equal(store.isLoaded('b2'), true, '首屏装入目标排序后的本页候选')
+    assert.equal(store.isLoaded('b1'), false, '首屏没有提前装入更旧候选')
+    assert.equal(store.isLoaded('c1'), false, '首屏没有提前装入同刻下一行')
+    const second = await stream.page(first.next, 2)
+    assert.deepEqual(second.rows.map((r) => r.block.id), ['c1', 'b1'], '同刻保持文档序')
+    const retry = await stream.page(first.next, 2)
+    assert.deepEqual(retry.rows.map((r) => r.block.id), ['c1', 'b1'], '重试同一游标不能吞掉已读取的行')
+    assert.equal(second.next, null, '精确分页在终页直接结束')
+    assert.deepEqual(await stream.count(), { kind: 'exact', value: 3 }, '终页累计数成为精确计数')
+    const filteredKind = createDerivedRowStream(
+      {
+        client: readClient(db), workset, store, kb,
+        queryPage: queryPageFor(db),
+        countFallback: (h, src, lens, kind) => countDerivedByScan(readClient(db), kb.roots(), h, src, lens, kind),
+      },
+      host,
+      'refs',
+      { lens: { filter: { text: '再看' } }, refKind: 'inline' },
+    )
+    assert.deepEqual(await filteredKind.count(), { kind: 'exact', value: 1 }, '筛选计数也应用 refKind')
+    const filteredPage = await filteredKind.page(null, 10)
+    assert.equal(filteredPage.rows.length, 1)
+    assert.equal((await filteredKind.refCounts())?.get('inline'), 1, '过滤排序的 refCounts 基于同一筛选结果')
+    filteredKind.dispose()
+    stream.dispose()
+    const full = partialView(db)
+    full.workset.loadBlocks(readContentRows(db), true)
+    assert.deepEqual(
+      derivedRecordsOf(full.kb.get('PAGE_A')!, full.kb, 'refs').map((r) => r.block.id),
+      ['b2', 'c1', 'b1'],
+    )
+  } finally {
+    close()
+  }
+})
+
+test('内核 queryPage：created-desc 交给共享 QueryPaginator，派生流消费精确命中页', async () => {
+  const { db, close } = tmpDb()
+  try {
+    applyRowWrites(db, seed())
+    applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+    const { store, workset, kb } = partialView(db)
+    const exactPage = queryPageFor(db)
+    let injectedScanPage = false
+    const queryPage = async (
+      spec: QuerySpec,
+      context: QueryContext,
+      after: string | null,
+      limit: number,
+    ): Promise<QueryPageHitReply> => {
+      assert.deepEqual(spec.sort, [{ by: 'created', dir: 'desc' }], '排序只在 query-load 转给 QueryPaginator')
+      if (after === null && !injectedScanPage) {
+        injectedScanPage = true
+        return { hits: [], next: 'building-scan' }
+      }
+      return exactPage(spec, context, after === 'building-scan' ? null : after, limit)
+    }
+    const stream = createDerivedRowStream(
+      { client: readClient(db), workset, store, kb, queryPage, kernel: true },
+      kb.get('PAGE_A')!,
+      'refs',
+      { refKind: 'all' },
+    )
+    const first = await stream.page(null, 1)
+    assert.equal(injectedScanPage, true)
+    assert.deepEqual(first.rows.map((row) => row.block.id), ['b2'], 'QuerySpec.sort 控制精确首屏')
+    assert.equal(store.isLoaded('b2'), true)
+    assert.equal(store.isLoaded('c1'), false)
+    assert.equal(store.isLoaded('b1'), false)
+    assert.ok(first.next)
+    const second = await stream.page(first.next, 2)
+    assert.deepEqual(second.rows.map((row) => row.block.id), ['c1', 'b1'])
+    assert.equal(second.next, null)
+    const retry = await stream.page(first.next, 2)
+    assert.deepEqual(retry.rows.map((row) => row.block.id), ['c1', 'b1'], '同一精确游标可重试')
+    assert.deepEqual(await stream.count(), { kind: 'exact', value: 3 }, '空扫描页不影响终页累计计数')
+    stream.dispose()
+
+    const stalled = createDerivedRowStream(
+      {
+        client: readClient(db),
+        workset,
+        store,
+        kb,
+        queryPage: async () => ({ hits: [], next: 'stalled' }),
+        kernel: true,
+      },
+      kb.get('PAGE_A')!,
+      'refs',
+      { refKind: 'all' },
+    )
+    await assert.rejects(stalled.page(null, 1), /stalled query cursor/, '重复扫描游标失败返回，不空转')
+    stalled.dispose()
+  } finally {
+    close()
+  }
+})
+test('包含、排除引用都由内核按创建倒序分页，保留引用类型，首屏不装载后页或另扫总数', async () => {
+  const { db, close } = tmpDb()
+  try {
+    applyRowWrites(db, [
+      ...seed(),
+      row('TARGET', null, 'PAGE_C'),
+      { table: 'BlockList', op: 'upsert', key: { block: 'TARGET', list: 'tag' } },
+      { table: 'Block', op: 'update', key: { id: 'b2' }, values: { content: runs('再看 ', { to: 'PAGE_A' }, { to: 'TARGET' }) } },
+      { table: 'BlockProperty', op: 'upsert', key: { block: 'c1', name: '_tags', pos: 0 }, values: { multi: 1, value: JSON.stringify('TARGET') } },
+    ])
+    applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+    const view = partialView(db)
+    const host = view.kb.get('PAGE_A')!
+    let query = queryPageFor(db)
+    const calls: { spec: QuerySpec; limit: number }[] = []
+    const make = (mode: 'include' | 'exclude', refKind: 'inline' | 'property') => createDerivedRowStream({
+      ...view,
+      client: readClient(db),
+      queryPage: async (spec, ctx, after, limit) => {
+        calls.push({ spec, limit })
+        return query(spec, ctx, after, limit)
+      },
+      countFallback: async () => assert.fail('内核已经给出精确总数'),
+    }, host, 'refs', { refKind, lens: { filter: withRefFilter(null, new Map([['TARGET', mode]]))! } })
+    const include = make('include', 'inline')
+    const first = await include.page(null, 1)
+    assert.deepEqual(first.rows.map((r) => r.block.id), ['b2'])
+    assert.equal(first.total, 2)
+    assert.equal(view.store.isLoaded('c1'), false)
+    assert.deepEqual(await include.count(), { kind: 'exact', value: 2 })
+    assert.deepEqual(calls.map((c) => c.limit), [1])
+    assert.deepEqual(calls[0]!.spec.sort, [{ by: 'created', dir: 'desc' }])
+    assert.deepEqual(calls[0]!.spec.where, { all: [{ ref: { to: host.id, kind: 'inline' } }, { any: [{ ref: 'TARGET' }, { tag: 'TARGET' }] }] })
+    const tail = await include.page(first.next, 1)
+    assert.deepEqual(tail.rows.map((r) => r.block.id), ['c1'])
+    assert.equal(tail.total, 2)
+    assert.equal(tail.next, null)
+    const exclude = make('exclude', 'inline')
+    const excluded = await exclude.page(null, 1)
+    assert.deepEqual(excluded.rows.map((r) => r.block.id), ['b1'])
+    assert.equal(excluded.total, 1)
+    assert.deepEqual(calls.at(-1)!.spec.sort, [{ by: 'created', dir: 'desc' }])
+    const property = make('include', 'property')
+    assert.equal((await property.page(null, 1)).total, 0)
+    assert.equal((await property.refCounts?.())?.get('inline'), 2, '切到空类型仍能读到同一筛选下的其他类型')
+    applyRowWrites(db, [{ table: 'Block', op: 'update', key: { id: 'b2' }, values: { deleted: 10 } }])
+    applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+    query = queryPageFor(db)
+    view.store.revision++
+    const changed = await include.page(null, 1)
+    assert.deepEqual(changed.rows.map((r) => r.block.id), ['c1'])
+    assert.equal(changed.total, 1)
+    assert.deepEqual(await include.count(), { kind: 'exact', value: 1 })
+  } finally { close() }
+})
+
+test('同流刷新已收到新末页时，旧的反链补数迟到不能覆盖本轮总数', async () => {
+  const { db, close } = tmpDb()
+  try {
+    applyRowWrites(db, seed())
+    const view = partialView(db)
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const revision = view.store.revision
+    const stream = createDerivedRowStream({
+      ...view,
+      client: { ...readClient(db), relations: async () => ({ status: 'ok', value: { ready: false, rows: [] } }) },
+      queryPage: async () => ({ hits: [{ blockId: 'b1', path: ['PAGE_B'] }], next: view.store.revision === revision ? 'more' : null }),
+      countFallback: async () => {
+        started.resolve()
+        await release.promise
+        return { kind: 'exact', value: 9 }
+      },
+    }, view.kb.get('PAGE_A')!, 'refs')
+    const win = new DerivedRowWindow(stream, 1)
+    await win.open()
+    const old = win.fetchCount()
+    await started.promise
+    view.store.revision++
+    await win.refresh()
+    assert.equal(win.snapshot().complete, true)
+    assert.deepEqual(win.snapshot().count, { kind: 'exact', value: 1 })
+    release.resolve()
+    await old
+    assert.deepEqual(win.snapshot().count, { kind: 'exact', value: 1 })
+    assert.deepEqual(await stream.count(), { kind: 'exact', value: 1 })
+    win.dispose()
+  } finally { close() }
+})
+
+test('部分装载：显式单项 any 反链按当前宿主查询，首屏不预读其余页', async () => {
+  const { db, close } = tmpDb()
+  try {
+    applyRowWrites(db, seed())
+    applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+    const { store, workset, kb } = partialView(db)
+    const client = readClient(db)
+    const host = kb.get('PAGE_A')!
+    const lens = { where: { any: [{ ref: { to: '$self' } }] } }
+    const stream = createDerivedRowStream(
+      {
+        client,
+        workset,
+        store,
+        kb,
+        queryPage: queryPageFor(db),
+        countFallback: (h, source, currentLens, refKind) =>
+          countDerivedByScan(client, kb.roots(), h, source, currentLens, refKind),
+      },
+      host,
+      'refs',
+      { lens },
+    )
+    assert.deepEqual(await stream.count(), { kind: 'exact', value: 3 })
+    const first = await stream.page(null, 1)
+    assert.deepEqual(first.rows.map((row) => row.block.id), ['b2'])
+    assert.equal(store.isLoaded('c1'), false)
+    assert.equal(store.isLoaded('b1'), false)
+    assert.notEqual(first.next, null)
+    const second = await stream.page(first.next, 3)
+    assert.deepEqual(second.rows.map((row) => row.block.id), ['c1', 'b1'])
+    assert.equal(second.next, null)
+    stream.dispose()
+  } finally {
+    close()
+  }
 })
 
 test('部分装载：备注栏按来源块分页，缺子级的来源在展开时再补', async () => {
@@ -136,6 +353,37 @@ test('部分装载：备注栏按来源块分页，缺子级的来源在展开�
   assert.equal(await stream.children(['n1']), true)
   assert.equal(store.childrenKnown('n1'), true)
   close()
+})
+
+test('日记备注在首屏给出全部来源数，筛选和手动换源后能从多页更新到一条和零条', async () => {
+  const { db, close } = tmpDb()
+  try {
+    applyRowWrites(db, [
+      ...seed(),
+      { table: 'Block', op: 'update', key: { id: 'PAGE_A' }, values: { date: '2026-12-31' } },
+      row('n2', 'PAGE_B', 'n1', { content: runs('Bravo') }),
+      {
+        table: 'BlockProperty', op: 'upsert', key: { block: 'n2', name: '_annotates', pos: 0 },
+        values: { multi: 0, value: JSON.stringify([{ block: 'a1', anno: 'anno2' }]) },
+      },
+    ])
+    applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+    const deps = { ...partialView(db), client: readClient(db) }
+    const host = deps.kb.get('PAGE_A')!
+    const source = (text?: string) => createDerivedRowStream(deps, host, 'notes', text ? { lens: { filter: { text } } } : {})
+    const win = new DerivedRowWindow(source(), 1)
+    assert.deepEqual(win.snapshot().count, { kind: 'pending' })
+    await win.open()
+    assert.equal(win.snapshot().rows.length, 1)
+    assert.deepEqual(win.snapshot().count, { kind: 'exact', value: 2 })
+    await win.swap(source('Bravo'))
+    assert.deepEqual(win.snapshot().count, { kind: 'exact', value: 1 })
+    await win.swap(source('no such note'))
+    assert.deepEqual(win.snapshot().count, { kind: 'exact', value: 0 })
+    await win.swap(source())
+    assert.deepEqual(win.snapshot().count, { kind: 'exact', value: 2 })
+    win.dispose()
+  } finally { close() }
 })
 
 test('部分装载：备注多页只解析本页 chunk，第二页仍能追加', async () => {
@@ -166,17 +414,38 @@ test('部分装载：备注多页只解析本页 chunk，第二页仍能追加',
   close()
 })
 
+test('派生表重建中：候选一次交齐时仍逐页交付，时间顺序与索引就绪时相同', async () => {
+  const { db, close } = tmpDb()
+  try {
+    applyRowWrites(db, seed())
+    const { store, workset, kb } = partialView(db)
+    const stream = createDerivedRowStream({ client: readClient(db), workset, store, kb, queryPage: queryPageFor(db) }, kb.get('PAGE_A')!, 'refs', {})
+    const first = await stream.page(null, 1)
+    assert.deepEqual(first.rows.map((row) => row.block.id), ['b2'])
+    assert.notEqual(first.next, null)
+    const rest = await stream.page(first.next, 2)
+    assert.deepEqual(rest.rows.map((row) => row.block.id), ['c1', 'b1'])
+    assert.equal(rest.next, null)
+    assert.deepEqual(await stream.count(), { kind: 'exact', value: 3 })
+    stream.dispose()
+  } finally {
+    close()
+  }
+})
+
 test('DerivedRowWindow：逐页追加、游标到底、计数与行不重复', async () => {
   const store = new BlockStore([])
   const kb = new MemoryKb(store)
   const b1: Block = { id: 'b1', content: [{ id: 'r1', t: 'ref', to: 'h' }], children: [], created: 1, modified: 1 }
   const b2: Block = { id: 'b2', content: [{ id: 'r2', t: 'ref', to: 'h' }], children: [], created: 1, modified: 1 }
-  const host: Block = { id: 'h', content: [], children: [], created: 1, modified: 1 }
+  const host: Block = { id: 'h', content: [{ id: 'self-ref', t: 'ref', to: 'h' }], children: [], created: 1, modified: 1 }
   store.blocks.push(host, b1, b2)
   const stream = createDerivedRowStream({ client: null, workset: null, store, kb }, host, 'refs', { refKind: 'all' })
   const win = new DerivedRowWindow(stream, 1)
   await win.open()
   assert.equal(win.snapshot().rows.length, 1)
+  assert.deepEqual(await win.fetchCount(), { kind: 'exact', value: 2 }, '自引不计入来源总数')
+  assert.equal((await stream.refCounts?.())?.get('inline'), 2)
   assert.equal(win.snapshot().next !== null, true)
   await win.more()
   assert.equal(win.snapshot().rows.length, 2)
@@ -197,12 +466,46 @@ test('内存行流：按页消费与整库 derivedRecordsOf 逐条相同，不�
     modified: 1,
     ...(parent === null ? {} : { props: {} }),
   })
-  const b1 = mk('b1', null, true)
+  const b1 = {
+    ...mk('b1', null, true),
+    content: [
+      { id: 'b1-a', t: 'ref' as const, to: 'h' },
+      { id: 'b1-b', t: 'ref' as const, to: 'h' },
+    ],
+  }
   const b2 = mk('b2', null, true)
   const b3 = mk('b3', null, true)
   store.blocks.push(host, b1, b2, b3)
   const full = derivedRecordsOf(host, kb, 'refs').map((r) => r.block.id)
-  const stream = createDerivedRowStream({ client: null, workset: null, store, kb }, host, 'refs', { refKind: 'all' })
+  let queryCalls = 0
+  let incomingReads = 0
+  let outgoingReads = 0
+  const countKb = new Proxy(kb, {
+    get(target, key, receiver) {
+      if (key === 'relationsTo') return (id: string) => {
+        incomingReads++
+        return target.relationsTo(id)
+      }
+      if (key === 'relationsFrom') return (id: string) => {
+        outgoingReads++
+        return target.relationsFrom(id)
+      }
+      if (key === 'query') return (...args: Parameters<MemoryKb['query']>) => {
+        queryCalls++
+        return target.query(...args)
+      }
+      return Reflect.get(target, key, receiver) as unknown
+    },
+  })
+  const stream = createDerivedRowStream(
+    { client: null, workset: null, store, kb: countKb },
+    host,
+    'refs',
+    { refKind: 'all' },
+  )
+  assert.deepEqual(await stream.count(), { kind: 'exact', value: 3 }, '内存无镜头计数按关系索引且按来源块去重')
+  assert.equal(queryCalls, 0, '计数只读入向关系索引，不求整域记录')
+  assert.equal((await stream.refCounts?.())?.get('inline'), 3, '重复引用只算一个来源')
   const got: string[] = []
   let after: string | null = null
   do {
@@ -211,6 +514,8 @@ test('内存行流：按页消费与整库 derivedRecordsOf 逐条相同，不�
     after = page.next
   } while (after !== null)
   assert.deepEqual(got, full)
+  assert.equal(incomingReads, 1, '装饰每页不应再取全部入向边')
+  assert.equal(outgoingReads, 3, '只访问本页来源块的出向边')
   stream.dispose()
 })
 
@@ -309,7 +614,7 @@ test('部分装载的精确计数：成员/同类/属性使用者/当日新建�
         store: view.store,
         kb: view.kb,
         queryPage: queryPageFor(db),
-        countFallback: (h, src, lens) => countDerivedByScan(client, view.kb.roots(), h, src, lens),
+        countFallback: (h, src, lens, kind) => countDerivedByScan(client, view.kb.roots(), h, src, lens, kind),
       },
       view.kb.get(hostId)!,
       source,
@@ -326,6 +631,11 @@ test('部分装载的精确计数：成员/同类/属性使用者/当日新建�
     const stream = mk(hostId, source)
     assert.deepEqual(await stream.count(), { kind: 'exact', value: expected }, `${source} count`)
     stream.dispose()
+    const win = new DerivedRowWindow(mk(hostId, source), 1)
+    await win.open()
+    assert.equal(win.snapshot().rows.length, 1, source)
+    assert.deepEqual(win.snapshot().count, { kind: 'exact', value: expected }, `${source} 首屏无需另发计数查询`)
+    win.dispose()
   }
   close()
 })

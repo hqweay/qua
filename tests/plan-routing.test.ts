@@ -13,7 +13,13 @@ import assert from 'node:assert/strict'
 import { tempLibrary } from './temp-library.ts'
 import { applyRowWrites, type Db, type RowWrite } from '../src/kernel/library/sqlite.ts'
 import { readCandidatePage } from '../src/kernel/library/reads.ts'
-import { candidatePageSql, candidatePlanSql, type CandidatePlan } from '../src/core/storage/library-reads.ts'
+import {
+  candidatePageSql,
+  candidatePlanSql,
+  isCandidatePageCursor,
+  isCandidatePlan,
+  type CandidatePlan,
+} from '../src/core/storage/library-reads.ts'
 import { DERIVED_PATH_VERSION, META_KEYS } from '../src/core/identity/library.ts'
 
 function db(): Db {
@@ -86,6 +92,40 @@ const CASES: { name: string; plan: CandidatePlan; dense: boolean }[] = [
   { name: 'tagged 3/6（页 2）', plan: { k: 'tagged' }, dense: true },
   { name: 'aliased 3/6（页 2）', plan: { k: 'aliased' }, dense: true },
 ]
+
+test('反链按创建时间跨页，时间相同时依文档序，重复边只占一行，普通候选仍按文档序', () => {
+  const d = seeded()
+  for (const [id, created] of [['a', 3], ['b', 7], ['c', 3], ['d', 9]] as const) {
+    applyRowWrites(d, [
+      { table: 'Block', op: 'update', key: { id }, values: { created } },
+      ...['inline', 'property'].map((kind): RowWrite => ({
+        table: 'BlockRelation', op: 'upsert', key: { from_id: id, to_id: 'f', kind },
+        values: { from_root: id, count: 1 },
+      })),
+    ])
+  }
+  const plain = { k: 'ref', to: 'f', kinds: ['inline', 'property'] } as const
+  const plan: CandidatePlan = { ...plain, kinds: [...plain.kinds], order: 'created-desc' }
+  assert.deepEqual(readAll(d, plan, 1), ['d', 'b', 'a', 'c'])
+  assert.deepEqual(readAll(d, plan, 3), readAll(d, plan, 400))
+  assert.deepEqual(readAll(d, { ...plain, kinds: [...plain.kinds] }, 2), ['a', 'b', 'c', 'd'])
+  assert.equal(isCandidatePlan({ ...plan, order: 'typo' }), false)
+})
+
+test('candidate IPC cursor：接受深层 created 排序游标，拒绝非法 JSON，普通游标仍受原长度限制', () => {
+  const ordered: CandidatePlan = { k: 'ref', to: 'f', kinds: ['inline'], order: 'created-desc' }
+  const ordinary: CandidatePlan = { k: 'ref', to: 'f', kinds: ['inline'] }
+  const deepCursor = JSON.stringify([123, '/0000000000001'.repeat(20) + '/'])
+  assert.equal(isCandidatePageCursor(ordered, JSON.stringify([123, '/1/'])), false)
+  assert.ok(deepCursor.length > 256)
+  assert.equal(isCandidatePageCursor(ordered, deepCursor), true)
+  assert.equal(isCandidatePageCursor(ordered, '[123,"unterminated]'), false)
+  assert.equal(isCandidatePageCursor(ordered, JSON.stringify([123, 7])), false)
+  assert.equal(isCandidatePageCursor(ordered, JSON.stringify({ created: 123, path: '01' })), false)
+  assert.equal(isCandidatePageCursor(ordinary, 'ordinary-path'), true)
+  assert.equal(isCandidatePageCursor(ordinary, 'x'.repeat(256)), true)
+  assert.equal(isCandidatePageCursor(ordinary, 'x'.repeat(257)), false)
+})
 
 for (const c of CASES) {
   test(`${c.name}：后一条与计划 SQL 逐条相同（下推路）`, () => {

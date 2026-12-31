@@ -187,9 +187,19 @@ function collectSubtreeIds(root: Block | undefined, out: Set<string>): void {
  * 沿现有入向关系边收集依赖 labelTargets 显示名的已装载源块（最多两跳，匹配 summaryText 的默认预算）。
  * 只读索引表：无入边时 O(1)，打字改有主名块的正文时 labelTargets 为空。
  */
-function labelSourceIdsOf(index: Index, labelTargets: readonly string[]): string[] {
+function labelSourceIdsOf(
+  index: Index,
+  labelTargets: readonly string[],
+  before: ReadonlyMap<string, readonly RelationEdge[] | undefined>,
+): string[] {
   if (labelTargets.length === 0) return []
   const sources = new Set<string>()
+  // 标题还会反向显示直接下级。摘边或删除后只有事务前的出边能找到原上级。
+  for (const id of labelTargets) {
+    for (const edges of [before.get(id), index.outgoing.get(id)]) {
+      for (const e of edges ?? []) if (e.kind === 'belongsTo') sources.add(e.to)
+    }
+  }
   const queued = new Set<string>(labelTargets)
   let frontier: Array<{ id: string; depth: number }> = labelTargets.map((id) => ({ id, depth: 0 }))
   while (frontier.length > 0) {
@@ -624,7 +634,7 @@ export class BlockStore {
     const targetIds = [...labelTargets]
     const relations: RelationDelta | undefined = baseRelations
       ? targetIds.length > 0
-        ? { ...baseRelations, labelTargets: targetIds, labelSources: labelSourceIdsOf(index, targetIds) }
+        ? { ...baseRelations, labelTargets: targetIds, labelSources: labelSourceIdsOf(index, targetIds, before) }
         : baseRelations
       : undefined
     const ids = [...new Set(changesOf(ops).map((c) => c.id))]

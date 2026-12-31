@@ -1827,6 +1827,7 @@ export function rollupForestFaceOf(forest: readonly Block[]): RollupForestFace {
  */
 /** 汇总求值读面的覆写：宿主有活索引时传这两条，避免快照漏掉后装载/新敲的引用 */
 export interface RollupFaceOverrides {
+  indexedRows?: (forest: readonly Block[]) => Pick<RowDerive, 'defs' | 'fields'>
   childrenOf?: (id: string) => readonly Block[]
   referrersOf?: (id: string) => readonly Block[]
   /**
@@ -1850,9 +1851,9 @@ export function displayDeriveOf(
    */
   overrides: RollupFaceOverrides = {},
 ): RowDerive {
-  const derive = rowDeriveOf(forest, blocksById)
+  const derive = rowDeriveOf(forest, blocksById, overrides.indexedRows?.(forest))
   if (derive.fields.rollups.size > 0) {
-    derive.fields.evaluateRollup = rollupEvaluatorOf(forest, derive.fields, today, overrides)
+    derive.fields.evaluateRollup = rollupEvaluatorOf(forest, derive.fields, today, overrides, derive.defs.values())
   }
   return derive
 }
@@ -1870,9 +1871,10 @@ export function rollupEvaluatorOf(
   today: string = todayISO(),
   /** 读面覆写（活索引的 `childrenOf`／`referrersOf`；缺省用这次森林快照建） */
   overrides: RollupFaceOverrides = {},
+  definitions: Iterable<Block> = allPropDefs(forest),
 ): RollupEvaluator {
   const nodes: QueryNode[] = []
-  for (const def of allPropDefs(forest)) {
+  for (const def of definitions) {
     const spec = readRollup(def)
     if (!spec) continue
     if (spec.measure.kind === 'ratio') {

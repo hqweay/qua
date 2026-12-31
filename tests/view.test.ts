@@ -20,6 +20,7 @@ import {
   activeViewId,
   axesFor,
   canonicalViews,
+  cardCoverRatioOf,
   cardLayoutOf,
   childrenRecords,
   cloneSubtree,
@@ -70,6 +71,8 @@ import {
   withTabsDirection,
   withCardsPreset,
   withCardsColumns,
+  withCardsGroupDirection,
+  withCardsMasonry,
   withGalleryCover,
   withGalleryCoverProp,
   withGalleryCoverRatio,
@@ -1020,6 +1023,44 @@ test('分栏：只接 children 源；列宽收坏值、全等宽不落盘、整�
   assert.deepEqual(base.columns, { widths: { a: 2, gone: 0.5 } }, '不改原视图')
 })
 
+test('属性和结构分组默认纵式，横式随视图保存，取消分组还原网格，切回纵式删键', () => {
+  const source = { kind: 'children', blockId: 'root' } as const
+  const bare: ViewConfig = { id: 'v', kind: 'cards', cards: { columns: 4, masonry: true } }
+  for (const board of [withGroup(bare, 'p'), withStructureGroup(bare, true)]) {
+    assert.equal(cardLayoutOf(board), 'columns')
+    const rows = withCardsGroupDirection(board, 'horizontal')
+    const [saved] = canonicalViews(JSON.parse(JSON.stringify([rows])), source)
+    assert.deepEqual(saved, rows)
+    assert.equal(cardLayoutOf(saved), 'rows')
+    const grid = withGroup(saved!, '')
+    assert.equal(cardLayoutOf(grid), 'grid')
+    assert.equal(cardLayoutOf(withGroup(grid, 'q')), 'rows')
+    assert.deepEqual(withCardsGroupDirection(rows, 'vertical'), board)
+    assert.deepEqual(board.cards, { columns: 4, masonry: true })
+    for (const groupDirection of ['vertical', 'rows', true, null]) {
+      assert.deepEqual(canonicalViews([{ ...board, cards: { ...board.cards, groupDirection } }], source), [board])
+    }
+  }
+})
+
+test('块卡和画廊的网格、横向分组与看板默认按原图算高度，手选比例始终优先', () => {
+  for (const preset of ['block', 'gallery'] as const) {
+    const grid: ViewConfig = { id: 'v', kind: 'cards', cards: { preset } }
+    const board = { ...grid, groupBy: 'status' }
+    assert.equal(cardCoverRatioOf(grid), 'native')
+    assert.equal(cardCoverRatioOf(board), 'native')
+    const rows = withCardsGroupDirection(board, 'horizontal')
+    assert.equal(cardCoverRatioOf(rows), 'native')
+    for (const ratio of ['16:9', '1:1', '4:3', 'native'] as const) {
+      for (const view of [grid, board, rows]) {
+        const chosen = withGalleryCoverRatio(view, ratio)
+        assert.equal(cardCoverRatioOf(chosen), ratio)
+        assert.equal(cardCoverRatioOf(withGalleryCoverRatio(chosen, 'native')), 'native')
+      }
+    }
+  }
+})
+
 test('画廊 preset：同一 kind 换卡面；逐项收合法值、缺省不落盘、旧键丢弃', () => {
   const child = { kind: 'children', blockId: 'x' } as const
   const [v] = canonicalViews(
@@ -1038,9 +1079,9 @@ test('画廊 preset：同一 kind 换卡面；逐项收合法值、缺省不落�
     '画廊是 cards 的呈现 preset，不是新 kind',
   )
 
-  // 缺省值不落盘：块卡／自动取图／16:9 与「没配」同义
+  // 缺省值不落盘：块卡／自动取图与「没配」同义
   const [defaults] = canonicalViews(
-    [{ id: 'd', kind: 'cards', cards: { preset: 'block', gallery: { cover: 'own', coverProp: '', coverRatio: '16:9' } } }],
+    [{ id: 'd', kind: 'cards', cards: { preset: 'block', gallery: { cover: 'own', coverProp: '' } } }],
     child,
   )
   assert.equal(defaults!.cards, undefined, '全是缺省 ⇒ 不留空配置')
@@ -1062,8 +1103,11 @@ test('画廊 preset：同一 kind 换卡面；逐项收合法值、缺省不落�
   view = withGalleryCoverRatio(view, '16:9')
   view = withGalleryCoverProp(view, '')
   view = withGalleryCover(view, 'own')
-  assert.deepEqual(view.cards, { preset: 'gallery' }, '回到缺省就删键，不留同义值')
-  assert.deepEqual(withCardsPreset(view, 'block').cards, undefined, '块卡是缺省：preset 与空配置一起删')
+  assert.deepEqual(view.cards, { preset: 'gallery', gallery: { coverRatio: '16:9' } }, '显式宽屏要跨卡面保留')
+  const wide = withCardsPreset(view, 'block')
+  assert.deepEqual(wide.cards, { gallery: { coverRatio: '16:9' } }, '块卡区分原图缺省与手选宽屏')
+  assert.deepEqual(canonicalViews([wide], child)[0]?.cards, wide.cards, '重读仍按手选比例')
+  assert.equal(withCardsPreset({ id: 'v', kind: 'cards', cards: { preset: 'gallery' } }, 'block').cards, undefined, '空配置一起删')
 
   // 标题位：只认 false 落盘（true 与没配同义，旧的字符串键已在上面用例丢弃）
   const [noTitle] = canonicalViews(
@@ -1076,7 +1120,7 @@ test('画廊 preset：同一 kind 换卡面；逐项收合法值、缺省不落�
     child,
   )
   assert.deepEqual(badTitle!.cards, { preset: 'gallery' }, '显示标题是缺省，不落盘')
-  view = withGalleryTitle(view, false)
+  view = withGalleryTitle(badTitle!, false)
   assert.deepEqual(view.cards, { preset: 'gallery', gallery: { title: false } })
   view = withGalleryTitle(view, true)
   assert.deepEqual(view.cards, { preset: 'gallery' }, '开回显示就删键，回缺省')
@@ -1105,7 +1149,26 @@ test('封面判据：身体槽 → 行内首图；钉了栏只认那一栏，空
   assert.equal(coverAssetOf(inline), 'cccccccccccccccc', '普通块取行内第一枚图')
 })
 
-test('卡片配置只剩 size／columns／showEmpty；布局是派生的，切布局不搬配置', () => {
+test('瀑布流只记显式开启，换卡面和分组仍保留选择，关闭清掉空配置', () => {
+  const bare: ViewConfig = { id: 'c', kind: 'cards' }
+  const source = { kind: 'query', spec: { where: { any: [] } } } as const
+  const on = withCardsMasonry(bare, true)
+  assert.deepEqual(on.cards, { masonry: true })
+  assert.deepEqual(withCardsMasonry(on, false), bare)
+  assert.equal(bare.cards, undefined)
+  const gallery = withCardsPreset(withCardsColumns(on, 3), 'gallery')
+  const board = withGroup(gallery, 'p')
+  const [back] = canonicalViews(JSON.parse(JSON.stringify([board])), source)
+  assert.deepEqual(back, board)
+  assert.deepEqual(withGroup(back!, '').cards, gallery.cards)
+  assert.deepEqual(withCardsMasonry(gallery, false).cards, { preset: 'gallery', columns: 3 })
+  assert.equal(gallery.cards?.masonry, true)
+  for (const masonry of [false, 1, 'true', null]) {
+    assert.deepEqual(canonicalViews([{ ...bare, cards: { masonry } }], source), [bare])
+  }
+})
+
+test('卡片尺寸、列数和空列随视图保存，切布局不搬配置', () => {
   const [v] = canonicalViews(
     [{ id: 'c', kind: 'cards', cards: { size: 'l', columns: 3, showEmpty: true } }],
     { kind: 'children', blockId: 'x' },

@@ -49,8 +49,7 @@ export type FieldRowDeps = Pick<PropertiesDeps, 'shortId' | 'setValue' | 'clearV
   tagName?: (id: string) => string
   /** 打开属性定义块（普通块的属性名可点：改选项去定义页，不在块上再开一个编辑面） */
   openRef?: PropertiesDeps['openRef']
-  /** 值里的资产点一下：lightbox／外链／一句详情（判据与块下属性行同一份，执行归装配层） */
-  activateAsset?: (ref: string, label: string) => void
+  assetActivation?: PropertiesDeps['assetActivation']
   /** 图片属性缩略图右键菜单；仅面板类宿主注入，表格保持原有行为 */
   assetContextMenu?: PropertiesDeps['assetContextMenu']
   /** 引用目标的图标（页/标签的脸）；没有就不画 */
@@ -110,7 +109,7 @@ export function fieldRowDepsOf(
     ...(deps.toast ? { toast: deps.toast } : {}),
     ...(deps.tagName ? { tagName: deps.tagName } : {}),
     ...(deps.openRef ? { openRef: deps.openRef } : {}),
-    ...(deps.activateAsset ? { activateAsset: deps.activateAsset } : {}),
+    ...(deps.assetActivation ? { assetActivation: deps.assetActivation } : {}),
     ...(deps.assetContextMenu ? { assetContextMenu: deps.assetContextMenu } : {}),
     ...(deps.refIcon ? { refIcon: deps.refIcon } : {}),
   }

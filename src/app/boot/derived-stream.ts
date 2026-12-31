@@ -12,7 +12,7 @@ import type { Block } from '../../core/model/model.ts'
 import { walkForest } from '../../core/model/walk.ts'
 import { resolveRows } from '../../core/views/records.ts'
 import type { KbClient } from '../../core/kb/types.ts'
-import { usesRelationPath, type QueryContext, type QueryHit, type QuerySpec } from '../../core/query/query.ts'
+import type { QueryContext, QueryHit, QuerySpec } from '../../core/query/query.ts'
 import { descendantTagIds } from '../../core/identity/tag-tree.ts'
 import type { LibraryClient, QueryPageHitReply } from '../../core/storage/library-client.ts'
 import type { Workset } from '../../core/storage/workset.ts'
@@ -25,6 +25,8 @@ import {
   derivedRecordsFromHits,
   derivedRecordsOf,
   derivedBaseOf,
+  isDefaultRule,
+  slicedSpec,
   type DerivedLens,
   type DerivedSource,
   type ViewRecord,
@@ -36,7 +38,7 @@ import {
 import { isRefKind, type RefKind } from '../../core/relations/relations.ts'
 import { candidateBuildOf } from '../../core/storage/query-candidates.ts'
 import { planIsExact } from '../../core/storage/library-reads.ts'
-import { loadCandidatePage, type QueryLoadDeps, type QueryLoadStore } from './query-load.ts'
+import { CANDIDATE_PAGE, loadCandidatePage, type QueryLoadDeps, type QueryLoadStore } from './query-load.ts'
 
 export interface DerivedStreamStore extends QueryLoadStore {
   readonly revision: number
@@ -53,7 +55,12 @@ export interface DerivedStreamDeps {
   /** 内核在线标记：为真时 queryPage 必填，装配漏接必须立即报错，不许静默退回本地求值 */
   kernel?: boolean
   /** 没有廉价计数的来源（提及、带镜头过滤的栏）由装配层提供临时扫描计数。 */
-  countFallback?: (host: Block, source: DerivedSource, lens: DerivedLens) => Promise<RowCountState>
+  countFallback?: (
+    host: Block,
+    source: DerivedSource,
+    lens: DerivedLens,
+    refKind: 'all' | RefKind,
+  ) => Promise<RowCountState>
 }
 
 export interface DerivedStreamRequest {
@@ -128,7 +135,7 @@ function memoryNotesStream(
         const rows = all()
         const start = after === null ? 0 : Math.max(0, Number(after) || 0)
         const end = Math.min(rows.length, start + Math.max(1, limit))
-        return { rows: rows.slice(start, end), next: end >= rows.length ? null : String(end), revision: revisionOf(deps.store) }
+        return { rows: rows.slice(start, end), total: rows.length, next: end >= rows.length ? null : String(end), revision: revisionOf(deps.store) }
       }
       const ids = sourceIds()
       const start = after === null ? 0 : Math.max(0, Number(after) || 0)
@@ -136,6 +143,7 @@ function memoryNotesStream(
       const hits: QueryHit[] = ids.slice(start, end).map((x) => ({ blockId: x.id, path: x.path.slice(0, -1).map((b) => b.id) }))
       return {
         rows: resolveRows(hits, deps.kb),
+        total: ids.length,
         next: end >= ids.length ? null : String(end),
         revision: revisionOf(deps.store),
       }
@@ -150,7 +158,38 @@ function memoryNotesStream(
   }
 }
 
-/** 整库内存后端：数据已经在内存里，分页只消费本页；不先算全量 ViewRecord[] 再切片。 */
+type RefTotals = ReadonlyMap<'all' | RefKind, number>
+
+function refTotals(host: string, edges: Iterable<{ from: string; kind: string }>): RefTotals {
+  const sources = new Map<'all' | RefKind, Set<string>>()
+  for (const { from, kind } of edges) {
+    if (from === host || !isRefKind(kind)) continue
+    for (const key of ['all', kind] as const) {
+      const ids = sources.get(key) ?? new Set<string>()
+      ids.add(from)
+      sources.set(key, ids)
+    }
+  }
+  return new Map([...sources].map(([key, ids]) => [key, ids.size]))
+}
+
+function rowTotals(rows: readonly ViewRecord[]): RefTotals {
+  const totals = new Map<'all' | RefKind, number>([['all', rows.length]])
+  for (const row of rows) {
+    const kinds = row.derived?.relKindKeys
+    if (!Array.isArray(kinds)) continue
+    for (const k of kinds) if (isRefKind(k)) totals.set(k, (totals.get(k) ?? 0) + 1)
+  }
+  return totals
+}
+
+function orderedRefs(source: DerivedSource, lens: DerivedLens): boolean {
+  if (source !== 'refs' || lens.where) return false
+  const sort = derivedSortOf(source, lens)
+  return sort?.length === 1 && sort[0]!.by === 'created' && sort[0]!.dir === 'desc'
+}
+
+/** 默认反链只排序轻量命中，本页才读取路径上的块、属性和类型标签。 */
 function memoryStream(
   deps: DerivedStreamDeps,
   host: Block,
@@ -159,71 +198,67 @@ function memoryStream(
 ): DerivedRowStream {
   if (source === 'notes') return memoryNotesStream(deps, host, req)
   const lens = req.lens ?? {}
-  const refKind = req.refKind ?? 'all'
-  // 「关联」是纯查看并集：反链栏的 kind chip 不作用在它上面。
-  const sorted = (derivedSortOf(source, lens)?.length ?? 0) > 0
-  let cachedSorted: { revision: number; rows: ViewRecord[] } | null = null
-  const allSorted = (): ViewRecord[] => {
+  const kind = req.refKind ?? 'all'
+  const byCreated = orderedRefs(source, lens) && !lens.filter
+  let stamp = -1
+  let hits: QueryHit[] | undefined
+  let rows: ViewRecord[] | undefined
+  let totals: RefTotals | undefined
+  const invalidate = (): void => {
     const revision = revisionOf(deps.store)
-    if (cachedSorted?.revision !== revision) {
-      cachedSorted = { revision, rows: filteredRows(derivedRecordsOf(host, deps.kb, source, lens), source, refKind) }
-    }
-    return cachedSorted.rows
+    if (stamp === revision) return
+    stamp = revision
+    hits = undefined
+    rows = undefined
+    totals = undefined
   }
-  const queryPage = deps.queryPage
-    ? deps.queryPage
-    : async (spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number) =>
-        deps.kb.queryPage(spec, { ...ctx, host }, after, limit)
-  const pageImpl = async (after: string | null, limit: number): Promise<DerivedRowPage> => {
-    if (sorted) {
-      const rows = allSorted()
-      const start = after === null ? 0 : Math.max(0, Number(after) || 0)
-      const end = Math.min(rows.length, start + Math.max(1, limit))
-      return { rows: rows.slice(start, end), next: end >= rows.length ? null : String(end), revision: revisionOf(deps.store) }
+  const all = () => {
+    if (!rows) {
+      const records = derivedRecordsOf(host, deps.kb, source, lens)
+      if (source === 'refs') totals = rowTotals(records)
+      rows = filteredRows(records, source, kind)
     }
-    const spec = derivedQuerySpecOf(host, deps.kb.roots(), source, lens)
-    if (!spec) return { rows: [], next: null, revision: revisionOf(deps.store) }
-    const pageLimit = Math.max(1, limit)
-    const out: ViewRecord[] = []
-    let cursor = after
-    for (let i = 0; i < 100_000; i++) {
-      const remaining = pageLimit - out.length
-      if (remaining <= 0) break
-      const step = await queryPage(spec, { selfId: host.id, excludeIds: [host.id] }, cursor, remaining)
-      if (step.hits.length > 0) {
-        const rows = filteredRows(derivedRecordsFromHits(host, deps.kb, source, step.hits, lens), source, refKind)
-        out.push(...rows)
-      }
-      cursor = step.next
-      if (cursor === null || out.length >= pageLimit) break
-    }
-    return {
-      rows: out.slice(0, pageLimit),
-      next: cursor,
-      revision: revisionOf(deps.store),
-    }
+    return rows
+  }
+  const counts = (): RefTotals => {
+    invalidate()
+    if (!totals && (lens.where || lens.filter)) all()
+    return totals ??= refTotals(host.id, deps.kb.relationsTo(host.id))
   }
   return {
-    order: sorted ? 'sorted' : 'document',
+    order: 'sorted',
+    ...(source === 'refs' ? { refCounts: async () => counts() } : {}),
     async count(): Promise<RowCountState> {
-      if (sorted) return { kind: 'exact', value: allSorted().length }
-      // 逐页扫命中，不保留结果数组；每页只解析本页记录（用于 refs 的 kind 收窄）。
-      let total = 0
-      let after: string | null = null
-      for (let i = 0; i < 100_000; i++) {
-        const page = await pageImpl(after, 400)
-        total += page.rows.length
-        after = page.next
-        if (after === null) break
+      invalidate()
+      const value = source === 'refs' ? counts().get(kind) ?? 0 : all().length
+      return { kind: 'exact', value }
+    },
+    async page(after, limit) {
+      invalidate()
+      const start = Number(after ?? 0)
+      const end = start + Math.max(1, limit)
+      if (!byCreated) {
+        const records = all()
+        return { rows: records.slice(start, end), total: records.length, next: end < records.length ? String(end) : null, revision: stamp }
       }
-      return { kind: 'exact', value: total }
+      if (!hits) {
+        const spec = derivedQuerySpecOf(host, deps.kb.roots(), source, lens)!
+        const query = kind === 'all' ? spec : { where: { ref: { to: host.id, kind } } }
+        hits = deps.kb.query(query, { selfId: host.id, host, excludeIds: [host.id] })
+        const times = new Map(hits.map((h) => [h.blockId, deps.kb.get(h.blockId)?.created ?? 0]))
+        hits.sort((a, b) => times.get(b.blockId)! - times.get(a.blockId)!)
+      }
+      return {
+        rows: derivedRecordsFromHits(host, deps.kb, source, hits.slice(start, end), lens),
+        next: end < hits.length ? String(end) : null,
+        revision: stamp,
+      }
     },
-    page: pageImpl,
-    async children(): Promise<boolean> {
-      return false
-    },
-    dispose(): void {
-      cachedSorted = null
+    async children() { return false },
+    dispose() {
+      hits = undefined
+      rows = undefined
+      totals = undefined
     },
   }
 }
@@ -246,40 +281,31 @@ function candidateStream(
   }
   const lens = req.lens ?? {}
   const refKind = req.refKind ?? 'all'
-  const hasSort = (derivedSortOf(source, lens)?.length ?? 0) > 0
-  const emitted = new Set<string>()
-  const queued = new Set<string>()
-  const rest: ViewRecord[] = []
-  let candidateCursor: string | null = null
-  let candidateDone = false
-  const REST_CURSOR = '\u0000rest'
+  const refsByCreated = orderedRefs(source, lens)
   let knownCount: number | null = null
   let allSorted: ViewRecord[] | null = null
+  let totals: RefTotals | null = null
+  let recentPage: { after: string | null; size: number; value: DerivedRowPage; count: number | null } | null = null
   let cachedRevision = -1
   const syncRevision = (): void => {
     const revision = revisionOf(deps.store)
     if (revision === cachedRevision) return
     cachedRevision = revision
+    totals = null
     knownCount = null
     allSorted = null
+    recentPage = null
   }
 
   const context: QueryContext = { selfId: host.id, excludeIds: [host.id] }
-  const spec = (): QuerySpec | null => lens.filter && usesRelationPath(lens.filter)
-    ? derivedQuerySpecOf(host, deps.store.blocks, source, lens)
-    : derivedBaseOf(host, deps.store.blocks, source, lens)
+  const spec = (): QuerySpec | null => {
+    if (refsByCreated && refKind !== 'all') return slicedSpec({ where: { ref: { to: host.id, kind: refKind } } }, lens.filter)
+    return lens.filter
+      ? derivedQuerySpecOf(host, deps.store.blocks, source, lens)
+      : derivedBaseOf(host, deps.store.blocks, source, lens)
+  }
 
-  const loadCandidatePageLimit = (limit: number): number =>
-    Math.min(400, Math.max(40, Math.min(limit, 160)))
-
-  async function loadAllForSort(): Promise<ViewRecord[]> {
-    syncRevision()
-    if (allSorted !== null) return allSorted
-    const base = spec()
-    if (!base) {
-      allSorted = []
-      return allSorted
-    }
+  async function loadAllForSort(base: QuerySpec): Promise<ViewRecord[]> {
     const ids: string[] = []
     const hits: QueryHit[] = []
     let evaluated = true
@@ -296,82 +322,95 @@ function candidateStream(
       ? derivedRecordsFromHits(host, deps.kb, source, hits, lens)
       : derivedRecordsForIds(host, deps.kb, source, ids, lens)
     const rows = filteredRows(records, source, refKind)
+    if (source === 'refs') totals = rowTotals(records)
     allSorted = rows
     knownCount = allSorted.length
     return allSorted
   }
 
+  async function refCounts(): Promise<RefTotals | null> {
+    syncRevision()
+    if (totals || lens.where || (lens.filter && !refsByCreated)) return totals
+    const revision = cachedRevision
+    const result = await deps.client!.relations([host.id])
+    if (result.status !== 'ok' || !result.value.ready || revision !== revisionOf(deps.store)) return null
+    let edges = result.value.rows.filter((e) => e.to_id === host.id)
+    if (lens.filter) {
+      // 类型菜单需要筛选后、按类型收窄前的完整集合。只在打开时取命中 id，不装后页正文。
+      const base = derivedQuerySpecOf(host, deps.store.blocks, source, lens)
+      if (!base) return null
+      const matched = new Set<string>()
+      let after: string | null = null
+      for (let i = 0; i < 100_000; i++) {
+        const page: QueryPageHitReply = await deps.queryPage!(base, context, after, CANDIDATE_PAGE)
+        if (revision !== revisionOf(deps.store)) return null
+        for (const hit of page.hits) matched.add(hit.blockId)
+        if (page.next === null) break
+        if (page.next === after || i === 99_999) return null
+        after = page.next
+      }
+      edges = edges.filter((e) => matched.has(e.from_id))
+    }
+    totals = refTotals(host.id, edges.map((e) => ({ from: e.from_id, kind: e.kind })))
+    return totals
+  }
   async function page(after: string | null, limit: number): Promise<DerivedRowPage> {
     syncRevision()
     const base = spec()
     if (!base) return { rows: [], next: null, revision: revisionOf(deps.store) }
 
-    if (hasSort) {
-      const rows = await loadAllForSort()
-      const start = after === null ? 0 : Math.max(0, Number(after) || 0)
-      const end = Math.min(rows.length, start + Math.max(1, limit))
-      return {
-        rows: rows.slice(start, end),
-        next: end >= rows.length ? null : String(end),
-        revision: revisionOf(deps.store),
-      }
+    const size = Math.max(1, limit)
+    const fromCache = (rows: readonly ViewRecord[]): DerivedRowPage => {
+      const start = Math.max(0, Number(after) || 0)
+      const end = start + size
+      return { rows: rows.slice(start, end), total: rows.length, next: end < rows.length ? String(end) : null, revision: revisionOf(deps.store) }
     }
+    if (!refsByCreated || allSorted) return fromCache(allSorted ?? await loadAllForSort(base))
 
-    if (after === null) {
-      rest.length = 0
-      queued.clear()
-      emitted.clear()
-      candidateCursor = null
-      candidateDone = false
-    } else if (after !== REST_CURSOR) {
-      candidateCursor = after
-    }
-
-    const pageLimit = Math.max(1, limit)
-    const out: ViewRecord[] = []
-    while (out.length < pageLimit) {
-      while (rest.length > 0 && out.length < pageLimit) {
-        const row = rest.shift()!
-        queued.delete(row.block.id)
-        if (emitted.has(row.block.id)) continue
-        emitted.add(row.block.id)
-        out.push(row)
-      }
-      if (out.length >= pageLimit || candidateDone) break
+    // Exact kernel pages use the shared QueryPaginator; offline fallback uses the ordered candidate plan.
+    if (recentPage?.after === after && recentPage.size === size) return recentPage.value
+    const countBefore = after === null ? 0 : recentPage?.value.next === after ? recentPage.count : null
+    let cursor = after
+    const seen = new Set<string>(cursor === null ? [] : [cursor])
+    let rows: ViewRecord[] = []
+    let next: string | null = null
+    let total: number | undefined
+    for (let i = 0; i < 100_000; i++) {
       const step = await loadCandidatePage(
         loadDeps,
         base,
         context,
         host,
-        candidateCursor,
+        cursor,
         false,
-        loadCandidatePageLimit(pageLimit),
+        Math.min(CANDIDATE_PAGE, size),
+        undefined,
+        'created-desc',
       )
-      candidateCursor = step.next
-      if (candidateCursor === null) candidateDone = true
-      if (step.ids.length > 0) {
-        const records = step.hits !== undefined
-          ? derivedRecordsFromHits(host, deps.kb, source, step.hits, lens)
-          : derivedRecordsForIds(host, deps.kb, source, step.ids, lens)
-        const rows = filteredRows(records, source, refKind)
-        for (const row of rows) {
-          if (emitted.has(row.block.id) || queued.has(row.block.id)) continue
-          queued.add(row.block.id)
-          rest.push(row)
-        }
-      }
+      const records = step.hits !== undefined
+        ? derivedRecordsFromHits(host, deps.kb, source, step.hits, lens)
+        : derivedRecordsForIds(host, deps.kb, source, step.ids, lens)
+      rows = filteredRows(records, source, refKind)
+      next = step.next
+      total = step.total
+      if (rows.length > 0 || next === null) break
+      if (seen.has(next)) throw new Error('derived stream: stalled query cursor')
+      seen.add(next)
+      cursor = next
+      if (i === 99_999) throw new Error('derived stream: query scan exceeded safety limit')
     }
-    const next = rest.length > 0 ? REST_CURSOR : candidateDone ? null : candidateCursor
-    if (next === null) knownCount = emitted.size
-    return {
-      rows: out,
-      next,
-      revision: revisionOf(deps.store),
-    }
+    const count = countBefore === null ? null : countBefore + rows.length
+    const value: DerivedRowPage = { rows, next, total: total ?? (next === null ? count : null), revision: revisionOf(deps.store) }
+    if (value.total != null) knownCount = value.total
+    // Reads can expand the local workset revision; pin the receipt to that post-load revision.
+    cachedRevision = revisionOf(deps.store)
+    recentPage = { after, size, value, count }
+    return value
   }
 
   return {
-    order: hasSort ? 'sorted' : 'document',
+    order: 'sorted',
+    ...(source === 'refs' ? { refCounts } : {}),
     async count(): Promise<RowCountState> {
       syncRevision()
       if (knownCount !== null) return { kind: 'exact', value: knownCount }
@@ -384,17 +423,8 @@ function candidateStream(
           return r.status === 'ok' && r.value.ready ? r.value.rows : null
         }
         if (source === 'refs') {
-          const rows = await rel([host.id])
-          if (rows) {
-            const ids = new Set<string>()
-            for (const e of rows) {
-              if (e.kind !== 'annotates' && isRefKind(e.kind) && e.to_id === host.id && e.from_id !== host.id) {
-                if (refKind === 'all' || e.kind === refKind) ids.add(e.from_id)
-              }
-            }
-            knownCount = ids.size
-            return { kind: 'exact', value: knownCount }
-          }
+          const counts = await refCounts()
+          if (counts) return { kind: 'exact', value: counts.get(refKind) ?? 0 }
         }
         if (source === 'members') {
           const tagTargets = hasList(host, 'tag') ? [...descendantTagIds(host.id, deps.store.blocks)] : []
@@ -469,10 +499,11 @@ function candidateStream(
           }
         }
       }
+      const revision = cachedRevision
       const counted = deps.countFallback
-        ? await deps.countFallback(host, source, lens)
+        ? await deps.countFallback(host, source, lens, refKind)
         : ({ kind: 'pending' } as RowCountState)
-      if (counted.kind === 'exact') knownCount = counted.value
+      if (counted.kind === 'exact' && revision === cachedRevision && knownCount === null) knownCount = counted.value
       return counted
     },
     page,
@@ -489,10 +520,9 @@ function candidateStream(
       return true
     },
     dispose(): void {
-      emitted.clear()
-      queued.clear()
-      rest.length = 0
       allSorted = null
+      totals = null
+      recentPage = null
     },
   }
 }
@@ -580,6 +610,7 @@ function notesStream(deps: DerivedStreamDeps, host: Block, req: DerivedStreamReq
         knownCount = all.length
         return {
           rows: all.slice(start, end),
+          total: ready ? knownCount : null,
           next: end >= all.length ? null : String(end),
           revision,
         }
@@ -600,6 +631,7 @@ function notesStream(deps: DerivedStreamDeps, host: Block, req: DerivedStreamReq
       if (next === null) knownCount = emitted.size
       return {
         rows: out,
+        total: ready ? knownCount : null,
         next,
         revision: revisionOf(deps.store),
       }
@@ -630,6 +662,12 @@ export function createDerivedRowStream(
   if (deps.kernel === true && deps.queryPage === undefined) {
     throw new Error('derived row stream requires queryPage when kernel is active')
   }
+  // 旧镜头可能显式保存了整条默认反链条件。它与默认页使用同一种游标和按来源计数。
+  if (source === 'refs' && req.lens?.where && isDefaultRule(host, deps.store.blocks, source, req.lens.where)) {
+    const lens = { ...req.lens }
+    delete lens.where
+    req = { ...req, lens }
+  }
   if (!deps.store.partial || !deps.client || !deps.workset) {
     return memoryStream(deps, host, source, req)
   }
@@ -639,4 +677,3 @@ export function createDerivedRowStream(
   }
   return candidateStream(deps, host, source, req)
 }
-

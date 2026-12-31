@@ -34,8 +34,10 @@ function recipe(over: Partial<AiRecipe> = {}): AiRecipe {
 
 test('builtins: one protocol, icon is a scoped preset, context is explicit', () => {
   const list = builtinAiRecipes()
-  assert.deepEqual(list.map((r) => r.id), ['builtin/icon', 'builtin/organize', 'builtin/summarize'])
-  assert.deepEqual(list.map((r) => r.icon), ['lucide:sparkles', 'lucide:wand-sparkles', 'lucide:file-text'])
+  assert.deepEqual(list.map((r) => r.id), ['builtin/icon', 'builtin/organize', 'builtin/summarize', 'builtin/extract-todos'])
+  assert.deepEqual(list.map((r) => r.icon), ['lucide:sparkles', 'lucide:wand-sparkles', 'lucide:file-text', 'lucide:list-checks'])
+  assert.deepEqual(list[3]!.allow, ['core.tags/add', 'core.props/set-value'])
+  assert.deepEqual(validateAiRecipe(list[3]!), [])
   assert.deepEqual(list[0]!.allow, ['core.block/set-icon'], 'the icon preset is just a narrow scope')
   assert.equal(list[1]!.allow, undefined, 'the generic recipe allows every proposable capability')
   assert.deepEqual(list[0]!.context, { blocks: true, children: true, candidates: false, properties: [] })
@@ -84,6 +86,7 @@ test('normalize: custom-only, invalid dropped, first duplicate wins, cap 50', ()
     'builtin/icon',
     'builtin/organize',
     'builtin/summarize',
+    'builtin/extract-todos',
     'custom/a',
   ])
 })
@@ -205,6 +208,7 @@ test('enabled: undefined means every builtin (derived, not a literal list); stor
     'builtin/icon',
     'builtin/organize',
     'builtin/summarize',
+    'builtin/extract-todos',
   ])
   assert.deepEqual(
     enabledAiRecipes([custom], ['builtin/summarize', 'custom/a']).map((r) => r.id),

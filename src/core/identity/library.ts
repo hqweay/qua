@@ -127,7 +127,7 @@ export const DB_SCHEMA_VERSION = 40
  * 与 DB schema 分开：库结构没变但同步格域／值域变化（`l:` 库编排格；行内 `flavor:'tag'`／`'obj'`）
  * 也要 bump，这样新客户端能拒绝比自己新的远端包／清单，而不是静默丢掉不认识的格。
  */
-export const SYNC_SCHEMA_VERSION = 35
+export const SYNC_SCHEMA_VERSION = 36
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。

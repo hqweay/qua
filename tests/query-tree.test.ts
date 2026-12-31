@@ -161,8 +161,6 @@ test('条件树：拆不动的形状返回 null（调用方走只读 JSON，不�
     { where: { up: { down: { text: 'x' } } } },
     // 「非」不在最外层：`{up:{not:…}}` 与 `{not:{up:…}}` 语义不同，只认后者
     { where: { up: { not: { text: 'x' } } } },
-    // 对象、无 kind：拼回去会变字符串形态（语义同、字节不同，specKey 会误判「条件变了」）
-    { where: { ref: { to: 'x' } } },
     { where: { role: 'nope' } },
     { where: { not: { not: { tag: 'x' } } } },
     { where: { prop: { id: 'p', eq: 1, neq: 2 } } },
@@ -174,6 +172,7 @@ test('引用行：指名＋kind 收窄可编辑（拼回与 canonical 字节相�
   roundTrip({ where: { ref: { to: 'x', kind: 'inline' } } })
   roundTrip({ where: { ref: { kind: ['inline', 'property'] } } })
   roundTrip({ where: { ref: {} } })
+  roundTrip({ where: { any: [{ ref: { to: '$self' } }] } })
   // 收窄 kind 的字符串形态先过 canonical 再进树（读路径给的都是 canonical）
   roundTrip(canonicalSpec({ where: { ref: { to: 'x', kind: 'inline' } } }))
 })

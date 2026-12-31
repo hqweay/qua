@@ -17,11 +17,13 @@ import {
   ALIAS_HEAD_H,
   LINE_H,
   MANAGE_ROW_H,
+  PROP_LINE_H,
   SUBJECT_TITLE_GAP_H,
   SUBJECT_TITLE_HEAD_H,
   rootDescriptionHidden,
   visibleRowHeight,
 } from '../src/view/editor/block-dom.ts'
+import { subjectRelationsOf } from '../src/view/editor/subject-relations.ts'
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 const subjectHeight = (b: Parameters<typeof visibleRowHeight>[0], extra = 0, manage = 0, cover = 0): number =>
@@ -98,6 +100,49 @@ test('估高：单主体屏根行按大标题算，隐藏正文行不占 LINE_H�
   assert.equal(subjectHeight(textMode), visibleRowHeight(textMode), '_display=text 无别名头，估高不变')
 })
 
+test('标题取有序直接上级和直接下级，忽略普通引用、标签成员、间接下级、悬空和重复边', () => {
+  const parent = mkTagBlock('娱乐记录')
+  const other = mkPageBlock('年度计划')
+  const child = mkPageBlock('电影')
+  const ordinary = mkBlock('无名下级')
+  const byId = new Map([parent, other, child, ordinary].map((b) => [b.id, b]))
+  const find = (id: string) => byId.get(id)
+  for (const b of [mkTagBlock('看番记录'), mkPageBlock('追剧清单')]) {
+    const incoming = [
+      { kind: 'belongsTo', from: child.id, to: b.id },
+      { kind: 'belongsTo', from: child.id, to: b.id },
+      { kind: 'belongsTo', from: ordinary.id, to: b.id },
+      { kind: 'belongsTo', from: 'grandchild', to: child.id },
+      { kind: 'tag', from: 'member', to: b.id },
+      { kind: 'inline', from: 'ref', to: b.id },
+    ] as const
+    const height = (root: boolean, links: boolean) => visibleRowHeight(b, 0, false, 0, 0, false, false, 0, root, links)
+    const baseline = height(true, false)
+    b.props = { ...b.props, _belongsTo: [parent.id, 'missing', other.id, parent.id], _tags: [other.id] }
+    const order = (_id: string, side: 'parents' | 'children') => side === 'parents'
+      ? ['missing', other.id, other.id] : [ordinary.id]
+    assert.deepEqual(subjectRelationsOf(b, find, incoming, order), {
+      parents: [other.id, parent.id], children: [ordinary.id, child.id],
+    })
+    assert.equal(height(true, true), baseline + PROP_LINE_H)
+    assert.equal(height(false, true), height(false, false))
+    b.props._belongsTo = ['missing']
+    assert.equal(subjectRelationsOf(b, find, []), null)
+    assert.deepEqual(subjectRelationsOf(b, find, incoming), { parents: [], children: [child.id, ordinary.id] })
+    const rank = (id: string) => [id === ordinary.id ? 1 : 2]
+    assert.deepEqual(subjectRelationsOf(b, find, [...incoming].reverse(), undefined, rank)?.children, [ordinary.id, child.id])
+    assert.deepEqual(subjectRelationsOf(b, find, incoming, () => [child.id], rank)?.children, [child.id, ordinary.id])
+    assert.deepEqual(subjectRelationsOf(b, find, [], undefined, rank, () => true)?.parents, ['missing'])
+    b.props._display = 'text'
+    assert.equal(height(true, true), LINE_H)
+  }
+  const plain = mkBlock('普通块')
+  plain.props = { _aliases: ['别名'], _belongsTo: [parent.id] }
+  assert.equal(subjectRelationsOf(plain, find, []), null)
+  plain.props = { ...plain.props, _date: '2026-04-01', _lists: ['page'] }
+  assert.equal(subjectRelationsOf(plain, find, []), null)
+})
+
 test('DOM 契约：大标题/按钮收进标题行、标签槽挂入标题行、冗余正文行可被光标叫出', () => {
   const blockDom = read('src/view/editor/block-dom.ts')
   const renderOps = read('src/view/editor/render-ops.ts')
@@ -113,7 +158,7 @@ test('DOM 契约：大标题/按钮收进标题行、标签槽挂入标题行、
   assert.match(
     blockDom,
     /if \(subjectRootRow\) \{\s*\n\s*const acts = document\.createElement\('span'\)\s*\n\s*acts\.className = 'blk-alias-acts'\s*\n\s*acts\.append\(config, props\)\s*\n\s*head\.appendChild\(acts\)/,
-    '根行把配置/属性按钮收进 .blk-alias-acts 并挂进 head（悬停显形）',
+    '根行把配置/属性按钮收进 .blk-alias-acts 并挂进 head',
   )
   assert.match(
     blockDom,
@@ -160,7 +205,7 @@ test('CSS 契约：大标题字号/换行、标签与徽章同排右侧、隐藏
     '大标题：大号、600、紧行高、固定行高（虚拟化估高可控）',
   )
   assert.match(section, /\.blk-alias-name\s*\{[^}]*flex:\s*0 1 auto;[^}]*font-size:\s*inherit;/, '标题名继承大标题字号并在窄屏可收缩省略')
-  assert.match(section, /\.blk-alias-acts\s*\{[^}]*opacity:\s*0;/, '根行别名动作按钮默认隐去')
+  assert.match(section, /\.blk-alias-acts\s*\{[^}]*display:\s*inline-flex;[^}]*flex:\s*0 0 auto;/, '配置和属性按钮始终占位，窄屏不压缩')
   assert.doesNotMatch(
     section,
     /\.blk-alias-acts\s*\{[^}]*margin-inline-start:\s*auto/,
@@ -171,7 +216,8 @@ test('CSS 契约：大标题字号/换行、标签与徽章同排右侧、隐藏
     /\] > \.blk-alias > \.blk-alias-acts\s*\{/,
     '不再有单独把动作组推离标题名的覆盖规则',
   )
-  assert.match(section, /\.blk-alias:hover \.blk-alias-acts,\s*\n\.blk\[data-subject-root='1'\]\[data-alias='1'\] \.blk-alias:focus-within \.blk-alias-acts\s*\{[^}]*opacity:\s*1;/, '悬停/键盘焦点显形')
+  assert.doesNotMatch(section, /\.blk-alias-acts\s*\{[^}]*(?:opacity|visibility):|\.blk-alias:(?:hover|focus-within) \.blk-alias-acts/, '配置和属性常显，不依赖悬停或聚焦')
+  assert.match(section, /\.blk-alias-acts > \.blk-alias-btn\s*\{[^}]*opacity:\s*1;/, '标题按钮保持完整对比度')
   assert.match(
     section,
     /\.blk\[data-subject-root='1'\]\[data-alias='1'\] > \.blk-alias > \.blk-tags\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*none;/,

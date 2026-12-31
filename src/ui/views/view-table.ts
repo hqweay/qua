@@ -46,11 +46,13 @@ import { choiceCells, ChoiceLookupIndex, type ChoiceLookup, type FieldRow } from
 import { gridTextOf } from '../../core/markdown/grid.ts'
 import { t } from '../../core/infra/msg.ts'
 import { sameValue } from '../../core/infra/same-value.ts'
-import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
+import { makeTaggedChip, withTagActions, type TagActionControls } from '../../view/editor/field-affordance.ts'
 import { bindCellBrowseKeys, bindCellKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { buildMarker } from '../../view/editor/marker.ts'
+import { createIcon } from '../../view/icons.ts'
 import { clipboardAssetFiles } from '../../view/clipboard-files.ts'
 import { makeCellEditor, pasteAssetFiles, syncAssetCell } from '../block-ui/properties.ts'
+import type { AssetActivateDeps } from '../block-ui/asset-value.ts'
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 import { onAssetsChange } from '../../view/asset-views.ts'
 import { trackPointerResize } from './pointer-resize.ts'
@@ -97,6 +99,7 @@ export interface TableNamePrompt {
   onSubmit: (name: string) => void
 }
 export interface ViewTableDeps {
+  tagActions?: TagActionControls
   store: BlockStore
   /** 容器块（活引用）：行是它的直接子块（查询源则由装配层给命中） */
   host: () => Block
@@ -160,8 +163,7 @@ export interface ViewTableDeps {
   ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
   /** `asset` 值的来源弹窗（上传/链接；省略 ⇒ 退回直接选文件） */
   openAssetSource?: (o: AssetSourceRequest) => void
-  /** 值里的资产点一下：图→lightbox／外链→浏览器／其余→一句详情 */
-  activateAsset?: (ref: string, label: string) => void
+  assetActivation?: AssetActivateDeps
   /** 移除资产前的确认框（省略 ⇒ 直接移除） */
   confirm?: (o: ConfirmRequest) => void
   /** 单值格收到多张图时的提示（省略 ⇒ 静默取第一张） */
@@ -246,6 +248,8 @@ export class ViewTable {
    * 直到下一次因别的原因整表重排（与主屏图片块的症状相同，只是慢一步显形）。
    */
   private readonly offAssets: () => void
+  /** 虚拟窗口按滚动盒当前几何取样；隐藏/重显与槽宽高变化未必伴随 scroll。 */
+  private readonly viewportResize: ResizeObserver
   /**
    * 一格里要用的查找（**一次算好，不逐格扫库**）。
    *
@@ -266,6 +270,8 @@ export class ViewTable {
     this.scroll = document.createElement('div')
     this.scroll.className = 'tv-scroll'
     this.scroll.addEventListener('scroll', this.onScroll, { passive: true })
+    this.viewportResize = new ResizeObserver(() => this.windowIfNeeded())
+    this.viewportResize.observe(this.scroll)
     this.head = document.createElement('div')
     this.head.className = 'tv-head'
     this.body = document.createElement('div')
@@ -313,6 +319,7 @@ export class ViewTable {
     this.offAssets()
     this.foot.remove()
     this.scroll.removeEventListener('scroll', this.onScroll)
+    this.viewportResize.disconnect()
     this.root.remove()
   }
 
@@ -440,7 +447,7 @@ export class ViewTable {
     const add = document.createElement('button')
     add.type = 'button'
     add.className = 'tv-add-row'
-    add.textContent = `＋ ${t('ui.view.newRow')}`
+    add.append(createIcon('plus', 'sm'), t('ui.view.newRow'))
     add.dataset.tip = t('ui.view.newRowTitle')
     add.addEventListener('click', () => this.addRow())
     this.foot.appendChild(add)
@@ -557,6 +564,27 @@ export class ViewTable {
     const sameSeq =
       sorted.length === this.rows.length && sorted.every((r, i) => r.block.id === this.rows[i]!.block.id)
     if (!sameSeq) {
+      const oldLength = this.rows.length
+      const isPrefixAppend =
+        !this.virtual &&
+        oldLength > 0 &&
+        this.sortSignature(view) === this.sortSig &&
+        sorted.length > oldLength &&
+        sorted.length < VIRTUAL_FROM &&
+        this.rendered.size === oldLength &&
+        this.rows.every((row, i) => row.block.id === sorted[i]?.block.id)
+      if (isPrefixAppend) {
+        // 分页只在尾部添命中时保留旧行节点；仍修补旧行，接住同批普通值更新。
+        this.rows = sorted
+        this.applyShape()
+        this.patchAll()
+        for (const row of sorted.slice(oldLength)) this.body.appendChild(this.makeRow(row))
+        this.shape = this.shapeOf()
+        this.renderFoot()
+        this.applyDragLock()
+        this.syncSelection()
+        return
+      }
       this.render()
       return
     }
@@ -619,9 +647,9 @@ export class ViewTable {
     // 300 行以上才让浏览器跳过屏幕外的行；窗口化那档不用它（DOM 里根本没有屏外的行）
     this.root.dataset.cv = !this.virtual && this.rows.length >= 300 ? '1' : '0'
     this.root.style.setProperty('--tv-row-h', CSS.px(this.rowH).toString())
-    this.root.style.setProperty('--tv-gutter-w', CSS.px(36).toString())
-    const widths = this.cols.map((c) => CSS.px(c.width))
-    this.root.style.setProperty('--qv-cols', widths.join(' ') || CSS.px(240).toString())
+    const [title, ...props] = this.cols.map((c) => CSS.px(c.width).toString())
+    this.root.style.setProperty('--tv-title-w', title ?? CSS.px(defaultWidthOf(TITLE_COLUMN)).toString())
+    this.root.style.setProperty('--qv-cols', ['var(--tv-title-w)', ...props].join(' '))
   }
 
   private sortSignature(view: ViewConfig): string {
@@ -704,30 +732,24 @@ export class ViewTable {
     this.propLabels = propDisplayLabels(this.deps.store.blocks)
     const cell = (cls: string): HTMLElement => {
       const el = document.createElement('div')
-      el.className = `tv-cell ui-ellipsis ${cls}`
+      el.className = `tv-cell ${cls}`
       return el
     }
     const gutter = cell('tv-gutter')
     this.head.appendChild(gutter)
-    const sort = this.deps.view().sort ?? []
     for (const col of this.cols) {
       const title = col.key === TITLE_COLUMN
       const el = cell(`tv-h ${title ? 'tv-title' : 'tv-prop'}`)
       el.dataset.col = col.key
-      const label = this.labelOf(col.key)
-      el.textContent = label
+      const label = document.createElement('span')
+      label.className = 'ui-ellipsis'
+      label.textContent = this.labelOf(col.key)
+      el.appendChild(label)
+      el.dataset.tip = label.textContent
       if (isSortableColumn(col.key)) {
         el.dataset.sortable = '1'
-        el.dataset.tip = t('ui.view.sortHint')
+        el.dataset.tip += ' · ' + t('ui.view.sortHint')
         el.addEventListener('click', () => this.toggleSort(col.key))
-      }
-      const dir = sort.find((s) => s.by === col.key)?.dir
-      if (dir) {
-        el.dataset.sort = dir
-        const mark = document.createElement('span')
-        mark.className = 'tv-sort'
-        mark.textContent = dir === 'desc' ? '↓' : '↑'
-        el.appendChild(mark)
       }
       if (!title && this.deps.renameColumn && this.deps.promptName && this.deps.defs().some((d) => d.id === col.key)) {
         el.appendChild(this.renameHandle(col))
@@ -739,6 +761,7 @@ export class ViewTable {
     if (this.deps.createColumn && this.deps.promptName) actions.appendChild(this.addColumnButton())
     this.head.appendChild(actions)
     this.sortSig = this.sortSignature(this.deps.view())
+    this.paintHeadState()
   }
 
   /** 全选/连选的作用域：分组表用完整记录序；平表用当前显示序（排序后的 `this.rows`） */
@@ -767,10 +790,9 @@ export class ViewTable {
       el.querySelector('.tv-sort')?.remove()
       if (!dir) continue
       el.dataset.sort = dir
-      const mark = document.createElement('span')
-      mark.className = 'tv-sort'
-      mark.textContent = dir === 'desc' ? '↓' : '↑'
-      el.appendChild(mark)
+      const mark = createIcon(dir === 'desc' ? 'arrow-down' : 'arrow-up', 'sm')
+      mark.classList.add('tv-sort')
+      el.firstElementChild?.after(mark)
     }
     this.applyDragLock()
   }
@@ -803,6 +825,7 @@ export class ViewTable {
   private resizeHandle(col: TableCol): HTMLElement {
     const handle = document.createElement('span')
     handle.className = 'tv-resize'
+    handle.addEventListener('click', (e) => e.stopPropagation())
     handle.addEventListener('pointerdown', (e) => {
       if (this.cancelResize) return
       e.preventDefault()
@@ -825,7 +848,7 @@ export class ViewTable {
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = 'tv-rename'
-    btn.textContent = '✎'
+    btn.appendChild(createIcon('pencil', 'sm'))
     btn.dataset.tip = t('ui.view.table.renameField')
     btn.setAttribute('aria-label', t('ui.view.table.renameField'))
     btn.addEventListener('click', (e) => {
@@ -850,7 +873,7 @@ export class ViewTable {
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = 'tv-add-col'
-    btn.textContent = '＋'
+    btn.appendChild(createIcon('plus', 'sm'))
     btn.dataset.tip = t('ui.view.table.addField')
     btn.setAttribute('aria-label', t('ui.view.table.addField'))
     btn.addEventListener('click', (e) => {
@@ -1038,7 +1061,8 @@ export class ViewTable {
     del.type = 'button'
     del.className = 'tv-del edit-secondary'
     del.dataset.tip = t('ui.view.deleteRow')
-    del.textContent = '×'
+    del.setAttribute('aria-label', del.dataset.tip)
+    del.appendChild(createIcon('x', 'sm'))
     del.addEventListener('click', (e) => {
       e.preventDefault()
       // 先结束正在进行的标题编辑，否则那条「改动时刻」的边界会落在一个已经看不见的块上
@@ -1074,9 +1098,9 @@ export class ViewTable {
     if (key === TAGS_COLUMN) {
       const box = document.createElement('div')
       box.className = 'tv-tags'
-      for (const tag of r.tags) {
-        box.appendChild(makeTaggedChip(r.block.id, tag, displayNameOf(tag)))
-      }
+      if (this.deps.tagActions?.menu) box.dataset.tagHost = r.block.id
+      const chips = r.tags.map((tag) => makeTaggedChip(r.block.id, tag, displayNameOf(tag)))
+      box.append(...withTagActions(r.block, chips, this.deps.tagActions))
       if (r.tags.length === 0) box.dataset.empty = '1'
       return box
     }
@@ -1140,7 +1164,7 @@ export class ViewTable {
       pickAsset: this.deps.pickAsset,
       ingestAssetFiles: this.deps.ingestAssetFiles,
       openAssetSource: this.deps.openAssetSource,
-      activateAsset: this.deps.activateAsset,
+      assetActivation: this.deps.assetActivation,
       confirm: this.deps.confirm,
       toast: this.deps.toast,
       refLabel: this.deps.refLabel,

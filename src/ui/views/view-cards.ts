@@ -1,22 +1,10 @@
-/**
- * **卡片**：一批记录、一张卡；容器由**分组键**决定——不分组＝网格（画廊），分组＝列（看板）。
- *
- * 三条判据：
- *   · **卡片的身体就是这一块**：行（含身体）＋ 子块行 ＋ 块下属性行，全部由 `renderBlockRows`
- *     用正文那一份行渲染器画。读态与编辑态**同一份行**；聚焦时交给那一台子树编辑器
- *     （`SurfaceEditor.editSubtree`）——卡片不是第二个编辑器，是同一台编辑器的落点。
- *   · **拖卡＝写属性，不是 re-parent**。列布局画的是一批记录（命中／子块），它们的父子关系
- *     与这一列无关；把卡拖到另一列只该改「这一格的值」。改结构的入口只有一个（大纲里的缩进）。
- *   · **空列与「未设置」都在**。空列让「把这个状态的东西挪走」有落点；
- *     「未设置」那一列让「还没填」的东西看得见 —— 藏起来等于告诉用户「这些不存在」。
- *
- * ⚠️ 布局是从 `groupBy` 派生的（`cardLayoutOf`），不另存一格：存了就会允许
- *    「分组了但排成网格」这种没有消费者的组合，也会让「下拉选了分组、屏幕没变成列」再度发生。
- */
+/** 分组决定卡片摆放。单值组拖卡写属性，结构组拖卡换父，多值与派生组只展示归属。 */
 import {
   assetRefKindOf,
+  assetRefsOf,
   belowFieldsFor,
   blockRefsAsset,
+  cardCoverRatioOf,
   cardLayoutOf,
   clickModsOf,
   constrainBelowFields,
@@ -40,11 +28,14 @@ import {
   blockLabel,
   blockSummary,
   isDerivedGroupKey,
+  isMultiValueKey,
+  readFormula,
+  readRollup,
+  isDocTreeTarget,
   openActionOf,
   sortRecords,
   type BelowFields,
   type Block,
-  type CardsGalleryConfig,
   type FindBlock,
   type BlockStore,
   type DeriveStamp,
@@ -59,20 +50,24 @@ import {
   type ViewRecord,
 } from '../../core/index.ts'
 import type { RowFoldSnapshot, SurfaceEditor } from '../block-ui/surface-editor.ts'
+import { previewAssetImage } from '../block-ui/asset-value.ts'
 import { renderBlockRows } from '../block-ui/block-rows.ts'
 import { onPropsLineModeChange } from '../block-ui/props-line.ts'
 import { renderFieldValue } from '../block-ui/field-value.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
+import type { TagActionControls } from '../../view/editor/field-affordance.ts'
 import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
 import { bindDropTarget, clearDragBlock, dropZone, isRefDrag, setDragBlock, zoneHint } from '../../view/dnd.ts'
 import { assetViewUsable } from '../../core/infra/assets.ts'
 import { assetRefView, markAssetMissing, onAssetsChange } from '../../view/asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
-import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, GROUP_UNSET, type BucketizeOptions, type GroupBucket } from './grouping.ts'
+import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, GROUP_UNSET, type GroupBucket } from './grouping.ts'
 import { viewNote } from './view-note.ts'
+import { mountCardMasonry } from './card-masonry.ts'
 import { flip } from '../motion.ts'
 
 export interface ViewCardsDeps {
+  tagActions?: TagActionControls
   /**
    * **一台按需的就地编辑器**（与表格标题格同一台）：点卡片里任意一行才建，
    * 装进**这一张卡里**（不是浮层）——子树的那一棵也归它（`editSubtree`）。
@@ -96,7 +91,7 @@ export interface ViewCardsDeps {
   view: () => ViewConfig | null
   /** 这一列可选的值（`select` 的选项块 id → 名字；没有选项的属性给空表＝按现出现的值分组） */
   choices: (propId: string) => readonly { id: string; label: string }[]
-  /** 字段基数解析：多值字段不做列分组（拖卡写值没有唯一动作） */
+  /** 多值字段可分组，拖卡写值没有唯一动作 */
   cardinalityOf?: (propId: string) => 'one' | 'many'
   /** 写一格属性（拖卡落点） */
   setValue: (blockId: string, propId: string, value: unknown) => void
@@ -168,6 +163,7 @@ export interface ViewCardsDeps {
 
 /** 「未设置」这一列的内部键与分桶口径都住在 `grouping.ts`（表格的分组共用） */
 const UNSET = GROUP_UNSET
+type ValueGroup = GroupBucket & { label: string }
 
 /**
  * 把已经在文档里的节点挪到末尾，不经过「摘下来」那一步。
@@ -188,8 +184,8 @@ export class ViewCards {
   private dragging = ''
   /** 读态正在拖的那一行（块标起拖；`null` ＝ 没有） */
   private draggingRow: HTMLElement | null = null
-  /** 本次 render 的键是不是多值（决定拖拽面：多值键禁拖，写路径只有单值有唯一动作） */
-  private multi = false
+  // 追加页只能复用已经同步到当前库修订的卡，未处理的旧块改动仍须重画。
+  private gridRevision = -1
   /** 这一批记录各自的块下属性行（一次算一批，逐卡只查表） */
   private below: Map<string, BelowFields> = new Map()
   /** 属性定义顺序中的第一张图片；只缓存当前记录块的派生读数。 */
@@ -212,6 +208,7 @@ export class ViewCards {
   private readonly offAsset: () => void
   /** 「属性行怎么排」变了：投影面不是编辑器，靠这一条重画受影响的卡 */
   private readonly offMode: () => void
+  private offMasonry?: () => void
   /**
    * **每张卡「只收身体」的那张表**（`Doc.bodyFolded` 的快照）：读态与编辑态是同一张卡
    * 的两个面，编辑里折起的图片身体退出后读态也要按它画。键＝卡的根块 id。
@@ -240,7 +237,7 @@ export class ViewCards {
       }
       // 正在写的那张不动（岛里的那一行随下一次收尾重画）；其余按新档重画这一张
       if (this.deps.cell.editingId === blockId) return
-      if (this.root.querySelector(`.vcard[data-block-id="${blockId}"]`)) this.repaintCard(blockId)
+      if (this.cardNodes(blockId).length) this.repaintCard(blockId)
     })
     this.offAsset = onAssetsChange((hashes) => {
       const ids = this.cardRecords()
@@ -251,6 +248,8 @@ export class ViewCards {
   }
 
   dispose(): void {
+    this.offMasonry?.()
+    for (const el of this.cardNodes()) this.discardCardBodies(el)
     this.offAsset()
     this.offMode()
   }
@@ -261,27 +260,22 @@ export class ViewCards {
       : this.deps.records()
   }
 
-  /** 一次整片画的形状签名：卡面（preset/封面）＋ 布局 ＋ 每张卡在哪一列（**不含显示排序**） */
-  private shapeOf(view: ViewConfig | null): string {
-    return `${this.faceKeyOf(view, true)}|${this.skeletonOf(view)}`
+  // 嵌套的查询也可能在画卡片，外层的选择、回收、重画只认本层直接成员。
+  private cardNodes(id?: string): NodeListOf<HTMLElement> {
+    const card = id === undefined ? '.vcard[data-block-id]' : `.vcard[data-block-id="${id}"]`
+    return this.root.querySelectorAll<HTMLElement>(`:scope > ${card}, :scope > .vcol > .vcol-cards > ${card}`)
   }
 
-  /** 骨架签名：布局 ＋ 每张卡在哪一列（不含卡面，也不含次序——换个次序不该拆卡）。卡面只有白名单变时，骨架不变 ⇒ 走就地补丁不拆卡 */
-  private skeletonOf(view: ViewConfig | null): string {
+  private skeletonOf(view: ViewConfig | null, groups: ValueGroup[], records?: readonly ViewRecord[]): string {
     const layout = cardLayoutOf(view)
-    const key = view?.groupBy ?? ''
-    if (groupsByStructure(view)) return `structure|${this.structureShapeOf()}`
-    const empty = this.deps.records().length === 0 ? this.deps.empty?.() : undefined
+    if (groupsByStructure(view)) return `${layout}|structure|${this.structureShapeOf()}`
+    records ??= this.deps.records()
+    const empty = records.length === 0 ? this.deps.empty?.() : undefined
     const emptySig = empty ? `|empty:${empty.text}|${empty.hint ?? ''}` : ''
-    if (layout !== 'columns' || key === '') {
-      return `${layout}|${this.deps.records().map((r) => r.block.id).sort().join(',')}${emptySig}`
-    }
-    const o = this.bucketOpts(view)
-    const { buckets } = bucketize(this.deps.records(), key, o)
-    return `${layout}|${key}${emptySig}|` + buckets
-      .map((b) => `${b.id}:${b.records.map((r) => r.block.id).sort().join(',')}`)
-      .sort()
-      .join('|')
+    if (layout === 'grid') return `grid|${records.map((r) => r.block.id).sort().join(',')}${emptySig}`
+    // 同一块可出现在多个组，签名逐组保留成员，排序变动仍复用组内节点。
+    return JSON.stringify([layout, view?.groupBy, this.cardOpts(view).draggable, emptySig,
+      groups.map((b) => [b.id, b.label, b.records.map((r) => r.block.id).sort()])])
   }
 
   /**
@@ -297,9 +291,9 @@ export class ViewCards {
     const cols = view?.cards?.columns ?? 'auto'
     const g = view?.cards?.gallery
     if (!this.isGallery(view)) {
-      return `block:${view?.cards?.size ?? 'm'}:${cols}:${view?.cards?.showEmpty === true}:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${g?.coverRatio ?? '16:9'}:${display}`
+      return `block:${view?.cards?.size ?? 'm'}:${cols}:${view?.cards?.showEmpty === true}:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${cardCoverRatioOf(view)}:${display}`
     }
-    return `gallery:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${g?.coverRatio ?? '16:9'}:${g?.title === false ? 'notitle' : 'title'}:${cols}:${display}`
+    return `gallery:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${cardCoverRatioOf(view)}:${g?.title === false ? 'notitle' : 'title'}:${cols}:${display}`
   }
 
   /** 这一张看法画的是画廊卡吗（缺省＝块卡） */
@@ -307,9 +301,13 @@ export class ViewCards {
     return view?.kind === 'cards' && view.cards?.preset === 'gallery'
   }
 
-  /** 画廊封面比例（缺省 16:9；由根上的 data 交给 CSS） */
-  private coverRatioOf(view: ViewConfig | null): string {
-    return view?.cards?.gallery?.coverRatio ?? '16:9'
+  /** 空快照是用户已展开。页面和标签显示正文时仍有该身份，不能按别名是否可见决定折叠。 */
+  private treeFoldOf(root: Block): FoldState {
+    const saved = this.treeFolds.get(root.id)
+    if (saved) return saved
+    return this.root.dataset.layout !== 'columns' && hasLiveChildren(root) && isDocTreeTarget(root)
+      ? { [root.id]: true }
+      : {}
   }
 
   /** 手动 sort 是主序；没有配置时才把有封面的记录稳定放前。 */
@@ -344,84 +342,104 @@ export class ViewCards {
    * 没变、观感却是一整片闪（图层与悬停态全失效）。一次配置写入常常触发两次
    * `render()`，第二遍顺序已对，搬一遍纯属自闪；先比序、相等直接返回。
    */
-  private reorderInPlace(view: ViewConfig | null): boolean {
-    const layout = cardLayoutOf(view)
-    if (layout !== 'columns') {
-      const ids = this.orderedRecords(this.deps.records(), view).map((r) => r.block.id)
-      const byId = new Map([...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]
-        .map((el) => [el.dataset.blockId ?? '', el]))
-      if (ids.length === 0 || ids.length !== byId.size || ids.some((id) => !byId.has(id))) return false
-      const domOrder = [...byId.keys()]
-      if (domOrder.every((id, i) => id === ids[i])) return true
-      for (const id of ids) moveToEnd(this.root, byId.get(id)!)
+  private reorderInPlace(view: ViewConfig | null, groups: ValueGroup[]): boolean {
+    const reorder = (list: HTMLElement, records: readonly ViewRecord[]): boolean => {
+      const ids = this.orderedRecords(records, view).map((r) => r.block.id)
+      const nodes = [...list.querySelectorAll<HTMLElement>(':scope > .vcard[data-block-id]')]
+      if (nodes.length !== ids.length) return false
+      if (nodes.every((el, i) => el.dataset.blockId === ids[i])) return true
+      const byId = new Map(nodes.map((el) => [el.dataset.blockId, el]))
+      if (ids.some((id) => !byId.has(id))) return false
+      for (const id of ids) moveToEnd(list, byId.get(id)!)
       return true
     }
-    const key = view?.groupBy ?? ''
-    const structure = groupsByStructure(view)
-    if (!structure && key === '') return false
-    const buckets = structure
-      ? this.deps.structureGroups().map((group) => ({ id: group.block.id, records: group.records }))
-      : bucketize(this.deps.records(), key, this.bucketOpts(view)).buckets
-    if (buckets.length === 0) return false
-    const cols = [...this.root.querySelectorAll<HTMLElement>('.vcol')]
-    const byValue = new Map(cols.map((col) => [
-      col.dataset.groupBlockId ?? (col.dataset.unset === '1' ? UNSET : (col.dataset.value ?? '')),
-      col,
-    ]))
-    const allIds = new Set(buckets.flatMap((b) => b.records.map((r) => r.block.id)))
-    const existing = [...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]
-    if (existing.length !== allIds.size || existing.some((el) => !allIds.has(el.dataset.blockId ?? ''))) return false
-    const byId = new Map(existing.map((el) => [el.dataset.blockId ?? '', el]))
-    // 先把每列的目标序与现序对齐收集：全列同序 ⇒ 一根手指都不动（见头注）
-    const plans: { list: HTMLElement; ids: string[]; same: boolean }[] = []
-    for (const b of buckets) {
-      const col = byValue.get(b.id)
-      if (!col) return false
-      const list = col.querySelector<HTMLElement>('.vcol-cards')
-      if (!list) return false
-      const ids = this.orderedRecords(b.records, view).map((r) => r.block.id)
-      const domIds = [...list.querySelectorAll<HTMLElement>(':scope > .vcard[data-block-id]')].map(
-        (el) => el.dataset.blockId ?? '',
-      )
-      plans.push({ list, ids, same: domIds.length === ids.length && domIds.every((id, i) => id === ids[i]) })
+    if (cardLayoutOf(view) === 'grid') return reorder(this.root, this.deps.records())
+    const buckets = groupsByStructure(view) ? this.deps.structureGroups() : groups
+    const lists = this.root.querySelectorAll<HTMLElement>(':scope > .vcol > .vcol-cards')
+    // 骨架签名已校验组序；相同 blockId 在别组是另一张卡，不能用全局 id 表搬。
+    return buckets.length === lists.length && buckets.every((b, i) => reorder(lists[i]!, b.records))
+  }
+
+  private appendGrid(view: ViewConfig | null): boolean {
+    if (this.root.dataset.layout !== 'grid' || cardLayoutOf(view) !== 'grid' ||
+        this.gridRevision !== this.deps.store.revision || this.shapeSig !== `${this.faceKeyOf(view, true)}|${this.skeletonSig}`) return false
+    const records = this.deps.records()
+    if (records.length <= this.root.childElementCount) return false
+    const nodes = [...this.root.children] as HTMLElement[]
+    if (!nodes.length || nodes.some((el) => !el.classList.contains('vcard'))) return false
+    const old = new Set(nodes.map((el) => el.dataset.blockId))
+    const added = records.filter((r) => !old.has(r.block.id))
+    if (added.length + old.size !== records.length) return false
+    this.refreshRowFields(added.map((r) => r.block), records)
+    const sorted = this.orderedRecords(records, view)
+    const kept = sorted.filter((r) => old.has(r.block.id))
+    if (kept.length !== nodes.length || kept.some((r, i) => r.block.id !== nodes[i]!.dataset.blockId)) return false
+    // 追加页中的有图记录可能排在旧卡之前。只插新卡，编辑中的岛与原生选区都留在原处。
+    const opts = this.cardOpts(view)
+    let i = 0
+    for (const r of sorted) {
+      if (old.has(r.block.id)) i++
+      else this.root.insertBefore(this.card(r, opts), nodes[i] ?? null)
     }
-    if (plans.every((p) => p.same)) return true
-    for (const p of plans) {
-      if (p.same) continue
-      for (const id of p.ids) {
-        const el = byId.get(id)
-        if (el) moveToEnd(p.list, el)
-      }
-    }
+    this.syncMasonry(view)
+    this.skeletonSig = this.skeletonOf(view, [], records)
+    this.shapeSig = `${this.faceKeyOf(view, true)}|${this.skeletonSig}`
     return true
   }
 
+  private syncMasonry(view: ViewConfig | null): void {
+    const layout = cardLayoutOf(view)
+    const enabled = layout !== 'columns' && view?.cards?.masonry === true
+    if (enabled === !!this.offMasonry) return
+    if (!enabled) {
+      this.offMasonry?.()
+      this.offMasonry = undefined
+      return
+    }
+    if (layout === 'grid') {
+      this.offMasonry = mountCardMasonry(this.root)
+      return
+    }
+    // 单列、至多一排或两张以内都不会出现可填的空隙。
+    const columns = view?.cards?.columns
+    const grids = this.root.querySelectorAll<HTMLElement>(':scope > .vcol > .vcol-cards')
+    const off = [...grids].filter((list) => columns !== 1 && list.childElementCount > (columns ?? 2)).map(mountCardMasonry)
+    this.offMasonry = () => { for (const stop of off) stop() }
+  }
+
   render(): void {
+    if (this.appendGrid(this.deps.view())) return
     // 整片重画会把正在编辑的那张卡的 DOM 换掉：先把这次编辑收尾
     this.deps.cell.commit()
     const view = this.deps.view()
     const layout = cardLayoutOf(view)
     this.root.dataset.layout = layout
+    this.root.dataset.size = view?.cards?.size ?? 'm'
     this.root.dataset.preset = this.isGallery(view) ? 'gallery' : 'block'
-    this.root.dataset.coverRatio = this.coverRatioOf(view)
+    this.root.dataset.coverRatio = cardCoverRatioOf(view)
     const columns = view?.cards?.columns
     if (columns !== undefined) this.root.dataset.columns = String(columns)
     else delete this.root.dataset.columns
-    const shape = this.shapeOf(view)
+    const groups = this.valueGroups(view)
+    const skeleton = this.skeletonOf(view, groups)
+    const shape = `${this.faceKeyOf(view, true)}|${skeleton}`
     // 形状没变（只有显示排序变了）⇒ 就地搬节点成新序，不拆卡
-    if (shape === this.shapeSig && this.reorderInPlace(view)) return
+    if (shape === this.shapeSig && this.reorderInPlace(view, groups)) {
+      this.syncMasonry(view)
+      return
+    }
     /**
      * **骨架没变、只有显示白名单变了** ⇒ 就地补每张卡的属性区，不拆卡。
      * 整片拆建时卡节点全换、封面重载、身体壳重开——同一批卡、只改了「显哪几栏」，
      * 肉眼就是整表闪一下。补丁只动 `.vcard-props`（画廊）／每行 `.blk-props-line`
      * （块卡），卡节点与身体原封不动。补不齐（有卡找不到）才退回整片重画。
      */
-    const skeleton = this.skeletonOf(view)
     const faceNoDisplay = this.faceKeyOf(view, false)
     if (this.shapeSig !== '' && skeleton === this.skeletonSig && faceNoDisplay === this.faceKeyNoDisplaySig) {
       this.shapeSig = shape
       this.refreshRowFields(this.cardRecords().map((r) => r.block))
       if (this.patchPropsInPlace(view)) {
+        this.syncMasonry(view)
         this.syncSelection()
         return
       }
@@ -432,10 +450,15 @@ export class ViewCards {
     this.refreshRowFields(this.cardRecords().map((r) => r.block))
     // 旧卡的身体先回收（缓存「延后一拍」真拆）：新画的卡重新 open 同一块的身体
     // 会取消拆卸——查询体/代码壳的冻结与滚动因此跨整片重画活下来
-    for (const el of [...this.root.querySelectorAll<HTMLElement>('.vcard')]) this.discardCardBodies(el)
+    this.offMasonry?.()
+    this.offMasonry = undefined
+    for (const el of this.cardNodes()) this.discardCardBodies(el)
     this.root.replaceChildren()
-    if (layout === 'columns') this.renderColumns(view)
-    else this.renderGrid(view)
+    if (layout === 'grid') {
+      this.renderGrid(view)
+      this.gridRevision = this.deps.store.revision
+    } else this.renderColumns(view, groups)
+    this.syncMasonry(view)
     this.syncSelection()
   }
 
@@ -466,7 +489,8 @@ export class ViewCards {
      * 形状签名已含布局＋每张卡 id＋分桶，与表格的 sameSeq 同一条判据；
      * 内容变化不动签名，仍走下面的按 id 修补（不摘正在编辑那张卡的锚点）。
      */
-    if (this.shapeOf(view) !== this.shapeSig) {
+    const groups = this.valueGroups(view)
+    if (`${this.faceKeyOf(view, true)}|${this.skeletonOf(view, groups)}` !== this.shapeSig) {
       this.render()
       return
     }
@@ -474,14 +498,14 @@ export class ViewCards {
       this.render()
       return
     }
-    const wanted = new Set(ids)
+    const wanted = new Set<string>()
+    const recordIds = new Set(this.cardRecords().map((r) => r.block.id))
     /**
      * **子块的改动也要修到它的卡**：卡画的是记录的整棵子树，别处改了子块
      * （另一扇窗、命令层），按裸 id 修补只会命中「记录自己」⇒ 卡停在旧答案。
      * 改动 id 沿 parentOf 走到这一屏的某张卡为止，把它记成待修。
      */
     {
-      const recordIds = new Set(this.cardRecords().map((r) => r.block.id))
       const parentOf = this.deps.store.index.parentOf
       for (const id of ids) {
         let cur = id
@@ -506,6 +530,15 @@ export class ViewCards {
      * 嵌套身体的同名行也不该在外层卡上再修一次。
      */
     if (structural) {
+      // 已折的旧父没有子行 DOM，搬走最后一个孩子时只剩父行上的旧折叠钮可供比对。
+      for (const row of this.root.querySelectorAll<HTMLElement>(
+        '.vcard > .vcard-body > .block-rows > .blk[data-has-children="1"][data-collapsed="1"]',
+      )) {
+        const block = this.deps.store.find(row.dataset.blockId ?? '')
+        if (block && hasLiveChildren(block)) continue
+        const rootId = row.closest<HTMLElement>('.vcard')?.dataset.blockId
+        if (rootId) wanted.add(rootId)
+      }
       for (const id of ids) {
         for (const row of this.root.querySelectorAll<HTMLElement>(
           `.vcard > .vcard-body > .block-rows .blk[data-block-id="${id}"]`,
@@ -515,41 +548,16 @@ export class ViewCards {
         }
       }
     }
-    /**
-     * 值分组：改的那块**换了桶**（拖卡写值、面板改值）⇒ 整片重画。
-     * 局部修补只会把卡**原地**换掉——列成员与计数不会跟着走，「值改了、
-     * 卡还留在旧列」就是这条缝。内容变化（高频路径）仍走下面的就地修补。
-     */
-    const key = view?.groupBy ?? ''
-    // 派生键没有列可换（上面已退回说明条）；别让「找不到列」被判成「换桶了」
-    if (cardLayoutOf(view) === 'columns' && key !== '' && !isDerivedGroupKey(key)) {
-      const o = this.bucketOpts(view)
-      const colOf = new Map<string, string>()
-      for (const b of bucketize(this.deps.records(), key, o).buckets) {
-        for (const r of b.records) colOf.set(r.block.id, b.id)
-      }
-      const moved = [...wanted].some((id) => {
-        // 正在打字的那张不判换列：它的桶要等编辑结束（afterEdit）再算
-        if (this.deps.cell.editingId === id) return false
-        const el = this.root.querySelector<HTMLElement>(`.vcard[data-block-id="${id}"]`)
-        if (!el) return false
-        const col = el.closest<HTMLElement>('.vcol')
-        const cur = col?.dataset.unset === '1' ? UNSET : (col?.dataset.value ?? '')
-        return (colOf.get(id) ?? UNSET) !== cur
-      })
-      if (moved) {
-        this.render()
-        return
-      }
-    }
+    if (wanted.size === 0) return
     this.refreshRowFields(ids.map((id) => this.deps.store.find(id)).filter((b): b is Block => b !== undefined))
     const byId = new Map(this.cardRecords().map((r) => [r.block.id, r]))
     let lost = false
-    for (const el of [...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]) {
+    const card = this.cardOpts(view)
+    for (const el of this.cardNodes()) {
       const id = el.dataset.blockId ?? ''
       if (!wanted.has(id)) continue
       // 正在打字的那张不动：它的值就是用户刚打进去的，重建会把焦点与 IME 串一起丢
-      if (this.deps.cell.editingId === id) continue
+      if (this.deps.cell.editingId === id && el.querySelector(':scope > .vcard-body[data-editing]')) continue
       const r = byId.get(id)
       if (!r) {
         lost = true
@@ -557,42 +565,48 @@ export class ViewCards {
       }
       // 旧卡的身体先回收再换：新卡重新 open 同一块的身体会取消拆卸（收养不重建）
       this.discardCardBodies(el)
-      el.replaceWith(this.card(r, this.cardOpts(view)))
+      el.replaceWith(this.card(r, card))
     }
-    if (lost) this.render()
-    else this.reorderInPlace(view)
+    if (lost || !this.reorderInPlace(view, groups)) this.render()
+    else if (cardLayoutOf(view) === 'grid') this.gridRevision = this.deps.store.revision
   }
 
   /**
-   * 一次就地编辑结束：**只重画那一张**（整片重排会丢滚动与 hover，也会把刚提交的卡换掉）。
+   * 一次就地编辑结束：**只重画那一块**（整片重排会丢滚动与 hover，也会把刚提交的卡换掉）。
    * 记录掉出结果集时退回整片重画（分桶与计数都得重算）。
    *
    * 两张折表都按岛交回的快照对齐：读态与编辑态是同一个视图，退出时哪怕全部展开
    * （快照里没有那一位）也要把旧状态清掉，否则「编辑里展开、读态还收着」。
    */
   afterEdit(blockId: string, fold?: RowFoldSnapshot): void {
-    if (fold?.folded !== undefined) this.treeFolds.set(blockId, fold.folded)
+    const root = this.deps.store.find(blockId)
+    if (fold?.folded || (root && hasLiveChildren(root))) this.treeFolds.set(blockId, fold?.folded ?? {})
     else this.treeFolds.delete(blockId)
     if (fold?.bodyFolded !== undefined) this.folds.set(blockId, fold.bodyFolded)
     else this.folds.delete(blockId)
-    this.refreshRowFields([this.deps.store.find(blockId)].filter((b): b is Block => b !== undefined))
+    this.refreshRowFields(root ? [root] : [])
     this.repaintCard(blockId)
   }
 
-  /** 只重画一张卡（折态/身体态变了）；卡已不在结果集 ⇒ 退回整片重画 */
+  /** 同块多组共享折态，编辑收尾必须重画所有副本，否则刚关岛的那张会留空。 */
   private repaintCard(blockId: string): void {
     const view = this.deps.view()
     const r = this.cardRecords().find((x) => x.block.id === blockId)
-    const el = this.root.querySelector<HTMLElement>(`.vcard[data-block-id="${blockId}"]`)
-    if (!r || !el) {
+    const cards = this.cardNodes(blockId)
+    const groups = this.valueGroups(view)
+    if (!r || !cards.length || (view?.groupBy && this.skeletonOf(view, groups) !== this.skeletonSig)) {
       this.render()
       return
     }
     // 旧卡的身体先回收再换：新卡重新 open 同一块的身体会取消拆卸（收养不重建）——
     // 这一笔与岛 teardown 同任务（onClose 同步触发），是「编辑→读」回程的时序缝
-    this.discardCardBodies(el)
-    el.replaceWith(this.card(r, this.cardOpts(view)))
-    if (!view?.sort?.length) this.reorderInPlace(view)
+    const opts = this.cardOpts(view)
+    for (const el of cards) {
+      this.discardCardBodies(el)
+      el.replaceWith(this.card(r, opts))
+    }
+    if (!this.reorderInPlace(view, groups)) this.render()
+    else if (cardLayoutOf(view) === 'grid') this.gridRevision = this.deps.store.revision
   }
 
   /**
@@ -603,31 +617,10 @@ export class ViewCards {
    */
   private patchPropsInPlace(view: ViewConfig | null): boolean {
     const byId = new Map(this.cardRecords().map((r) => [r.block.id, r]))
-    const cards = [...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]
+    const cards = [...this.cardNodes()]
     if (cards.length === 0 || cards.some((el) => !byId.has(el.dataset.blockId ?? ''))) return false
     if (this.isGallery(view)) {
-      for (const el of cards) {
-        const r = byId.get(el.dataset.blockId ?? '')!
-        const fresh = this.galleryPropsOf(r, view)
-        let summary = el.querySelector<HTMLElement>(':scope > .vcard-summary')
-        const old = summary?.querySelector<HTMLElement>(':scope > .vcard-props') ?? null
-        if (fresh.childElementCount > 0) {
-          // 摘要可能整格缺席（之前标题与属性都没有）⇒ 补挂一格，与首画同一副形状
-          if (!summary) {
-            summary = document.createElement('div')
-            summary.className = 'vcard-summary'
-            const corner = el.querySelector<HTMLElement>(':scope > .vcard-corner')
-            if (corner) el.insertBefore(summary, corner)
-            else el.appendChild(summary)
-          }
-          if (old) old.replaceWith(fresh)
-          else summary.appendChild(fresh)
-        } else {
-          old?.remove()
-          // 只剩空摘要 ⇒ 整格摘掉，与首画「没东西不占位」同一条不变量
-          if (summary && summary.childElementCount === 0) summary.remove()
-        }
-      }
+      for (const el of cards) this.patchGalleryProps(el, byId.get(el.dataset.blockId ?? '')!, view)
       return true
     }
     for (const el of cards) {
@@ -698,12 +691,14 @@ export class ViewCards {
 
   /** 落到「里面」：把目标从所有卡的折表里展开（否则搬进去的块被折着看不见） */
   private unfoldEverywhere(blockId: string): void {
+    if (!this.treeFolds.has(blockId) && this.cardRecords().some((r) => r.block.id === blockId)) {
+      this.treeFolds.set(blockId, {})
+    }
     for (const [cardId, fold] of [...this.treeFolds]) {
       if (fold[blockId] !== true) continue
       const next = { ...fold }
       delete next[blockId]
-      if (Object.keys(next).length > 0) this.treeFolds.set(cardId, next)
-      else this.treeFolds.delete(cardId)
+      this.treeFolds.set(cardId, next)
     }
     this.deps.onFoldChange?.()
   }
@@ -721,11 +716,9 @@ export class ViewCards {
   private toggleGroupFold(cardId: string, ancestorId: string): void {
     const root = this.deps.store.find(cardId)
     if (!root) return
-    const doc: Doc = { roots: [root], folded: { ...(this.treeFolds.get(cardId) ?? {}) } }
+    const doc: Doc = { roots: [root], folded: { ...this.treeFoldOf(root) } }
     if (toggleChildrenCollapsed(doc, ancestorId) === null) return
-    const folded = doc.folded ?? {}
-    if (Object.keys(folded).length > 0) this.treeFolds.set(cardId, { ...folded })
-    else this.treeFolds.delete(cardId)
+    this.treeFolds.set(cardId, { ...doc.folded })
     this.repaintCard(cardId)
     this.deps.onFoldChange?.()
   }
@@ -745,11 +738,12 @@ export class ViewCards {
    * 表按**卡根**存放，但键是任意一行（子块也能单独折）。
    */
   private toggleFold(cardId: string, blockId: string): void {
-    const next = { ...(this.treeFolds.get(cardId) ?? {}) }
+    const root = this.deps.store.find(cardId)
+    if (!root) return
+    const next = { ...this.treeFoldOf(root) }
     if (next[blockId] === true) delete next[blockId]
     else next[blockId] = true
-    if (Object.keys(next).length > 0) this.treeFolds.set(cardId, next)
-    else this.treeFolds.delete(cardId)
+    this.treeFolds.set(cardId, next)
     this.repaintCard(cardId)
     this.deps.onFoldChange?.()
   }
@@ -759,13 +753,13 @@ export class ViewCards {
    * 和 outline 的 `topFoldable` 同一条判据——没子块的卡收起来什么都不变。
    */
   canFold(): boolean {
-    return this.deps.records().some((r) => hasLiveChildren(r.block))
+    return this.cardRecords().some((r) => hasLiveChildren(r.block))
   }
 
   /** 根行还有展开着的吗（抬头按钮文案随它翻面；只看卡根，与大纲「只作用顶层行」同一条） */
   anyExpanded(): boolean {
-    return this.deps.records().some(
-      (r) => hasLiveChildren(r.block) && this.treeFolds.get(r.block.id)?.[r.block.id] !== true,
+    return this.cardRecords().some(
+      (r) => hasLiveChildren(r.block) && this.treeFoldOf(r.block)[r.block.id] !== true,
     )
   }
 
@@ -774,27 +768,27 @@ export class ViewCards {
    * 折态不进形状签名 ⇒ 清签名强制整片重画；否则同形状会走 `reorderInPlace` 早退。
    */
   toggleAll(): void {
-    const roots = [...new Set(this.deps.records().filter((r) => hasLiveChildren(r.block)).map((r) => r.block.id))]
+    const roots = [...new Set(this.cardRecords().filter((r) => hasLiveChildren(r.block)).map((r) => r.block.id))]
     if (roots.length === 0) return
     const collapse = this.anyExpanded()
     for (const id of roots) {
       const next = { ...(this.treeFolds.get(id) ?? {}) }
       if (collapse) next[id] = true
       else delete next[id]
-      if (Object.keys(next).length > 0) this.treeFolds.set(id, next)
-      else this.treeFolds.delete(id)
+      this.treeFolds.set(id, next)
     }
     this.shapeSig = ''
     this.render()
     this.deps.onFoldChange?.()
   }
 
-  /** 这一屏卡片的样子（脸／可拖）——两副面孔共用一份 */
+  /** 只有能写回唯一值或能换父的组才提供跨组拖拽与新建。 */
   private cardOpts(view: ViewConfig | null): { draggable: boolean } {
-    return {
-      // 只有列布局能拖：拖进某列＝写那格的值，网格里没有落点
-      draggable: cardLayoutOf(view) === 'columns' && !this.multi,
-    }
+    if (groupsByStructure(view)) return { draggable: true }
+    const key = view?.groupBy
+    if (!key || isDerivedGroupKey(key) || isMultiValueKey(key, this.deps.cardinalityOf)) return { draggable: false }
+    const def = this.deps.store.find(key)
+    return { draggable: !def || (!readFormula(def) && !readRollup(def)) }
   }
 
   /** 卡片与编辑器共用的行派生（一次算一批；失效凭据共用 `deriveStamp` 一份） */
@@ -815,11 +809,12 @@ export class ViewCards {
    * 参数是「这一批卡的根」；这里连同它们的子树一起算（读态也画子行）。
    * 逐卡现算会退化成「每张卡扫一遍定义/标签表」——批量只扫一次。
    */
-  private refreshRowFields(blocks: readonly Block[]): void {
+  private refreshRowFields(blocks: readonly Block[], records?: readonly ViewRecord[]): void {
     if (blocks.length === 0) return
     const scope = new Map<string, Block>()
-    const recordIds = new Set(this.cardRecords().map((r) => r.block.id))
-    if (this.isGallery()) {
+    const recordIds = new Set((records ?? this.cardRecords()).map((r) => r.block.id))
+    const gallery = this.isGallery()
+    if (gallery) {
       // 画廊卡只画记录自己那一块（没有行、没有子树）：属性行按记录现算
       for (const b of blocks) if (recordIds.has(b.id)) scope.set(b.id, b)
     } else {
@@ -834,14 +829,15 @@ export class ViewCards {
     }
     const whitelist = this.deps.view?.()?.displayProps
     const wanted = displayRowPropIds(whitelist)
-    const gutters = gutterFieldsFor(rows, this.deps.store.blocks, derive)
-    const below = belowFieldsFor(rows, this.deps.store.blocks, parentOf, this.deps.store.index.blocks, { wanted }, derive)
+    const below = belowFieldsFor(rows, this.deps.store.blocks, parentOf, this.deps.store.index.blocks, { wanted, includeGutter: gallery }, derive)
     // 重算到的行先清掉旧答案：字段被摘掉时不能留一枚旧图标/旧属性行
     for (const id of scope.keys()) {
       this.gutters.delete(id)
       this.below.delete(id)
     }
-    for (const [id, fields] of gutters) this.gutters.set(id, fields)
+    if (!gallery) {
+      for (const [id, fields] of gutterFieldsFor(rows, this.deps.store.blocks, derive)) this.gutters.set(id, fields)
+    }
     for (const [id, data] of below) this.below.set(id, data)
     // 属性行可被显示清单隐藏，封面仍须与目录使用同一份未裁剪的字段顺序。
     for (const id of this.firstImageProps.keys()) if (!recordIds.has(id)) this.firstImageProps.delete(id)
@@ -865,7 +861,6 @@ export class ViewCards {
    * 「这张卡没图」不该看起来像「这张卡坏了」。
    */
   private renderGrid(view: ViewConfig | null): void {
-    this.root.dataset.size = view?.cards?.size ?? 'm'
     const records = this.orderedRecords(this.deps.records(), view)
     if (records.length === 0) {
       this.root.appendChild(this.emptyNote())
@@ -875,56 +870,53 @@ export class ViewCards {
     for (const r of records) this.root.appendChild(this.card(r, o))
   }
 
-  /** 列（看板）：按分组键把记录摆进「一个值一列」 */
-  private renderColumns(view: ViewConfig | null): void {
+  private valueGroups(view: ViewConfig | null): ValueGroup[] {
+    const key = view?.groupBy
+    if (!key || groupsByStructure(view)) return []
+    const choices = this.deps.choices(key)
+    const labels = new Map(choices.map((c) => [c.id, c.label]))
+    const records = recordsForGrouping(this.deps.records(), view)
+    const { buckets, order } = bucketize(records, key, {
+      choices: () => choices,
+      groupOrder: view?.groupOrder,
+      cardinalityOf: this.deps.cardinalityOf,
+    })
+    // 空组是可写分组的拖放落点。多值与派生分组只展示实际成员，避免为整库标签造空列。
+    if (this.cardOpts(view).draggable && (view?.cards?.showEmpty === true || buckets.length > 0)) {
+      const present = new Set(buckets.map((b) => b.id))
+      for (const id of order) {
+        if (!present.has(id)) buckets.push({ id, raw: id.startsWith('s:') ? id.slice(2) : undefined, records: [], unset: id === UNSET })
+      }
+    }
+    const fallback = { choices: () => [], valueLabel: this.deps.valueLabel }
+    return orderBuckets(buckets, order).map((b) => ({
+      ...b,
+      label: (typeof b.raw === 'string' ? labels.get(b.raw) : undefined) ?? bucketLabel(b, key, fallback),
+    }))
+  }
+
+  private renderColumns(view: ViewConfig | null, groups: ValueGroup[]): void {
     if (groupsByStructure(view)) {
       this.renderStructureColumns(view)
       return
     }
-    const key = view?.groupBy ?? ''
-    /**
-     * **多值键不进列分组**：列的拖卡＝「写那格的值」，多值下没有唯一动作
-     * （加一个还是换一个？别的组里那张卡怎么办）。分组下拉里多值候选**列成禁用项**
-     * （理由写在选项上），配置里存着的多值键（从别处带过来）在这里如实说明，
-     * 而不是静默 fan-out。
-     */
-    const o = this.bucketOpts(view)
-    const { multi } = bucketize(this.deps.records(), key, o)
-    /**
-     * **派生键也不进列分组**：拖卡与列尾新建都是「写那格的值」，而所在页是
-     * 位置的推论，没有可写的值（挪块是结构动作，回大纲做）。如实说明，不静默。
-     */
-    if (isDerivedGroupKey(key)) {
-      this.multi = true
-      this.root.appendChild(viewNote(t('ui.board.noDerivedGroup')))
-      return
-    }
-    if (multi) {
-      this.multi = true
-      this.root.appendChild(viewNote(t('ui.board.noMultiGroup')))
-      return
-    }
-    this.multi = false
+    const card = this.cardOpts(view)
+    for (const group of groups) this.root.appendChild(this.column(group, view?.groupBy ?? '', card))
+    if (groups.length === 0) this.root.appendChild(this.emptyNote())
+  }
 
-    // 先按原有分组输入顺序建桶，避免封面顺序挪动列；有图优先只重排每个桶内部。
-    const records = recordsForGrouping(this.deps.records(), view)
-    const { buckets, order } = bucketize(records, key, o)
-    if (!view?.sort?.length) {
-      for (const bucket of buckets) bucket.records = this.orderedRecords(bucket.records, view)
-    }
-    if (view?.cards?.showEmpty === true || buckets.length > 0) {
-      for (const id of order) {
-        if (buckets.some((b) => b.id === id)) continue
-        // 空列也是「一个值一组」：raw 要给回原始值，列头才叫得出名字、
-        // 拖卡写回才落的是那个值（写 undefined 等于把这格毁掉）
-        buckets.push({ id, raw: id.startsWith('s:') ? id.slice(2) : undefined, records: [], unset: id === UNSET })
+  private groupCards(records: readonly ViewRecord[], card: { draggable: boolean }): HTMLElement {
+    const list = document.createElement('div')
+    list.className = 'vcol-cards'
+    if (this.root.dataset.layout === 'rows') {
+      list.dataset.layout = 'grid'
+      for (const key of ['size', 'columns', 'coverRatio', 'preset']) {
+        const value = this.root.dataset[key]
+        if (value !== undefined) list.dataset[key] = value
       }
     }
-
-    for (const b of orderBuckets(buckets, order)) {
-      this.root.appendChild(this.column(b, key, view, this.cardOpts(view)))
-    }
-    if (this.root.childElementCount === 0) this.root.appendChild(this.emptyNote())
+    for (const r of this.orderedRecords(records, this.deps.view())) list.appendChild(this.card(r, card))
+    return list
   }
 
   /** 空态：文案由 ViewHost 按源/条件给；独立实例回落旧句 */
@@ -933,17 +925,7 @@ export class ViewCards {
     return info ? viewNote(info.text, info.hint) : viewNote(t('ui.cards.empty'))
   }
 
-  /** 分桶口径一处声明：choices／组序／基数／值名解析（列头与换列判据同一份，不会各漂各的） */
-  private bucketOpts(view: ViewConfig | null): BucketizeOptions {
-    return {
-      choices: (propId: string) => this.deps.choices(propId),
-      groupOrder: view?.groupOrder,
-      ...(this.deps.cardinalityOf ? { cardinalityOf: this.deps.cardinalityOf } : {}),
-      ...(this.deps.valueLabel ? { valueLabel: this.deps.valueLabel } : {}),
-    }
-  }
-
-  private column(b: GroupBucket, propId: string, view: ViewConfig | null, card: { draggable: boolean }): HTMLElement {
+  private column(b: ValueGroup, propId: string, card: { draggable: boolean }): HTMLElement {
     const id = b.id
     const col = document.createElement('div')
     col.className = 'vcol'
@@ -954,17 +936,15 @@ export class ViewCards {
     head.className = 'vcol-head'
     const name = document.createElement('span')
     name.className = 'vcol-name ui-ellipsis'
-    name.textContent = bucketLabel(b, propId, this.bucketOpts(view))
+    name.textContent = b.label
     const count = document.createElement('span')
     count.className = 'vcol-count'
     count.textContent = String(b.records.length)
     head.append(name, count)
     col.appendChild(head)
 
-    const list = document.createElement('div')
-    list.className = 'vcol-cards'
-    for (const r of b.records) list.appendChild(this.card(r, { ...card, draggable: !this.multi }))
-    col.appendChild(list)
+    col.appendChild(this.groupCards(b.records, card))
+    if (!card.draggable) return col
 
     /**
      * 列尾「新建」（看板软件的标准动作）：新卡**带着这一列的值**出生。
@@ -994,34 +974,32 @@ export class ViewCards {
      * 少了它浏览器会把这次拖动当成「没有落点」，而用户看到的是「拖过去弹回去」。
      * ⚠️ 多值键**不接拖**：把卡拖进某组是「写那格的值」，多值下没有唯一动作。
      */
-    if (!this.multi) {
-      col.addEventListener('dragover', (e) => {
-        if (this.dragging === '') return
-        e.preventDefault()
-        col.dataset.dropTarget = '1'
-      })
-      col.addEventListener('dragleave', () => {
-        delete col.dataset.dropTarget
-      })
-      col.addEventListener('drop', (e) => {
-        delete col.dataset.dropTarget
-        if (this.dragging === '') return
-        e.preventDefault()
-        const blockId = this.dragging
-        this.dragging = ''
-        // 拖卡落点＝「同一个东西换位置」：让位动画包住这一次写（命令面改值不走这里＝瞬移）
-        flip(
-          this.root,
-          '.vcard[data-block-id]',
-          (el) => el.dataset.blockId ?? '',
-          () => {
-            if (b.unset) this.deps.clearValue(blockId, propId)
-            else this.deps.setValue(blockId, propId, b.raw)
-          },
-          { priority: blockId },
-        )
-      })
-    }
+    col.addEventListener('dragover', (e) => {
+      if (this.dragging === '') return
+      e.preventDefault()
+      col.dataset.dropTarget = '1'
+    })
+    col.addEventListener('dragleave', () => {
+      delete col.dataset.dropTarget
+    })
+    col.addEventListener('drop', (e) => {
+      delete col.dataset.dropTarget
+      if (this.dragging === '') return
+      e.preventDefault()
+      const blockId = this.dragging
+      this.dragging = ''
+      // 拖卡落点＝「同一个东西换位置」：让位动画包住这一次写（命令面改值不走这里＝瞬移）
+      flip(
+        this.root,
+        '.vcard[data-block-id]',
+        (el) => el.dataset.blockId ?? '',
+        () => {
+          if (b.unset) this.deps.clearValue(blockId, propId)
+          else this.deps.setValue(blockId, propId, b.raw)
+        },
+        { priority: blockId },
+      )
+    })
     return col
   }
 
@@ -1034,8 +1012,6 @@ export class ViewCards {
    *   · 空组保留：它就是一个真实子块，还能拖卡进去。
    */
   private renderStructureColumns(view: ViewConfig | null): void {
-    // 结构分组永远单值：拖拽面全开
-    this.multi = false
     const groups = this.deps.structureGroups()
     if (groups.length === 0) {
       this.root.appendChild(viewNote(t('ui.cards.noGroups')))
@@ -1087,10 +1063,7 @@ export class ViewCards {
     head.append(name, count, add)
     col.appendChild(head)
 
-    const list = document.createElement('div')
-    list.className = 'vcol-cards'
-    for (const r of this.orderedRecords(g.records, this.deps.view())) list.appendChild(this.card(r, { ...card, draggable: true }))
-    col.appendChild(list)
+    col.appendChild(this.groupCards(g.records, card))
 
     /**
      * 落点：整列接卡。拖进来＝把卡**搬**到这一组下面（结构写、一次撤销），
@@ -1137,7 +1110,7 @@ export class ViewCards {
   syncSelection(): void {
     const sel = this.deps.selection
     if (!sel) return
-    for (const card of this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')) {
+    for (const card of this.cardNodes()) {
       const id = card.dataset.blockId ?? ''
       const on = sel.has(id)
       if (on) card.dataset.selected = '1'
@@ -1164,7 +1137,7 @@ export class ViewCards {
     card.dataset.blockId = r.block.id
 
     const view = this.deps.view()
-    const cover = this.galleryCover(r, view?.cards?.gallery)
+    const cover = this.galleryCover(r, view)
     if (cover) card.appendChild(cover)
 
     const summary = document.createElement('div')
@@ -1178,7 +1151,7 @@ export class ViewCards {
      * 连作者说明一起藏。
      */
     const titleText = blockSummary(r.block, this.kbFind)
-    if (view?.cards?.gallery?.title !== false && (titleText !== '' || !cover?.querySelector('.vcard-cover-img'))) {
+    if (view?.cards?.gallery?.title !== false && (titleText !== '' || !cover)) {
       const title = document.createElement('div')
       title.className = 'vcard-title'
       title.textContent = titleText !== '' ? titleText : blockLabel(r.block, this.kbFind)
@@ -1194,7 +1167,7 @@ export class ViewCards {
      * 这一栏，没值也是在场，藏起来等于告诉用户「没选这一栏」。跟随模式不画——
      * 那时待填仍只进计数，画廊保持「扫一眼认出这块」的密度。
      */
-    const props = this.galleryPropsOf(r, view)
+    const props = this.galleryPropsOf(r, view, card)
     if (props.childElementCount > 0) summary.appendChild(props)
     // 标题与属性都没有 ⇒ 摘要整格不挂：空摘要的 padding/flex 只剩一条空白带
     if (summary.childElementCount > 0) card.appendChild(summary)
@@ -1216,11 +1189,29 @@ export class ViewCards {
     return card
   }
 
+  private patchGalleryProps(card: HTMLElement, r: ViewRecord, view: ViewConfig | null): void {
+    const fresh = this.galleryPropsOf(r, view, card)
+    let summary = card.querySelector<HTMLElement>(':scope > .vcard-summary')
+    const old = summary?.querySelector<HTMLElement>(':scope > .vcard-props')
+    if (fresh.childElementCount === 0) {
+      old?.remove()
+      if (summary?.childElementCount === 0) summary.remove()
+      return
+    }
+    if (!summary) {
+      summary = document.createElement('div')
+      summary.className = 'vcard-summary'
+      card.insertBefore(summary, card.querySelector(':scope > .vcard-corner'))
+    }
+    if (old) old.replaceWith(fresh)
+    else summary.appendChild(fresh)
+  }
+
   /**
    * 画廊卡的属性区（整块现拼）：首画与「只改显示白名单」的就地补丁共用这一份——
    * 补丁只换这一格，封面与标题节点原封不动（换卡＝封面重载＝肉眼的闪）。
    */
-  private galleryPropsOf(r: ViewRecord, view: ViewConfig | null): HTMLElement {
+  private galleryPropsOf(r: ViewRecord, view: ViewConfig | null, card: HTMLElement): HTMLElement {
     const props = document.createElement('div')
     props.className = 'vcard-props'
     const lineOf = (row: FieldRow, pending = false): HTMLElement | null => {
@@ -1229,10 +1220,10 @@ export class ViewCards {
       line.className = 'vcard-prop'
       line.dataset.propId = row.propId
       const name = document.createElement('span')
-      name.className = 'vcard-prop-name ui-ellipsis'
+      name.className = 'vcard-prop-name'
       name.textContent = row.label
       const value = document.createElement('span')
-      value.className = 'vcard-prop-value ui-ellipsis'
+      value.className = 'vcard-prop-value'
       const visible = renderFieldValue(value, row, {
         blockId: r.block.id,
         refLabel: (id) => this.deps.refLabel(id),
@@ -1251,7 +1242,14 @@ export class ViewCards {
       line.append(name, value)
       return line
     }
+    // 手选的图片栏仍是查看原图的入口。跟随模式只省略已经单独展示的同一张图。
+    const cover = view?.displayProps === undefined && card.querySelector(':scope > .vcard-cover > .vcard-cover-img')
+      ? this.coverRefOf(r, view) : ''
     for (const row of this.below.get(r.block.id)?.rows ?? []) {
+      if (cover && row.kind === 'asset') {
+        const refs = assetRefsOf(row.value)
+        if (refs.length === 1 && refs[0] === cover) continue
+      }
       const line = lineOf(row)
       if (line) props.appendChild(line)
     }
@@ -1267,54 +1265,42 @@ export class ViewCards {
     return props
   }
 
-  /**
-   * 画廊封面：**只要这一张视图开着封面，就占住封面位**。
-   *
-   * 有图＝图；没图/文件坏/钉的栏为空＝一个空的封面框，不把卡片缩回文字形。
-   * 判据是扫一眼：同一批卡标题基线一致比每张按自己的内容长更重要；空位读作
-   * 「这张没图」，而不是「这张卡坏了」。`cover:'none'` 才是纯文字卡（不占位）。
-   *
-   * 取哪张图是 `coverAssetOf` 的判据；比例四档：`native` 用资产索引的像素尺寸
-   * 夹 [1/2, 12/5]，缺尺寸落回 16:9（空位同样按这一档占高）。
-   */
-  private galleryCover(r: ViewRecord, g?: CardsGalleryConfig, gallery = this.isGallery()): HTMLElement | null {
-    if (g?.cover === 'none') return null
-    const box = document.createElement('div')
-    box.className = 'vcard-cover'
-    const view = this.deps.view()
+  private galleryCover(r: ViewRecord, view: ViewConfig | null): HTMLElement | null {
+    const gallery = this.isGallery(view)
     const ref = gallery ? this.coverRefOf(r, view) : this.blockCoverRefOf(r, view)
-    if (ref === '' && !gallery) return null
-    if (ref === '') {
-      box.classList.add('vcard-cover-empty')
-      return box
-    }
+    if (ref === '') return null
     const asset = assetRefView(ref)
-    if (!assetViewUsable(asset)) {
-      // 在途与缺失都还用空封面位占版式，但给在途一枚自己的类：探针与样式能分清
-      box.classList.add(asset.state === 'pending' ? 'vcard-cover-pending' : 'vcard-cover-empty')
-      return box
-    }
-    if ((g?.coverRatio ?? '16:9') === 'native') {
-      const ratio = nativeRatioOf(asset.w, asset.h)
-      if (ratio !== '') box.style.aspectRatio = ratio
-    }
+    if (!assetViewUsable(asset)) return null
+
+    const box = document.createElement('button')
+    box.type = 'button'
+    box.className = 'vcard-cover ui-bare'
+    box.setAttribute('aria-label', t('ui.props.assetOpen'))
+    box.addEventListener('click', (e) => {
+      e.stopPropagation()
+      previewAssetImage(ref, blockLabel(r.block, this.kbFind))
+    })
     const img = document.createElement('img')
     img.className = 'vcard-cover-img'
     img.alt = ''
+    const ratio = cardCoverRatioOf(view)
+    if (ratio !== 'native') {
+      box.style.aspectRatio = ratio.replace(':', ' / ')
+      img.style.height = '100%'
+    } else if (asset.w && asset.h && asset.w > 0 && asset.h > 0) {
+      // 索引可能过期。宽高属性只在解码前提示比例，加载后由图片自身的尺寸接管。
+      img.width = asset.w
+      img.height = asset.h
+    }
+    img.addEventListener('error', () => {
+      const card = box.parentElement
+      box.remove()
+      if (assetRefKindOf(ref) === 'internal') markAssetMissing(ref)
+      // 外链失败不会触发资产库重画；恢复被这张封面替代的属性，不重新发起请求。
+      const current = this.deps.view()
+      if (gallery && card && current?.displayProps === undefined) this.patchGalleryProps(card, r, current)
+    }, { once: true })
     img.src = asset.url
-    /**
-     * 字节不在由 `<img>` 回答：内态上锁后 `onAssetsChange` 重画这一张；这一格
-     * 仍留着（封面位是版式的一部分），只把破图摘掉——不把整张卡缩回文字形。
-     */
-    img.addEventListener(
-      'error',
-      () => {
-        if (assetRefKindOf(ref) === 'internal') markAssetMissing(ref)
-        img.remove()
-        box.classList.add('vcard-cover-empty')
-      },
-      { once: true },
-    )
     box.appendChild(img)
     return box
   }
@@ -1327,7 +1313,7 @@ export class ViewCards {
     card.className = 'vcard'
     card.dataset.blockId = r.block.id
 
-    const cover = this.galleryCover(r, this.deps.view()?.cards?.gallery, false)
+    const cover = this.galleryCover(r, this.deps.view())
     if (cover) card.appendChild(cover)
 
     /**
@@ -1337,7 +1323,9 @@ export class ViewCards {
      */
     const body = document.createElement('div')
     body.className = 'vcard-body'
+    const folded = this.treeFoldOf(r.block)
     const rows = renderBlockRows(r.block, {
+      tagActions: this.deps.tagActions,
       project: (b, into) => this.deps.project(b, into),
       assetBody: (b, into) => this.deps.assetBody(b, into),
       find: this.kbFind,
@@ -1345,7 +1333,7 @@ export class ViewCards {
       below: (id) => this.below.get(id),
       propsLine: (b, data, into) => this.renderProps(b, data, into),
       ...(this.folds.has(r.block.id) ? { bodyFolded: this.folds.get(r.block.id) } : {}),
-      ...(this.treeFolds.has(r.block.id) ? { folded: this.treeFolds.get(r.block.id) } : {}),
+      folded,
       gutter: (id) => this.gutters.get(id),
       ...(this.deps.codeBody ? { codeBody: (b, into) => this.deps.codeBody?.(b, into) } : {}),
       ...(this.deps.viewBody ? { viewBody: (b, into) => this.deps.viewBody?.(b, into) } : {}),
@@ -1427,7 +1415,7 @@ export class ViewCards {
         { x: e.clientX, y: e.clientY },
         body,
         {
-          ...(this.treeFolds.has(r.block.id) ? { folded: this.treeFolds.get(r.block.id) } : {}),
+          folded,
           ...(this.folds.has(r.block.id) ? { bodyFolded: this.folds.get(r.block.id) } : {}),
         },
       )
@@ -1575,15 +1563,3 @@ export class ViewCards {
     return grip
   }
 }
-
-/**
- * 原比例（`native`）：像素尺寸定比例，夹在 [1/2, 12/5]——一张长横幅或一张竖长图
- * 不该把整个网格拉歪。夹的只是盒高，图本身由 CSS `contain` 整张画进去不裁。
- * 尺寸缺一 ⇒ 空串（调用方落回 16:9）。
- */
-function nativeRatioOf(w?: number, h?: number): string {
-  if (w === undefined || h === undefined || w <= 0 || h <= 0) return ''
-  const r = Math.min(2.4, Math.max(0.5, w / h))
-  return String(Math.round(r * 1000) / 1000)
-}
-

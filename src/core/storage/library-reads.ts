@@ -26,6 +26,7 @@
 import { DB_TABLES } from '../identity/library.ts'
 import type { RawLibraryRows, RowWrite } from './db-rows.ts'
 import { PATH_SEGMENT_WIDTH } from './derived-rows.ts'
+import { isDerivedPath } from './derived-plans.ts'
 import type { BlockIndexRow } from './derived-rows.ts'
 import { isTagPath, tagEdgeKinds, TAG_PATHS, type TagPath } from '../query/tag-paths.ts'
 import { candidateCharTokens, pinyinCandToken } from '../search/tokenizer.ts'
@@ -501,7 +502,7 @@ export type CandidatePlan =
   | { k: 'list'; list: 'page' | 'tag' | 'doc' }
   | { k: 'journal' }
   | { k: 'note' }
-  | { k: 'ref'; to?: string; kinds: string[] }
+  | { k: 'ref'; to?: string; kinds: string[]; order?: 'created-desc' }
   | { k: 'path'; from: string; steps: Array<'child' | 'tree' | { incoming: string[] }> }
   | { k: 'tagPath'; from: string; path: TagPath; witnessFor?: string[] }
   | { k: 'prop'; name: string }
@@ -585,6 +586,22 @@ export type CandidatePlan =
    */
   | { k: 'notIn'; plan: CandidatePlan }
 
+/** Validate IPC candidate cursors before they reach JSON extraction in SQL. */
+export function isCandidatePageCursor(plan: CandidatePlan, value: unknown): value is string | null {
+  if (value === null) return true
+  if (typeof value !== 'string' || value === '') return false
+  if (plan.k !== 'ref' || plan.order !== 'created-desc') return value.length <= 256
+  if (value.length > 1_048_576) return false
+  try {
+    const cursor: unknown = JSON.parse(value)
+    return Array.isArray(cursor) && cursor.length === 2 &&
+      typeof cursor[0] === 'number' && Number.isFinite(cursor[0]) &&
+      isDerivedPath(cursor[1])
+  } catch {
+    return false
+  }
+}
+
 /** IPC 参数的形状校验（只验容器；值是绑定参数，不进 SQL 文本） */
 export function isCandidatePlan(v: unknown, depth = 0): v is CandidatePlan {
   if (!isRecord(v) || depth > 32) return false
@@ -628,6 +645,7 @@ export function isCandidatePlan(v: unknown, depth = 0): v is CandidatePlan {
       // 而「哪些 kind 算引用」是块语义，只能由编译器给（SQL 只绑定参数）
       return (
         (v.to === undefined || typeof v.to === 'string') &&
+        (v.order === undefined || v.order === 'created-desc') &&
         Array.isArray(v.kinds) &&
         v.kinds.length > 0 &&
         v.kinds.every((x) => typeof x === 'string' && x !== '')
@@ -1561,9 +1579,9 @@ export function planIsExact(plan: CandidatePlan, derived: boolean): boolean {
 
 /* ------------------------------------------------------------ 候选流（分页） */
 
-/** 一页候选的绑定：游标是**上一页最后一条的 path**（keyset，不用 offset） */
+/** 游标是上一页末行的排序键。默认用 path，按创建时间倒序的反链还带上时间。 */
 export interface CandidatePageQuery {
-  /** `null` ＝ 从头（第一页）；否则只取 `path` 严格大于它的 */
+  /** `null` 从头取，后续原样传回上一页的 next。 */
   after: string | null
   /** 本页最多取多少条候选（调用方保证 ≥ 1） */
   limit: number
@@ -1593,6 +1611,20 @@ export function candidatePageSql(
   if (opts.derived !== true) {
     const all = candidatePlanSql(plan, { derived: false, ...(opts.fts ? { fts: true } : {}) })
     return { sql: all.sql, params: all.params }
+  }
+  if (plan.k === 'ref' && plan.order === 'created-desc') {
+    const refs = candidatePlanSql(plan, { derived: true })
+    // 同一毫秒可能有多条引用。游标必须带 path，不能只比较时间或先切文档页再排序。
+    const after = page.after
+    return {
+      sql: `select i.block as id, json_array(b.created, i.path) as path
+        from ${I} i join ${B} b on b.id = i.block
+       where i.hidden is null and i.block in (${refs.sql})
+         ${after === null ? '' : "and (-b.created, i.path) > (-json_extract(?, '$[0]'), json_extract(?, '$[1]'))"}
+       order by b.created desc, i.path
+       limit ?`,
+      params: [...refs.params, ...(after === null ? [] : [after, after]), page.limit],
+    }
   }
   /**
    * **分页从「路径序扫描」出发，不从「物化候选集」出发。**

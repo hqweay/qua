@@ -170,6 +170,39 @@ export type MotionPref = 'low' | 'high'
 /** 界面字号阶梯（设备态，三档；只改界面字号 token，不动文档） */
 export type UiFontSizePref = 'small' | 'default' | 'large'
 
+export type TagPin = { recipeId: string } | { automationId: string }
+
+export function tagPinOf(raw: unknown): TagPin | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length !== 1) return null
+  if ('recipeId' in raw && typeof raw.recipeId === 'string' && raw.recipeId.trim()) return { recipeId: raw.recipeId }
+  if ('automationId' in raw && typeof raw.automationId === 'string' && raw.automationId.trim()) return { automationId: raw.automationId }
+  return null
+}
+
+function normalizeTagPins(raw: unknown): Record<string, TagPin> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const pins = new Map<string, TagPin>()
+  for (const [tagId, value] of Object.entries(raw)) {
+    const pin = tagPinOf(value)
+    if (tagId.trim() && pin) pins.set(tagId, pin)
+  }
+  return Object.fromEntries(pins)
+}
+
+export const subjectRelationOrderKey = (libraryId: string, id: string, side: 'parents' | 'children') =>
+  `${libraryId}:${side}:${id}`
+
+function normalizeSubjectRelationOrders(raw: unknown): Record<string, string[]> {
+  const orders: Record<string, string[]> = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return orders
+  for (const [key, ids] of Object.entries(raw)) {
+    if (!/^[^:]*:(parents|children):.+$/.test(key) || !Array.isArray(ids)) continue
+    const order = [...new Set(ids.filter((id): id is string => typeof id === 'string' && id !== ''))]
+    if (order.length > 1) orders[key] = order
+  }
+  return orders
+}
+
 export interface Prefs {
   /** 主题三档；设备状态，不入 KB */
   theme: ThemeMode
@@ -243,6 +276,8 @@ export interface Prefs {
    * 空名单就一条不列——显式加入才出现，没加入的手动自动化只在面板／右键菜单里可达。
    */
   slashPins: string[]
+  /** 标签旁显式固定的主动作，与分支条件、事件触发各自独立。 */
+  tagPins: Record<string, TagPin>
   /**
    * **已保存的筛选预设**（库态）：名字 ＋ 条件树。条件按块 id 引用，跟着库走；
    * 不是块内容、不进撤销栈，也不是「这一台机器」的偏好。
@@ -517,6 +552,8 @@ export interface Prefs {
   /** 最近关闭的页签（设备态，按关闭时间倒序） */
   closedTabs: ClosedTab[]
   splitLayouts: Record<string, SplitNode>
+  /** 本机按库、方向和标题块分别排显示顺序，不改决定命名父的 _belongsTo。 */
+  subjectRelationOrders: Record<string, string[]>
 }
 
 /**
@@ -680,6 +717,7 @@ export const DEFAULT_PREFS: Prefs = {
   journalMounts: [],
   palettePins: [],
   slashPins: [],
+  tagPins: {},
   filterPresets: [],
   customThemes: [],
   savedSearches: [],
@@ -742,6 +780,7 @@ export const DEFAULT_PREFS: Prefs = {
   dockRail: 'auto',
   closedTabs: [],
   splitLayouts: {},
+  subjectRelationOrders: {},
 }
 
 /**
@@ -1127,11 +1166,13 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     dockRail: p.dockRail === 'on' || p.dockRail === 'off' ? p.dockRail : 'auto',
     closedTabs: normalizeClosedTabs(p.closedTabs),
     splitLayouts: normalizeSplitLayouts(p.splitLayouts),
+    subjectRelationOrders: normalizeSubjectRelationOrders(p.subjectRelationOrders),
     recentIcons,
     recentColors,
     recentMentions,
     palettePins,
     slashPins,
+    tagPins: normalizeTagPins(p.tagPins),
     filterPresets,
     customThemes: normalizeCustomThemes(p.customThemes),
     savedSearches,

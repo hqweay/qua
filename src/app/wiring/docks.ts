@@ -587,17 +587,20 @@ export function setupDocks(deps: DocksDeps) {
    * 两种判据在这里分路，不让树逻辑去套没有边的块。
    */
   const directoryRows = (face: DirectoryFace): readonly BelongsRow[] => {
-    if (face === 'page' || face === 'tag') return belongsToTree(buildAdjacency(deps.getWs().blocks), face)
+    if (face === 'page' || face === 'tag') {
+      const listed = face === 'page' ? kb.pages() : kb.tags()
+      return belongsToTree(buildAdjacency(listed, 'listed'), face)
+    }
     const blocks = face === 'schema' ? kb.propDefs() : kb.automations()
     return blocks.map((block) => ({ block, depth: 0 }))
   }
 
   /** 目录卡**按实例一份**：面/过滤/排序/行缓存都是视图状态，各实例互不串 */
-  const belongsTrees = new Map<string, BelongsTree>()
+  const belongsTrees = new Map<string, { side: 'left' | 'right'; tabId: string; key: string; tree: BelongsTree }>()
 
   function ensureBelongs(side: 'left' | 'right', tabId: string, key: string): BelongsTree {
     const id = viewKey(side, tabId, key)
-    let inst = belongsTrees.get(id)
+    let inst = belongsTrees.get(id)?.tree
     if (!inst) {
       inst = new BelongsTree({
         rows: directoryRows,
@@ -652,9 +655,19 @@ export function setupDocks(deps: DocksDeps) {
         },
         showMenu: deps.showDirectoryMenu,
       })
-      belongsTrees.set(id, inst)
+      belongsTrees.set(id, { side, tabId, key, tree: inst })
     }
     return inst
+  }
+
+  function belongsFaceVisible(side: 'left' | 'right', tabId: string, key: string): boolean {
+    if (!deps.slotOpen(side)) return false
+    const tab = tabOf(side)
+    if (tab.id !== tabId || surfaceOf(side) !== null) return false
+    const entry = tab.cards.find((card) => dockKey(card) === key)
+    return entry?.kind === 'derived' && entry.card === 'belongs'
+      && !isCardCollapsed(deps.prefs().dock, tab, entry)
+      && (tab.solo === null || tab.solo === key)
   }
 
   const libraryTrees = new Map<string, { sync: () => DockCard; dispose?: () => void }>()
@@ -1103,9 +1116,9 @@ export function setupDocks(deps: DocksDeps) {
       calendarCards.delete(k)
     }
     for (const k of [...trashCards.keys()]) if (!live.has(k)) trashCards.delete(k)
-    for (const [k, inst] of belongsTrees) {
+    for (const [k, { tree }] of belongsTrees) {
       if (live.has(k)) continue
-      inst.dispose()
+      tree.dispose()
       belongsTrees.delete(k)
     }
   }
@@ -2040,7 +2053,7 @@ export function setupDocks(deps: DocksDeps) {
       case 'library':
         return { id: key, el: ensureLibrary(side, tabId, key).sync() }
       case 'belongs':
-        return finish(ensureBelongs(side, tabId, key).card())
+        return finish(ensureBelongs(side, tabId, key).card(belongsFaceVisible(side, tabId, key)))
       case 'trash':
         return finish(ensureTrash(side, tabId, key).sync())
       case 'calendar':
@@ -3221,8 +3234,15 @@ export function setupDocks(deps: DocksDeps) {
     renderDocks,
     /** 名字变更：只对屏上目录卡里 id 命中的行做局部对账（不重扫目录、不重建卡） */
     relabelDocks: (ids: ReadonlySet<string>): void => {
-      for (const tree of belongsTrees.values()) tree.relabel(ids)
-      renderTopbarPins()
+      for (const { side, tabId, key, tree } of belongsTrees.values()) {
+        if (belongsFaceVisible(side, tabId, key)) tree.relabel(ids)
+      }
+      // 入口条会同步量宽。非绑定块的变更交给已有的派生面刷新。
+      const bar = barLists()
+      const affected = (e: DockEntry): boolean =>
+        (e.kind === 'shortcut' && ids.has(e.block)) ||
+        (e.kind === 'cmd' && typeof e.args?.automationId === 'string' && ids.has(e.args.automationId))
+      if ([bar.leftTools, bar.middleTools, bar.rightTools].some((list) => list?.some(affected))) renderTopbarPins()
     },
     openWindow,
     closeCard,

@@ -8,7 +8,7 @@
  */
 import { BINDINGS, effectiveKey, keyLabel } from '../../core/infra/bindings.ts'
 import { installKeydown, type DispatchEnv, type KeyTrace } from '../../core/infra/dispatch.ts'
-import { CODE_ISLAND_ATTR, ensureIndexLists, hasList, isJournal, prop, selectionTargetsOf, type Block, type CtxKeys } from '../../core/index.ts'
+import { CODE_ISLAND_ATTR, ensureVisibleLists, hasList, isJournal, prop, selectionTargetsOf, type Block, type CtxKeys } from '../../core/index.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { Workspace } from '../../core/infra/workspace.ts'
@@ -82,7 +82,7 @@ export function setupKeys(deps: KeysDeps) {
       popoverOpen: deps.layers.popoverOpen(),
       // ⚠️ 「页数」只数 `page` 列表（journal 也是一块，但它不是页 —— ）
       // 读派生列表而不是每次展平整库：表在索引里，只在结构/身份变化时失效。
-      pageCount: ensureIndexLists(ed.store.index, ws.blocks).pages.length,
+      pageCount: ensureVisibleLists(ed.store.index, ws.blocks).pages.length,
       pageTitleEmpty: deps.pageTitle(deps.activeBlock()).trim() === '',
       // 块菜单里的露面开关：单块看聚焦块，多选看整组是否全员已带该标记（顺序无语义）
       blockHasPageRole: allHaveRole('page'),

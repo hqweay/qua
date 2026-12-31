@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
 import {
   canEditMounts,
+  cardLayoutOf,
   canonicalMountEntries,
   cloneMountEntries,
   cloneSubtree,
@@ -27,6 +28,7 @@ import {
   derivedRuleOf,
   derivedSpecOf,
   derivedTemplateOf,
+  resetTabSpec,
   groupChoicesOf,
   fieldTextOf,
   REF_COUNT_COLUMN,
@@ -443,6 +445,31 @@ test('派生栏记录：引用按**块**计次数（同一块引两处也只一�
   void derivedSpecOf
 })
 
+test('成员栏横式和瀑布流经块行编解码带回面板，不影响反链，关闭不留空镜头', () => {
+  const entries: MountEntry[] = [
+    { id: 'members', kind: 'derived', source: 'members' },
+    { id: 'refs', kind: 'derived', source: 'refs' },
+  ]
+  const cards = { preset: 'gallery', columns: 3, masonry: true, groupDirection: 'horizontal' } as const
+  const next = withDerivedLens(entries, 'members', { cards })
+  assert.ok(next)
+  const host = b('h', '宿主', { props: { [MOUNTS_PROP]: next } })
+  const { block, props, aliases, lists } = rowsOfBlock(host, { parent: null, ord: 'a0' })
+  const back = rowsToWorkspace({ blocks: [block], props, aliases, lists, meta: {} })
+  const [members, refs] = readMounts(back.blocks[0])
+  assert.ok(members?.kind === 'derived')
+  const lens = derivedLensOf(members)
+  const grouped = derivedPanelView('cards', lens, { dateBy: '_date', groupBy: 'p' })
+  assert.deepEqual(grouped.cards, cards)
+  assert.equal(cardLayoutOf(grouped), 'rows')
+  assert.equal(cardLayoutOf(derivedPanelView('cards', lens, { dateBy: '_date' })), 'grid')
+  assert.deepEqual(refs, entries[1])
+  assert.deepEqual(withDerivedLens(next, 'members', { cards: {} }), entries)
+  for (const masonry of [false, 1, 'true', null]) {
+    assert.deepEqual(canonicalMountEntries([{ ...members, cards: { masonry } }]), [entries[0]])
+  }
+})
+
 test('派生栏镜头：叠加条件只筛不改基条件；排序只改成员顺序', async () => {
   const tagA = mkTagBlock('甲')
   const tagB = mkTagBlock('乙')
@@ -564,6 +591,10 @@ test('派生栏镜头：条目上的 filter/sort 可往返、可清；坏字段�
     { id: 'derived:calendar', kind: 'calendar', calendar: { dateBy: '_date' } },
     '派生面板日历缺省只用当前来源的日期列',
   )
+  for (const gallery of [{ cover: 'none' as const }, { coverProp: 'photo' }]) {
+    const view = derivedPanelView('calendar', { cards: { gallery } }, { dateBy: '_date' })
+    assert.deepEqual(view.cards?.gallery, gallery, '日历复用镜头显式选择的封面来源和关闭状态')
+  }
   assert.deepEqual(
     derivedPanelView('calendar', { calendar: { dateBy: '_date', pointBy: 'done-at' } }, { dateBy: '_date' }),
     { id: 'derived:calendar', kind: 'calendar', calendar: { dateBy: '_date', pointBy: 'done-at' } },
@@ -1106,6 +1137,23 @@ test('改默认规则：只加条件就仍跟着默认走，动了默认那几�
   assert.deepEqual(derivedRulePatch(tag, forest, 'membersRefs', word), { where: word, filter: null })
   assert.deepEqual(derivedQuerySpecOf(tag, forest, 'membersRefs', { where: word }), { where: word })
   assert.deepEqual(derivedRulePatch(tag, forest, 'membersRefs', { any: [] }), { where: { any: [] }, filter: null })
+  assert.deepEqual(derivedRulePatch(tag, forest, 'refs', { any: [{ ref: { to: '$self' } }] }), { where: null, filter: null })
+  const narrowed = { ref: { to: '$self', kind: 'inline' as const } }
+  assert.deepEqual(derivedRulePatch(tag, forest, 'refs', narrowed), { where: narrowed, filter: null })
+})
+
+test('物化关联按内置 id 重置当前宿主的范围，保留排序、限制和日期基准，原样时不产生新写入', () => {
+  const tag = mkTagBlock('项目')
+  const changed: QuerySpec = { where: { tag: 'task' }, sort: [{ by: 'created', dir: 'asc' }], limit: 9, todayFrom: 'host' }
+  const id = derivedTabId('membersRefs')
+  const restored = resetTabSpec(tag, [tag], id, changed)
+  assert.deepEqual(restored, { ...changed, where: { any: [{ tag: tag.id }, { ref: '$self' }] } })
+  assert.deepEqual(changed.where, { tag: 'task' }, '原规则仍可撤销回来')
+  assert.equal(resetTabSpec(tag, [tag], id, restored!), restored)
+  const page = b('page', '', { props: { _lists: ['page'] } })
+  assert.deepEqual(resetTabSpec(page, [page], id, changed), { ...changed, where: { ref: '$self' } })
+  assert.equal(resetTabSpec(tag, [tag], mkTabId(), changed), null, '同名的自建栏没有内置范围')
+  assert.equal(resetTabSpec(page, [page], 'members', changed), null, '当前宿主没有默认范围时不能把查询清空')
 })
 
 test('默认规则与加的条件拼成一条再拆回来，每一栏都不走样', () => {

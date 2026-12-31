@@ -75,12 +75,16 @@ export interface RowDerive {
  * `blocksById` 传 **store 的 byId 表**（`store.index.blocks`，活引用、增量维护）：
  * 传了就不再自己走一遍森林建 id 表。
  */
-export function rowDeriveOf(forest: readonly Block[], blocksById?: ReadonlyMap<string, Block>): RowDerive {
+export function rowDeriveOf(
+  forest: readonly Block[],
+  blocksById?: ReadonlyMap<string, Block>,
+  indexed?: Pick<RowDerive, 'defs' | 'fields'>,
+): RowDerive {
   const allById = blocksById ?? tagTargetsById(forest)
   const derive: RowDerive = {
-    defs: new Map(allPropDefs(forest).map((d) => [d.id, d])),
+    defs: indexed?.defs ?? new Map(allPropDefs(forest).map((d) => [d.id, d])),
     tags: allById,
-    fields: fieldTableOf(forest),
+    fields: indexed?.fields ?? fieldTableOf(forest),
   }
   if (blocksById) {
     derive.lookup = { tags: derive.tags, blocks: blocksById, get: (id) => blocksById.get(id) }

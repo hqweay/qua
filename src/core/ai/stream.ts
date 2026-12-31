@@ -360,48 +360,57 @@ function skipJsonValue(raw: string, start: number): number {
   return raw.length
 }
 
-/** 材料问答只预览根对象的 answer，引用与嵌套字段不应成为正文。 */
-export function extractStreamingJsonAnswer(raw: string): string {
+/** 材料问答只展示根层 answer；自由聊天一旦偏离双字段协议就还原普通正文。 */
+export function extractStreamingJsonAnswer(raw: string, mode: 'material' | 'chat' = 'material'): string {
   if (typeof raw !== 'string') return ''
+  const fallback = mode === 'chat' ? raw : ''
   let index = 0
   const whitespace = (): void => {
     while (index < raw.length && /[ \t\r\n]/.test(raw[index]!)) index++
   }
   whitespace()
-  if (raw[index++] !== '{') return ''
+  if (raw[index++] !== '{') return fallback
   let answer = ''
+  const result = () => mode === 'chat' && raw[index] === '}' && raw.slice(index + 1).trim() ? raw : answer
   try {
     for (;;) {
       whitespace()
-      if (index === raw.length || raw[index] === '}') return answer
-      if (raw[index] !== '"') return ''
+      if (index === raw.length || raw[index] === '}') return result()
+      if (raw[index] !== '"') return fallback
       const keyEnd = jsonStringEnd(raw, index)
-      if (raw[keyEnd] !== '"') return answer
+      if (raw[keyEnd] !== '"') {
+        const prefix = raw.slice(index + 1)
+        if (mode === 'chat' && !prefix.includes('\\') && !'answer'.startsWith(prefix) && !'citations'.startsWith(prefix)) return raw
+        return answer
+      }
       const key: unknown = JSON.parse(raw.slice(index, keyEnd + 1))
+      if (mode === 'chat' && key !== 'answer' && key !== 'citations') return raw
       index = keyEnd + 1
       whitespace()
       if (index === raw.length) return answer
-      if (raw[index++] !== ':') return ''
+      if (raw[index++] !== ':') return fallback
       whitespace()
+      if (index === raw.length) return answer
       if (key === 'answer') {
-        if (raw[index] !== '"') return ''
+        if (raw[index] !== '"') return fallback
         const end = jsonStringEnd(raw, index)
         const value: string = JSON.parse(raw.slice(index, end) + '"')
         if (raw[end] !== '"') return previewString(value)
         answer = value
         index = end + 1
       } else {
+        if (mode === 'chat' && raw[index] !== '[') return raw
         const end = skipJsonValue(raw, index)
         if (end === raw.length) return answer
         JSON.parse(raw.slice(index, end))
         index = end
       }
       whitespace()
-      if (index === raw.length || raw[index] === '}') return answer
-      if (raw[index++] !== ',') return ''
+      if (index === raw.length || raw[index] === '}') return result()
+      if (raw[index++] !== ',') return fallback
     }
   } catch {
-    return ''
+    return fallback
   }
 }
 

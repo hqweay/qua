@@ -129,12 +129,13 @@ export interface QueryTreeDeps {
   live?: boolean
   /** 把此刻的筛选存成一份独立查询；没有这回事的面不给 */
   onSave?: (anchor: HTMLElement) => void
+  refFilter?: HTMLButtonElement
   /** 「所在块」此刻就是哪一块：知道是谁就写它的名字，不让人猜 */
   selfName?: () => string
   /** 这几条是这一面的默认范围：打头写「范围」，去掉它就是搜索全库 */
   isScope?: (node: QueryNode) => boolean
-  /** 这一面自带默认规则：改过就给一颗「恢复默认」 */
-  reset?: { changed: () => boolean; run: () => void }
+  /** 清除非范围行与恢复默认效果相同时，只给重置。 */
+  reset?: { run: () => void; clearDistinct?: () => boolean }
   /** 收起内联树／关掉弹层 */
   close?: () => void
   /** 内联树：收起按钮；弹层：关闭按钮 */
@@ -338,7 +339,7 @@ export class QueryTree {
     this.deps.apply(spec)
     // 应用完这一刻草稿又与 spec 相同了：按钮要跟着回到不可点
     this.syncApply()
-    this.syncFoot()
+    this.syncClear()
   }
 
   /** 改结构（删、反、换且或）：收拾完空组再重画 */
@@ -392,6 +393,7 @@ export class QueryTree {
     }
     if (!this.draft) {
       this.box.append(this.jsonOnlyEl())
+      this.box.append(...this.footEl())
       if (!this.deps.live) this.box.append(this.headEl())
       return
     }
@@ -630,39 +632,50 @@ export class QueryTree {
     return b
   }
 
-  /** 收尾那一行看的是**存下来的**条件（改没改过默认规则）：先画后存，存完要重画它 */
-  private syncFoot(): void {
-    const body = this.box.querySelector('.qt-body')
-    if (!body || !this.draft) return
-    body.querySelector(':scope > .qt-foot')?.remove()
-    body.append(...this.footEl(this.draft.root))
+  /** 失焦提交发生在按下和松手之间。只增删清除，换掉整行会吞掉正在点的按钮。 */
+  private syncClear(): void {
+    const foot = this.box.querySelector('.qt-foot')
+    if (!foot || !this.draft) return
+    const clear = foot.querySelector('[data-qt="clear"]')
+    if (!this.canClear(this.draft.root)) clear?.remove()
+    else if (!clear) foot.prepend(this.clearEl(this.draft.root))
+  }
+
+  private canClear(root: TreeGroup): boolean {
+    return !!this.deps.live && this.deps.reset?.clearDistinct?.() !== false && root.items.some((x) => !this.scoped(x, root))
+  }
+
+  private clearEl(root: TreeGroup): HTMLButtonElement {
+    const clear = buttonEl(t('ui.filter.clearAll'), 'qt-word', 'clear')
+    clear.addEventListener('click', () => {
+      this.edit(() => {
+        // 范围不是用户加的条件，清除时留着；不要范围点它自己的 ×
+        root.items = root.items.filter((x) => this.scoped(x, root))
+      })
+      this.box.querySelector<HTMLElement>('[data-qt="add"]')?.focus({ preventScroll: true })
+    })
+    return clear
   }
 
   /** 对整份条件做的事；一件都没有就不占这一行 */
-  private footEl(root: TreeGroup): HTMLElement[] {
+  private footEl(root?: TreeGroup): HTMLElement[] {
     const acts: HTMLElement[] = []
-    if (this.deps.reset?.changed()) {
+    if (root && this.canClear(root)) acts.push(this.clearEl(root))
+    if (this.deps.refFilter) acts.push(this.deps.refFilter)
+    if (this.deps.reset) {
       const reset = buttonEl(t('ui.query.tree.reset'), 'qt-word', 'reset')
-      reset.addEventListener('click', () => this.deps.reset?.run())
+      reset.addEventListener('click', () => {
+        this.deps.reset?.run()
+        // 未填完的行不在已存条件里，即使条件没变也要丢掉草稿。
+        this.render(true)
+        this.box.querySelector<HTMLElement>('[data-qt="add"]')?.focus({ preventScroll: true })
+      })
       acts.push(reset)
     }
-    if (root.items.length > 0 && this.deps.live) {
-      if (root.items.some((x) => !this.scoped(x, root))) {
-        const clear = buttonEl(t('ui.filter.clearAll'), 'qt-word', 'clear')
-        clear.addEventListener('click', () => {
-          this.edit(() => {
-            // 范围不是用户加的条件，清除时留着；不要范围点它自己的 ×
-            root.items = root.items.filter((x) => this.scoped(x, root))
-          })
-          this.box.querySelector<HTMLElement>('[data-qt="add"]')?.focus({ preventScroll: true })
-        })
-        acts.push(clear)
-      }
-      if (this.deps.onSave) {
-        const save = buttonEl(t('ui.mount.materialize'), 'qt-word', 'save')
-        save.addEventListener('click', () => this.deps.onSave?.(save))
-        acts.push(save)
-      }
+    if (root && root.items.length > 0 && this.deps.live && this.deps.onSave) {
+      const save = buttonEl(t('ui.mount.materialize'), 'qt-word', 'save')
+      save.addEventListener('click', () => this.deps.onSave?.(save))
+      acts.push(save)
     }
     if (acts.length === 0) return []
     const foot = document.createElement('div')

@@ -14,7 +14,8 @@
  */
 import { declaredFieldIds, prop, COLOR_PROP, ICON_PROP, type Block } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { renderIcon } from '../icons.ts'
+import type { TagAction } from '../../core/automation/tag-actions.ts'
+import { createIcon, renderIcon } from '../icons.ts'
 import { hasTagPayload, setDragTag } from '../dnd.ts'
 import { makeTagChipEl } from './run-dom.ts'
 import { isTagFieldsOpen } from './tag-fields-open.ts'
@@ -72,6 +73,60 @@ export function makeTaggedChip(hostId: string, tag: Block, name: string): HTMLEl
   return chip
 }
 
+export interface TagActionControls {
+  forBlock(block: Block): readonly TagAction[]
+  run(hostId: string, action: TagAction): void
+  menu?(hostId: string, tagId: string, el: HTMLElement, rect: DOMRect): void
+}
+
+/** 按钮与 chip 平级。嵌入 chip 会把按键、拖拽和右键交给标签导航。 */
+export function withTagActions(block: Block, chips: HTMLElement[], controls?: TagActionControls): HTMLElement[] {
+  if (!controls || !chips.length) return chips
+  const actions = controls.forBlock(block)
+  if (!actions.length) return chips
+  const nodes: HTMLElement[] = []
+  for (const chip of chips) {
+    nodes.push(chip)
+    const action = actions.find((item) => item.tagId === chip.dataset.tagId)
+    if (!action) continue
+    const tag = chip.querySelector('.tag-chip-label')?.textContent ?? ''
+    const tip = t('ui.chip.runTagAction', { tag, action: action.title })
+    const prev = chip.nextElementSibling
+    if (
+      prev instanceof HTMLButtonElement &&
+      prev.dataset.tagAction === action.tagId &&
+      prev.dataset.recipeId === action.recipeId &&
+      prev.dataset.automationId === action.automationId &&
+      prev.dataset.tip === tip
+    ) {
+      nodes.push(prev)
+      continue
+    }
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'tag-action'
+    button.dataset.tagAction = action.tagId
+    button.dataset.recipeId = action.recipeId
+    if (action.automationId) button.dataset.automationId = action.automationId
+    button.dataset.tip = tip
+    button.setAttribute('aria-label', tip)
+    const label = document.createElement('span')
+    label.className = 'ui-ellipsis'
+    label.textContent = action.title
+    button.append(createIcon('sparkles', 'sm'), label)
+    button.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    button.addEventListener('click', (e) => {
+      e.stopPropagation()
+      controls.run(block.id, action)
+    })
+    nodes.push(button)
+  }
+  return nodes
+}
+
 /**
  * 让一枚块标签 chip 成为**拖源**：载荷只有标签身份，宿主块 id 留在悬停记忆里
  * （同宿主重排与跨块挂标签靠它分派）。起拖期间的压暗靠 `data-dragging` 成对维护。
@@ -103,9 +158,18 @@ export function wireTagReorderSlot(opts: {
   /** 按 DOM 序读这一槽的标签 id；读不全（集合不一致）⇒ null，整笔拒绝 */
   orderOf: () => string[] | null
   onReorder: (order: string[]) => void
+  accepts?: (dt: DataTransfer | null) => boolean
 }): (chip: HTMLElement) => void {
-  const { host, chipSelector } = opts
+  const { host, chipSelector, accepts = hasTagPayload } = opts
   const draggingOf = (): HTMLElement | null => host.querySelector<HTMLElement>(`${chipSelector}[data-dragging]`)
+  const actionOf = (chip: HTMLElement) => chip.nextElementSibling?.matches('[data-tag-action]') ? chip.nextElementSibling : null
+  const afterChip = (chip: HTMLElement) => (actionOf(chip) ?? chip).nextSibling
+  const moveBefore = (chip: HTMLElement, before: Node | null): void => {
+    if (chip === before || chip.parentNode !== host || (before && before.parentNode !== host)) return
+    const action = actionOf(chip)
+    host.insertBefore(chip, before)
+    if (action) host.insertBefore(action, before)
+  }
   // 预览挪的是被拖节点本身；取消（Esc／落到外面）没有重画来收口 ⇒ dragend 时按起拖位还原
   let homeChip: HTMLElement | null = null
   let homeNext: Node | null = null
@@ -117,7 +181,7 @@ export function wireTagReorderSlot(opts: {
     if (draggingOf()) e.stopPropagation()
   })
   host.addEventListener('drop', (e) => {
-    if (!hasTagPayload(e.dataTransfer)) return
+    if (!accepts(e.dataTransfer)) return
     // 不是本槽在拖（外来标签落到本槽上）⇒ 不接、不拦，冒泡给容器落点挂标签
     if (!draggingOf()) return
     e.preventDefault()
@@ -130,15 +194,15 @@ export function wireTagReorderSlot(opts: {
   return (chip) => {
     chip.addEventListener('dragstart', () => {
       homeChip = chip
-      homeNext = chip.nextSibling
+      homeNext = afterChip(chip)
       landed = false
     })
     chip.addEventListener('dragend', () => {
-      if (!landed && homeChip === chip && chip.parentNode) chip.parentNode.insertBefore(chip, homeNext)
+      if (!landed && homeChip === chip) moveBefore(chip, homeNext)
       if (homeChip === chip) homeChip = null
     })
     chip.addEventListener('dragover', (e) => {
-      if (!hasTagPayload(e.dataTransfer)) return
+      if (!accepts(e.dataTransfer)) return
       e.preventDefault()
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
       const dragging = draggingOf()
@@ -148,7 +212,7 @@ export function wireTagReorderSlot(opts: {
       e.stopPropagation()
       if (dragging === chip) return
       const mid = chip.getBoundingClientRect().left + chip.offsetWidth / 2
-      chip.parentNode?.insertBefore(dragging, e.clientX < mid ? chip : chip.nextSibling)
+      moveBefore(dragging, e.clientX < mid ? chip : afterChip(chip))
     })
   }
 }

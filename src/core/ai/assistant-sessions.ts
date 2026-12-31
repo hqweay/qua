@@ -18,7 +18,8 @@ import {
 import { normalizeAssistantPermissionMode, type AssistantPermissionMode } from './assistant-permission.ts'
 import { materialScopeOf, type AssistantMaterialRef } from './assistant-material.ts'
 import { normalizeAssistantQuotes, type AssistantQuote } from './assistant-quotes.ts'
-import { normalizeAssistantSteers, type AssistantSteerRecord } from './assistant-queue.ts'
+import { assistantSteerTurnText, normalizeAssistantSteers, type AssistantSteerRecord } from './assistant-queue.ts'
+import { assistantChatText } from './assistant.ts'
 import {
   AI_STREAM_REASONING_MAX, AI_STREAM_TOOLS_MAX, AI_TOOL_FIELD_MAX,
   sanitizeToolText, type AiToolInfo, type AiToolStatus,
@@ -394,7 +395,6 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const o = rawObject(item)
     if (!o) continue
     const question = text(o.question)
-    const answer = text(o.text)
     const runId = text(o.runId).trim().slice(0, 200)
     if (question.trim() === '' || typeof o.text !== 'string') continue
     const sources: AssistantSessionSource[] = []
@@ -430,6 +430,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const questions = normalizePersistedAiQuestionCards(o.questions)
     const quotes = normalizeAssistantQuotes(o.quotes)
     const steers = normalizeAssistantSteers(o.steers)
+    const answer = assistantChatText(o.text, assistantSteerTurnText(question, steers))
     const interrupted = o.interrupted === true
     out.push({
       question, text: answer, sources,

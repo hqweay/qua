@@ -27,8 +27,7 @@ export function groupAxisOf(o: {
   records: readonly ViewRecord[]
   fields: readonly ArrangeField[]
   cardinalityOf: (id: string) => 'one' | 'many'
-  /** 多值属性在这张看法里怎么办：大纲归到第一个；看板没法拖，只列不选；表格每组各出现一次 */
-  multi: 'first' | 'off' | 'each'
+  multi: 'first' | 'each'
   extra?: readonly ArrangeOption[]
   pick: (key: string) => void
 }): ArrangeAxis {
@@ -39,7 +38,6 @@ export function groupAxisOf(o: {
       icon: groupIcon(c.key, o.fields.find((f) => f.id === c.key)?.kind),
       count: c.count,
       ...(c.names !== undefined ? { names: c.names } : {}),
-      ...(c.multi && o.multi === 'off' ? { disabled: true, tip: t('ui.query.group.multiCards').replace(/^ · /, '') } : {}),
       ...(c.multi && o.multi === 'first' ? { tip: t('ui.view.arrange.multi') } : {}),
     }),
   )

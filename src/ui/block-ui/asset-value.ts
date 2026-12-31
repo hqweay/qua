@@ -11,10 +11,10 @@
  * ⚠️ **单值与多值同一条读法**（`assetRefsOf`）：值控件和块下投影都不许用
  *    `String(value)`——数组会被压成 `a,b`，下一次写入就把多值抹成单值。
  */
-import { assetRefKindOf } from '../../core/index.ts'
+import { assetRefKindOf, isImageAssetRow, type FieldRow } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { assetViewUsable, isImageMime, type AssetView } from '../../core/infra/assets.ts'
-import { assetClickActionOf, assetMetaOf, assetRefView, formatBytesOf, markAssetMissing } from '../../view/asset-views.ts'
+import { assetClickActionOf, assetMetaOf, assetRefView, formatBytesOf, markAssetMissing, type AssetClickAction } from '../../view/asset-views.ts'
 import { openImageLightbox } from '../overlay/lightbox.ts'
 import { renderIcon } from '../../view/icons.ts'
 
@@ -197,23 +197,27 @@ export function makeAssetThumb(ref: string, opts: AssetThumbOptions = {}): HTMLE
 }
 
 export interface AssetActivateDeps {
-  /** lightbox 标题（块下行用栏名；正文原子用 run 上的文件名） */
-  label: string
-  /** 外态链接交给系统浏览器（`App.openExternal` 的注入点；被拒时的文案由那一层给） */
   openUrl: (url: string) => void
-  /** 其余情形的详情落点（面板那一栏／原子详情浮层由调用方给） */
   onDetails: () => void
 }
 
-/**
- * **点一枚资产露面**的默认动作（判据在 `assetClickActionOf`，这里只执行）。
- *
- * 块下行、面板值控件、正文原子共用这一份——分两处写就会出现
- * 「正文里点图能放大、块下点图没反应」这种只在某处复现的差别。
- */
-export function activateAssetRef(ref: string, deps: AssetActivateDeps): void {
+function showImage(action: AssetClickAction, label: string): boolean {
+  if (action.t !== 'lightbox') return false
+  openImageLightbox({ url: action.url, label, subtitle: action.subtitle })
+  return true
+}
+
+export function previewAssetImage(ref: string, label: string): boolean {
+  return showImage(assetClickActionOf(ref, 'image'), label)
+}
+
+export function activateAssetRef(ref: string, row: FieldRow, thumb: HTMLElement, deps: AssetActivateDeps): void {
+  if (isImageAssetRow(row)) {
+    // 加载失败后缩略图已退为状态提示，不能打开空白查看器或跳到浏览器。
+    if (!thumb.querySelector('img') || !previewAssetImage(ref, row.label)) deps.onDetails()
+    return
+  }
   const action = assetClickActionOf(ref)
   if (action.t === 'external') deps.openUrl(action.url)
-  else if (action.t === 'lightbox') openImageLightbox({ url: action.url, label: deps.label, subtitle: action.subtitle })
-  else deps.onDetails()
+  else if (!showImage(action, row.label)) deps.onDetails()
 }

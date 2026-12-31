@@ -9,13 +9,13 @@
 import {
   PAGE_COLUMN,
   axesFor,
+  cardCoverRatioOf,
   cardLayoutOf,
   chipsOfFilter,
   filterAddAtom,
   filterDropAtom,
   filterNodeActive,
   filterSetMode,
-  groupChoicesOf,
   groupsByStructure,
   isImageAssetRow,
   quickFilterNodeLeafCount,
@@ -25,7 +25,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import type { Row } from '../overlay/layers.ts'
 import { CALENDAR_MODES } from './calendar-time.ts'
-import { STRUCTURE_GROUP, displayCandidatesOf } from './view-axes.ts'
+import { STRUCTURE_GROUP, cardGroupDirections, displayCandidatesOf, groupOptionsOf } from './view-axes.ts'
 import { viewAxesWriteOf, type ViewOptionsDeps } from './view-options.ts'
 
 export interface ViewOptionsMenuHooks {
@@ -102,41 +102,14 @@ export function viewOptionsMenuRows(deps: ViewOptionsDeps, hooks: ViewOptionsMen
       }
       }
     } else {
-      const cards = view.kind === 'cards'
-    const structureOk = cards && source.kind === 'children'
-    const choices = groupChoicesOf(deps.records(), {
-      fields: deps.fields(),
-      ...(deps.cardinalityOf ? { cardinalityOf: deps.cardinalityOf } : {}),
-    })
-    const opts: { id: string; label: string; disabled?: boolean }[] = [
-      { id: '', label: t('ui.query.group.none') },
-      ...(structureOk ? [{ id: STRUCTURE_GROUP, label: t('ui.query.group.structure') }] : []),
-      ...choices.map((c) => {
-        const multi = c.multi ? (cards ? t('ui.query.group.multiCards') : t('ui.query.group.multi')) : ''
-        const disabled = cards && c.multi
-        return {
-          id: c.key,
-          label: withCoverage(`${c.label}${multi}`, c.count, c.total),
-          ...(disabled ? { disabled: true } : {}),
-        }
-      }),
-    ]
-    groupHint = opts.find((o) => o.id === groupCurrent)?.label ?? (groupCurrent === '' ? t('ui.query.group.none') : groupCurrent)
-    for (const o of opts) {
-      groupChildren.push(
-        choice(
-          `viewopt/group/${o.id || 'none'}`,
-          o.label,
-          o.id === groupCurrent,
-          () => {
+      const opts = groupOptionsOf(source, view, deps)
+      groupHint = opts.find((o) => o.id === groupCurrent)?.label ?? (groupCurrent === '' ? t('ui.query.group.none') : groupCurrent)
+      for (const o of opts) {
+        groupChildren.push(
+          choice(`viewopt/group/${o.id || 'none'}`, o.label, o.id === groupCurrent, () => {
             const structure = o.id === STRUCTURE_GROUP
-            write.group({
-              groupBy: structure ? '' : o.id,
-              ...(structure ? { structure: true as const } : {}),
-            })
-          },
-          o.disabled ? { disabled: true } : {},
-        ),
+            write.group({ groupBy: structure ? '' : o.id, ...(structure ? { structure: true as const } : {}) })
+          }),
         )
       }
     }
@@ -513,7 +486,25 @@ export function viewOptionsMenuRows(deps: ViewOptionsDeps, hooks: ViewOptionsMen
         ],
       },
     ]
-    if (cardLayoutOf(view) === 'grid') {
+    const layout = cardLayoutOf(view)
+    if (layout !== 'grid') {
+      const directions = cardGroupDirections(layout)
+      const active = directions.find((o) => o.selected)!
+      const direction: Row = {
+        id: 'viewopt/cards/groupDirection',
+        label: t('ui.view.opt.groupDirection'),
+        icon: active.icon,
+        hint: active.label,
+        children: directions.map(({ value, label, selected }) =>
+          choice(`viewopt/cards/groupDirection/${value}`, label, selected, () => {
+            if (!selected) write.cards?.({ groupDirection: value })
+          }),
+        ),
+      }
+      cardRows.push({ ...direction, group: G_CARDS })
+      groupChildren.unshift(direction)
+    }
+    if (layout !== 'columns') {
       const columns = view.cards?.columns
       cardRows.push({
         id: 'viewopt/cards/columns',
@@ -530,25 +521,34 @@ export function viewOptionsMenuRows(deps: ViewOptionsDeps, hooks: ViewOptionsMen
           )),
         ],
       })
-    }
-    if (preset === 'gallery') {
-      const gallery = view.cards?.gallery
-      const coverOn = gallery?.cover !== 'none'
+      const masonry = view.cards?.masonry === true
       cardRows.push({
-        id: 'viewopt/cards/cover',
-        label: t('ui.view.opt.coverRow'),
-        icon: 'lucide:image',
+        id: 'viewopt/cards/masonry',
+        label: t('ui.view.opt.masonry'),
+        icon: 'lucide:layout-dashboard',
         group: G_CARDS,
-        hint: coverOn ? t('ui.view.opt.coverOwn') : t('ui.view.opt.coverNone'),
-        children: [
-          choice('viewopt/cards/cover/own', t('ui.view.opt.coverOwn'), coverOn, () =>
-            write.cards?.({ cover: 'own' }),
-          ),
-          choice('viewopt/cards/cover/none', t('ui.view.opt.coverNone'), !coverOn, () =>
-            write.cards?.({ cover: 'none' }),
-          ),
-        ],
+        hint: masonry ? t('ui.view.opt.masonryOn') : t('ui.view.opt.masonryOff'),
+        onActivate: () => write.cards?.({ masonry: !masonry }),
       })
+    }
+    const gallery = view.cards?.gallery
+    const coverOn = gallery?.cover !== 'none'
+    cardRows.push({
+      id: 'viewopt/cards/cover',
+      label: t('ui.view.opt.coverRow'),
+      icon: 'lucide:image',
+      group: G_CARDS,
+      hint: coverOn ? t('ui.view.opt.coverOwn') : t('ui.view.opt.coverNone'),
+      children: [
+        choice('viewopt/cards/cover/own', t('ui.view.opt.coverOwn'), coverOn, () =>
+          write.cards?.({ cover: 'own' }),
+        ),
+        choice('viewopt/cards/cover/none', t('ui.view.opt.coverNone'), !coverOn, () =>
+          write.cards?.({ cover: 'none' }),
+        ),
+      ],
+    })
+    if (preset === 'gallery') {
       const titleOn = gallery?.title !== false
       cardRows.push({
         id: 'viewopt/cards/title',
@@ -565,42 +565,42 @@ export function viewOptionsMenuRows(deps: ViewOptionsDeps, hooks: ViewOptionsMen
           ),
         ],
       })
-      if (coverOn) {
-        const assets = deps.fields().filter((f) => f.kind !== undefined && isImageAssetRow({ kind: f.kind, format: f.format }))
-        const coverCurrent = gallery?.coverProp ?? ''
-        cardRows.push({
-          id: 'viewopt/cards/coverProp',
-          label: t('ui.view.opt.coverField'),
-          icon: 'lucide:image',
-          group: G_CARDS,
-          hint: coverCurrent === '' ? t('ui.view.opt.coverAuto') : (assets.find((f) => f.id === coverCurrent)?.label ?? fieldLabel(coverCurrent)),
-          children: [
-            { id: '', label: t('ui.view.opt.coverAuto') },
-            ...assets.map((f) => ({ id: f.id, label: f.label, names: f.names })),
-          ].map((o) =>
-            choice(`viewopt/cards/coverProp/${o.id || 'auto'}`, o.label, o.id === coverCurrent, () =>
-              write.cards?.({ coverProp: o.id }),
-            ),
+    }
+    if (coverOn) {
+      const assets = deps.fields().filter((f) => f.kind !== undefined && isImageAssetRow({ kind: f.kind, format: f.format }))
+      const coverCurrent = gallery?.coverProp ?? ''
+      cardRows.push({
+        id: 'viewopt/cards/coverProp',
+        label: t('ui.view.opt.coverField'),
+        icon: 'lucide:image',
+        group: G_CARDS,
+        hint: coverCurrent === '' ? t('ui.view.opt.coverAuto') : (assets.find((f) => f.id === coverCurrent)?.label ?? fieldLabel(coverCurrent)),
+        children: [
+          { id: '', label: t('ui.view.opt.coverAuto') },
+          ...assets.map((f) => ({ id: f.id, label: f.label, names: f.names })),
+        ].map((o) =>
+          choice(`viewopt/cards/coverProp/${o.id || 'auto'}`, o.label, o.id === coverCurrent, () =>
+            write.cards?.({ coverProp: o.id }),
           ),
-        })
-        const ratio = gallery?.coverRatio ?? '16:9'
-        const ratios = [
-          ['16:9', t('ui.view.opt.ratioWide')],
-          ['4:3', t('ui.view.opt.ratioFourThree')],
-          ['1:1', t('ui.view.opt.ratioSquare')],
-          ['native', t('ui.view.opt.ratioNative')],
-        ] as const
-        cardRows.push({
-          id: 'viewopt/cards/ratio',
-          label: t('ui.view.opt.coverRatio'),
-          icon: 'lucide:ratio',
-          group: G_CARDS,
-          hint: ratios.find(([id]) => id === ratio)?.[1] ?? ratio,
-          children: ratios.map(([id, label]) =>
-            choice(`viewopt/cards/ratio/${id}`, label, id === ratio, () => write.cards?.({ coverRatio: id })),
-          ),
-        })
-      }
+        ),
+      })
+      const ratio = cardCoverRatioOf(view)
+      const ratios = [
+        ['native', t('ui.view.opt.ratioNative')],
+        ['16:9', t('ui.view.opt.ratioWide')],
+        ['4:3', t('ui.view.opt.ratioFourThree')],
+        ['1:1', t('ui.view.opt.ratioSquare')],
+      ] as const
+      cardRows.push({
+        id: 'viewopt/cards/ratio',
+        label: t('ui.view.opt.coverRatio'),
+        icon: 'lucide:ratio',
+        group: G_CARDS,
+        hint: ratios.find(([id]) => id === ratio)?.[1] ?? ratio,
+        children: ratios.map(([id, label]) =>
+          choice(`viewopt/cards/ratio/${id}`, label, id === ratio, () => write.cards?.({ coverRatio: id })),
+        ),
+      })
     }
     rows.push(...cardRows)
   }

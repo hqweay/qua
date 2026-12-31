@@ -347,20 +347,16 @@ export function treeRowOf(node: QueryNode): TreeRow | null {
     if (typeof node.ref === 'string') return { kind: 'ref', target: node.ref }
     /**
      * 对象形态分两半：**缺 `to`**（不限目标）可编辑——值位「目标」就是空的，
-     * 拼回去还是对象；**有 `kind` 收窄**的指名目标也可编辑（拼回带 kind 的对象，
-     * 与 canonical 字节相等）。只有 `{ref:{to}}`（对象、无 kind）拼回去会变字符串形态
-     * ——语义同、字节不同，`specKey` 会误判「条件变了」⇒ 走只读 JSON。
+     * 拼回去还是对象；有 `to` 的 ref 走 canonical 字符串形态（kind 收窄则保留对象）。
+     * 先收成 canonical 形状再拼，避免同一条件只因落盘前写成 `{to}` 就退到只读 JSON。
      */
-    if (node.ref.to === undefined || node.ref.kind !== undefined) {
-      const kinds =
-        node.ref.kind === undefined
-          ? undefined
-          : typeof node.ref.kind === 'string'
-            ? [node.ref.kind]
-            : [...node.ref.kind]
-      return { kind: 'ref', target: node.ref.to ?? '', ...(kinds ? { kinds } : {}) }
-    }
-    return null
+    const kinds =
+      node.ref.kind === undefined
+        ? undefined
+        : typeof node.ref.kind === 'string'
+          ? [node.ref.kind]
+          : [...node.ref.kind]
+    return { kind: 'ref', target: node.ref.to ?? '', ...(kinds ? { kinds } : {}) }
   }
   if ('is' in node) return { kind: 'is', target: node.is }
   if ('mark' in node) {

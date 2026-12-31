@@ -33,6 +33,7 @@ export const STATE_SUBJECT = {
   journalMounts: 'library',
   palettePins: 'library',
   slashPins: 'library',
+  tagPins: 'library',
   filterPresets: 'library',
   customThemes: 'library',
   savedSearches: 'library',
@@ -104,6 +105,7 @@ export const STATE_SUBJECT = {
   // 条目指向库里的块，但「这台机器刚关了什么」不该同步给别的设备；跨库由条目自带的库 id 隔开
   closedTabs: 'device',
   splitLayouts: 'device',
+  subjectRelationOrders: 'device',
 } as const satisfies Record<StateKey, StateSubject>
 
 export type LibraryPrefKey = {

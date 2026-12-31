@@ -37,7 +37,7 @@ import { WIDGET_SCHEME } from '../src/core/widget/widget.ts'
 import { checkExternalUrl } from '../src/core/relations/link.ts'
 import { fetchLinkFavicon } from './link-favicon.ts'
 import { contextSelectionHasContent, textMenuTemplate } from './context-menu.ts'
-import { parseChromeTheme, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
+import { parseChromeTheme, stepPageZoom, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 import { API_PORT, createApiServer, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
 import { MachineGateway } from './machine-gateway.ts'
@@ -83,6 +83,7 @@ import {
   type AiRunSurface,
 } from './diagnostics/recorder.ts'
 import { LibraryManager, type OpenFailure } from './library/windows.ts'
+import { focusMainWindowOrRetry } from './library/launch.ts'
 import { KernelRegistry } from './kernel-registry.ts'
 import { installQuickNote } from './quick-note.ts'
 import { createBossKeyController } from './boss-key.ts'
@@ -801,6 +802,16 @@ async function installCliFromMenu(): Promise<void> {
 }
 
 function buildMenu(): Menu {
+  const zoom = (direction: 'in' | 'out'): MenuItemConstructorOptions['click'] => (_item, win) => {
+    const contents = webContents.getFocusedWebContents() ?? (win instanceof BrowserWindow ? win.webContents : null)
+    if (contents) stepPageZoom(contents, direction)
+  }
+  const zoomItems: MenuItemConstructorOptions[] = [
+    { role: 'resetZoom', label: t('menu.item.actualSize') },
+    { label: t('menu.item.zoomIn'), accelerator: 'CommandOrControl+Plus', click: zoom('in') },
+    { label: t('menu.item.zoomIn'), accelerator: 'CommandOrControl+=', click: zoom('in'), visible: false },
+    { label: t('menu.item.zoomOut'), accelerator: 'CommandOrControl+-', click: zoom('out') },
+  ]
   /** 刷新只在 dev 出现；DevTools 两项形态都保留（用户排查入口）。 */
   const devItems: MenuItemConstructorOptions[] = DEV_URL
     ? [
@@ -811,9 +822,7 @@ function buildMenu(): Menu {
             { role: 'forceReload', label: t('menu.item.forceReload') },
             { role: 'toggleDevTools', label: t('menu.item.devTools') },
             { type: 'separator' },
-            { role: 'resetZoom', label: t('menu.item.actualSize') },
-            { role: 'zoomIn', label: t('menu.item.zoomIn') },
-            { role: 'zoomOut', label: t('menu.item.zoomOut') },
+            ...zoomItems,
             { type: 'separator' },
             { role: 'togglefullscreen', label: t('menu.item.fullscreen') },
           ],
@@ -823,9 +832,7 @@ function buildMenu(): Menu {
         {
           label: t('menu.bar.view'),
           submenu: [
-            { role: 'resetZoom', label: t('menu.item.actualSize') },
-            { role: 'zoomIn', label: t('menu.item.zoomIn') },
-            { role: 'zoomOut', label: t('menu.item.zoomOut') },
+            ...zoomItems,
             { type: 'separator' },
             { role: 'toggleDevTools', label: t('menu.item.devTools') },
             { type: 'separator' },
@@ -1387,6 +1394,12 @@ const delegationService: DelegationService = createDelegationService({
 })
 
 app.on('web-contents-created', (_e, contents) => {
+  if (contents.getType() === 'window') {
+    contents.on('zoom-changed', (event, direction) => {
+      event.preventDefault()
+      stepPageZoom(contents, direction)
+    })
+  }
   contents.once('destroyed', () => {
     delegationService.releaseSender(contents.id)
   })
@@ -2484,20 +2497,39 @@ async function serveApp(request: Request): Promise<Response> {
  * 固定 id：自检能对着注册表里该条目的 `path` 核对，不靠随机回读；
  * 老用户在 `app.json` 里已有库时完全不走这里。
  */
+let bootLibrariesInFlight: Promise<void> | null = null
+
 async function bootLibraries(): Promise<void> {
+  if (bootLibrariesInFlight) return bootLibrariesInFlight
+  const attempt = bootLibrariesOnce()
+  bootLibrariesInFlight = attempt
+  try {
+    await attempt
+  } finally {
+    if (bootLibrariesInFlight === attempt) bootLibrariesInFlight = null
+  }
+}
+
+async function bootLibrariesOnce(): Promise<void> {
   const loaded = loadRegistry(REGISTRY_IO)
   const last = loaded.registry.lastOpenedId
+  let lastFailure: OpenFailure | null = null
   if (last) {
     const r = await manager.open(last)
     if (r.status === 'ok') return
     console.warn('[library] lastOpenedId failed to open, falling back', r.failure)
+    lastFailure = r.failure
   }
-  const first = loaded.registry.libraries[0]
+  const first = loaded.registry.libraries.find((entry) => entry.id !== last)
   if (first) {
     const r = await manager.open(first.id)
     if (r.status === 'ok') return
     console.warn('[library] first library failed to open', r.failure)
     failBox(r.failure)
+    return
+  }
+  if (lastFailure) {
+    failBox(lastFailure)
     return
   }
   const r = await manager.create(HELP_LIBRARY_ID, t('library.helpName'))
@@ -2545,23 +2577,17 @@ function watchRendererCrash(w: BrowserWindow): void {
   })
 }
 
-/** 聚焦最后聚焦的那扇窗口（恢复「上次全部窗口」后置）；没有存活窗口返回 false。 */
-function focusLastAppWindow(): boolean {
-  const wins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed())
-  const w = wins[wins.length - 1]
-  if (!w) return false
-  if (w.isMinimized()) w.restore()
-  w.show()
-  w.focus()
-  return true
-}
-
-/** 托盘「显示」入口：先恢复老板键/后台常驻藏起来的窗口，都没有再聚焦最后窗或重开最后库。 */
-function revealApp(): void {
+function revealApp(link?: string): void {
   const bossRevealed = bossKey.revealHidden()
   const residentRevealed = resident.restoreHidden()
-  if (bossRevealed || residentRevealed) return
-  if (!focusLastAppWindow() && bootReady) void bootLibraries()
+  if (link) {
+    void handleBlockLink(link)
+    return
+  }
+  // 恢复过主窗就保留原焦点顺序；只恢复快记窗时仍需重新开库。
+  const windows = manager.liveWindows()
+  if ((bossRevealed || residentRevealed) && windows.length > 0) return
+  focusMainWindowOrRetry(windows, bootReady, () => { void bootLibraries() })
 }
 
 // 单实例：第二次从 Finder 双击只是把已有窗口拉到前面（而不是起第二个 app 抢同一份库）
@@ -2569,16 +2595,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', (_e, commandLine) => {
-    const link = commandLine.find((a) => a.startsWith(`${BLOCK_LINK_SCHEME}://`))
-    // 老板键/后台常驻藏着的窗口先恢复（保住原来的焦点顺序）；再投块链接
-    const bossRevealed = bossKey.revealHidden()
-    const residentRevealed = resident.restoreHidden()
-    if (link) {
-      void handleBlockLink(link)
-      return
-    }
-    if (bossRevealed || residentRevealed) return
-    focusLastAppWindow()
+    revealApp(commandLine.find((a) => a.startsWith(`${BLOCK_LINK_SCHEME}://`)))
   })
 
   void app.whenReady().then(async () => {
@@ -2697,14 +2714,7 @@ if (!app.requestSingleInstanceLock()) {
     const initial = initialBlockLink()
     if (initial) void handleBlockLink(initial)
 
-    app.on('activate', () => {
-      // 老板键/后台常驻藏起来的窗口：点 Dock 图标先恢复它们（不另开窗）
-      const bossRevealed = bossKey.revealHidden()
-      const residentRevealed = resident.restoreHidden()
-      if (bossRevealed || residentRevealed) return
-      // macOS：点 Dock 图标且没有窗口时重开最后库
-      if (BrowserWindow.getAllWindows().length === 0) void bootLibraries()
-    })
+    app.on('activate', () => revealApp())
   })
 
 

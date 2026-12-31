@@ -899,8 +899,6 @@ function commandDecls() {
   // ① TS/组件代码：颜色 + 长度都不许有
   const TS_WL_FILES = new Set(['src/core/infra/msg.ts', 'src/core/infra/bootstrap.ts'])
   const TS_WL_PREFIXES = ['src/core/fixtures/']
-  // 内联 SVG 数据 URI 的取色：data URI 里的 SVG 看不见页面 CSS 变量（不是"懒得抽"）
-  const SVG_URI_WL = /hsl\(|rgba\(/
   const hits = []
   const wl = []
   for (const f of codeFiles) {
@@ -910,7 +908,6 @@ function commandDecls() {
     const lines = src.split('\n')
     for (const lit of literalsOf(sf)) {
       if (!COLOR_LIT.test(lit.text) && !LENGTH_LIT.test(lit.text)) continue
-      const inThumb = r === 'src/view/editor/block-dom.ts' && SVG_URI_WL.test(lit.text)
       // `identityColorCss` 的拼装串：颜色值来自**数据**（`_color` 的板 key／用户 hex），
       // 这里是「数据 → CSS 值」的唯一翻译点（soft 现算、暗色提亮都在这一处）——
       // 串里没有设计 token，出现 color-mix／light-dark／`oklch(from …)` 只是推导语法
@@ -922,7 +919,7 @@ function commandDecls() {
       const inOverlayColor =
         r === 'electron/window-chrome.ts' && /TITLEBAR_OVERLAY_COLOR\s*=/.test(lines[lit.line - 1] ?? '')
       const row = `${r}:${lit.line}  ${JSON.stringify(lit.text.slice(0, 60))}`
-      if (inThumb || inShellBg || inIdentity || inOverlayColor) wl.push(row)
+      if (inShellBg || inIdentity || inOverlayColor) wl.push(row)
       else hits.push(row)
     }
   }
@@ -967,7 +964,7 @@ function commandDecls() {
     title: '禁颜色 / 间距字面量（TS 组件代码里一个都不许有；styles/tokens.css 的 token 段是唯一允许处）',
     method: `①AST 扫 TS 字符串与模板片段里的 #hex／rgb()/hsl() 与 px/rem/em/pt/vh/vw；②styles/tokens.css 按 /* @token:begin */…/* @token:end */ 切段，其它分片整份扫，段外只查颜色字面量（门禁 4 的口径）`,
     scope: `src/**/*.ts · electron/**/*.ts（${codeFiles.length} 个文件）· src/**/*.css 的非 token 段（token 段 ${tokenLines} 行，仅 styles/tokens.css）`,
-    whitelist: `src/core/infra/msg.ts · src/core/fixtures/** ＋ src/core/infra/bootstrap.ts（假数据口袋里没有样式）· view/editor.ts 的 \`thumbUri\` 内联 SVG 数据 URI 取色（${wl.filter((x) => x.startsWith('src/view/editor/editor.ts')).length} 处：data URI 里的 SVG 读不到页面 CSS 变量，颜色又是按内容 hash **算**出来的，不是设计 token）· electron/main.ts 的 \`BrowserWindow.backgroundColor\`（${wl.filter((x) => x.startsWith('electron/main.ts')).length} 处：主进程没有 CSS，首帧前的窗口底色只能由 shell 给）· electron/window-chrome.ts 的 \`TITLEBAR_OVERLAY_COLOR\`（${wl.filter((x) => x.startsWith('electron/window-chrome.ts')).length} 处：原生控件条透明底色壳侧常量，没有 CSS 变量可读）`,
+    whitelist: `src/core/infra/msg.ts · src/core/fixtures/** ＋ src/core/infra/bootstrap.ts（假数据口袋里没有样式）· electron/main.ts 的 \`BrowserWindow.backgroundColor\`（${wl.filter((x) => x.startsWith('electron/main.ts')).length} 处：主进程没有 CSS，首帧前的窗口底色只能由 shell 给）· electron/window-chrome.ts 的 \`TITLEBAR_OVERLAY_COLOR\`（${wl.filter((x) => x.startsWith('electron/window-chrome.ts')).length} 处：原生控件条透明底色壳侧常量，没有 CSS 变量可读）`,
     hits: hits.length + cssHits.length,
     detail: [...hits, ...cssHits],
     note: wl.length ? `白名单明细：${wl.join('｜')}` : '',
@@ -1127,12 +1124,9 @@ function commandDecls() {
   // 载体换到属性袋（`props._lists`）之后，同一条理由对 `.roles` 也成立，而且更凶：
   // 裸读拿到的是 `undefined`，`(b.roles?.length ?? 0) === 0` 这种写法会静默恒真
   // ⇒ **所有块都成了「无露面」**，页/标签/日记的每一条身份判据同时翻转，一个红灯都没有。
-  // ⇒ `.roles` 只许出现在模型实现里（唯一实现），别处一律走 `hasList`／`listsOf`／`identityTags`。
-  const ROLES_IMPL = 'src/core/model/model.ts'
   // 查询条件的实现与序列化：这几处读的 `.role` 是条件原子的键，不是块的列表判定
   const QUERY_LANG = new Set([
     'src/core/query/query.ts',
-    'src/core/query/query-view.ts',
     'src/core/query/query-tree.ts',
     'src/core/query/candidates.ts',
     // 条件树 → SQL 候选计划：读的 `.role` 同样是条件原子的键（计划形状不是块的列表判定）
@@ -1161,8 +1155,7 @@ function commandDecls() {
         const isQueryLang = QUERY_LANG.has(r)
         if (!isDataset && !isQueryLang) push(n, '读了单值 `.role`')
       }
-      // ①b `x.roles`（唯一允许的读点在模型实现里）
-      if (ts.isPropertyAccessExpression(n) && n.name.text === 'roles' && r !== ROLES_IMPL) {
+      if (ts.isPropertyAccessExpression(n) && n.name.text === 'roles') {
         push(n, '读了裸 `.roles`（走 hasList／listsOf／identityTags）')
       }
       // ② `x['role']`
@@ -1187,7 +1180,7 @@ function commandDecls() {
     title: '列表判定只走 `hasList`（禁读单值 `.role` 与裸 `.roles`）',
     method: `AST 扫 src/**/*.ts 的 \`x.role\`／\`x.roles\` 属性访问、\`x["role"]\` 元素访问、\`const { role } = …\` 解构；\`el.dataset.role\` 豁免（DOM 属性，不是块的列表判定）`,
     scope: `src/**/*.ts（${srcFiles.length} 个文件）`,
-    whitelist: `\`el.dataset.role\`（写入 DOM 供 CSS 选择，承的是身份**外观**契约）· \`${ROLES_IMPL}\`（列表集合的唯一实现处）· 查询条件原子的键（\`{ role: 'journal' }\`，读的是 QueryNode 形状不是块）：src/core/query/query.ts ＋ query-view.ts ＋ query-tree.ts ＋ candidates.ts ＋ query-candidates.ts ＋ ui/query/* ＋ migrations/query-conditions.ts ＋ views/quick-filter.ts · 列表**写入**请走 \`addList\`／\`removeList\``,
+    whitelist: `el.dataset.role 供 CSS 读取身份。查询条件的 role 原子只在 ${[...QUERY_LANG].join('、')} 解析。`,
     hits: hits.length,
     detail: hits,
     note: '为什么必须机检：列表住进属性袋之后，裸读 `.roles` 恒 `undefined`，表现是「所有块都成了无露面」——页、标签、日记的身份判据同时翻转，类型检查也看不出来',
@@ -4300,14 +4293,27 @@ const blankComments = (s) =>
   const mount = blankComments(readFileSync(join(ROOT, 'src/ui/chrome/mount-area.ts'), 'utf8'))
   const panel = blankComments(readFileSync(join(ROOT, 'src/ui/views/arrange-panel.ts'), 'utf8'))
   const lineOf = (src, at) => src.slice(0, at).split('\n').length
-  for (const m of mount.matchAll(/mount-derived-count|\bfetchCount\(/g)) hits.push(`src/ui/chrome/mount-area.ts:${lineOf(mount, m.index)} 栏名后面又在数条数`)
+  const label = mount.match(/private labelOf\([^)]*\)[^{]*\{([\s\S]*?)\n  \}/)?.[1]
+  if (!label || /\b(count|total|length|snapshot)\b/i.test(label) || !/btn\.textContent = this\.labelOf\(entry\)\s*\n/.test(mount)) {
+    hits.push('src/ui/chrome/mount-area.ts 栏名只显示标签，进度放独立工具区')
+  }
+  if (!/this\.toolsEl\.append\(\s*this\.countEl,\s*this\.filterTool,[^)]*this\.refreshTool\s*\)/.test(mount) || /this\.countEl\.hidden\s*=/.test(mount)) {
+    hits.push('src/ui/chrome/mount-area.ts 各派生栏的计数都在筛选前，刷新放在工具栏末尾')
+  }
+  for (const m of mount.matchAll(/^.*\.fetchCount\(.*$/gm)) {
+    if (!/entry\.source === 'refs' && /.test(m[0])) hits.push(`src/ui/chrome/mount-area.ts:${lineOf(mount, m.index)} 只有反链主动取总数，避免为提及扫全库`)
+  }
+  const progress = mount.match(/private paintProgress\([^)]*\)[^{]*\{([\s\S]*?)\n  \}/)?.[1]
+  if (!progress || !/const total = count\?\.kind === 'exact' \? count\.value : undefined\s*\n/.test(progress)) {
+    hits.push('src/ui/chrome/mount-area.ts 总数只取行流确认的 exact，不得回落到已装载或已渲染行数')
+  }
   const model = panel.match(/export interface ArrangeModel \{([\s\S]*?)\n\}/)?.[1] ?? ''
   const keys = [...model.matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1])
   for (const k of keys) if (!['group', 'sort', 'limit'].includes(k)) hits.push(`src/ui/views/arrange-panel.ts 分组排序面板多了一格：${k}`)
   add({
     id: 81,
     title: '栏名后面不写条数，分组排序面板只管分组和排序',
-    method: '反链面板里不许出现条数元素或 `fetchCount(`；`ArrangeModel` 只许有 group／sort／limit',
+    method: '页签只写栏名。计数在筛选前，刷新在工具栏末尾。只有 refs 主动计数，总数只认 exact。`ArrangeModel` 只许有 group／sort／limit',
     scope: `src/ui/chrome/mount-area.ts、src/ui/views/arrange-panel.ts（${keys.length} 格）`,
     whitelist: '无：折叠在组标题上，显示内容在视图菜单，多选在右键，改指向在选中后的操作条',
     hits: keys.length === 0 ? 1 : hits.length,

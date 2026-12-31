@@ -110,8 +110,12 @@ test('方向挂组与每条各挂：两种形状读得出区别（且各是一�
   assert.deepEqual(chips({ not: { up: { ref: 'x' } } }), ['非·在…之下 · 引用了 x'])
 })
 
+test('只指定目标的引用与字符串引用显示同一条条件，当前宿主的单项组也能编辑', () => {
+  assert.deepEqual(chips({ ref: { to: 'x' } }), ['引用了 x'])
+  assert.deepEqual(chips({ any: [{ ref: { to: '$self' } }] }), chips({ any: [{ ref: '$self' }] }))
+})
+
 test('拆不动的形状照旧说「复合条件」（不猜着拆一半）', () => {
   assert.deepEqual(chips({ up: { not: { tag: 'x' } } }), ['复合条件（用 JSON 编辑）'])
   assert.deepEqual(chips({ up: { down: { tag: 'x' } } }), ['复合条件（用 JSON 编辑）'])
-  assert.deepEqual(chips({ ref: { to: 'x' } }), ['复合条件（用 JSON 编辑）'])
 })

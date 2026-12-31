@@ -4,6 +4,7 @@
  * 进程形态 = 独立 Node 宿主进程（无窗口，本地 socket）；面只通过协议说 `call` / `tx` / `invoke` / `api/*`。
  * 宿主是唯一打开 `qua.db` 的地方；提交成功后才广播，失败不广播、内存回滚。
  */
+import { setImmediate as yieldToIO } from 'node:timers/promises'
 import type { Change, Op, TxOrigin } from '../core/kb/types.ts'
 import type { ApiDeps } from '../app/commands/api.ts'
 import { applyOps } from '../core/kb/diff.ts'
@@ -29,7 +30,7 @@ import { relationWritesOf } from '../core/storage/workset.ts'
 import { snapshotRootsOfOps } from '../core/sync/snapshot-roots.ts'
 import { RESTORE_SNAPSHOT_SETTING } from '../core/sync/snapshot-v2.ts'
 import type { ApiIdempotencyEntry } from '../core/storage/prefs.ts'
-import { isCandidatePlan } from '../core/storage/library-reads.ts'
+import { isCandidatePageCursor, isCandidatePlan } from '../core/storage/library-reads.ts'
 import { candidateBuildOf } from '../core/storage/query-candidates.ts'
 import { openQuerySession, type QuerySession } from '../core/infra/index-port.ts'
 import { QueryCursorError, QueryPaginator, type CandidateSource } from '../core/query/stream.ts'
@@ -941,14 +942,17 @@ export class KernelHost {
   } {
     return {
       roots: async () => ({ status: 'ok' as const, value: readRoots(this.session) }),
-      doc: async (roots) => ({ status: 'ok' as const, value: readDoc(this.session, roots) }),
+      doc: async (roots) => {
+        // 本地 SQLite 同步读写，连续 await 只排微任务，开库握手会被整轮重建挡住。
+        await yieldToIO()
+        return { status: 'ok' as const, value: readDoc(this.session, roots) }
+      },
       blocks: async (ids) => ({ status: 'ok' as const, value: readBlocks(this.session, ids) }),
     }
   }
 
   private async ensureDerived(): Promise<void> {
-    const catalog = readCatalog(this.session)
-    if (catalog.meta.derivedState === 'ready' && catalog.meta.derivedPathVersion === DERIVED_PATH_VERSION) return
+    if (this.candidatePagingReady()) return
     if (!this.derivedRebuilding) {
       this.derivedRebuilding = (async () => {
         try {
@@ -980,6 +984,7 @@ export class KernelHost {
             save: async (writes) => {
               try {
                 saveContent(this.session, writes, { derived: true })
+                await yieldToIO()
                 return { ok: true as const }
               } catch (error) {
                 return { ok: false as const, error }
@@ -1134,7 +1139,11 @@ export class KernelHost {
         }
       case 'candidates': {
         const [plan, after, limit] = args
-        if (!isCandidatePlan(plan) || !isNullableId(after) || !isPageLimit(limit)) return { status: 'bad-args' }
+        if (
+          !isCandidatePlan(plan) ||
+          !isCandidatePageCursor(plan, after) ||
+          !isPageLimit(limit)
+        ) return { status: 'bad-args' }
         try {
           const page = readCandidates(s, plan, { after, limit })
           return { status: 'ok', ids: page.ids, next: page.next }
@@ -1164,7 +1173,7 @@ export class KernelHost {
           const prepared = this.prepareQuery(spec, ctx ?? {})
           const scopeKey = `${prepared.key}@${this.model.rev}#${String(queryLimitOf(spec.limit))}`
           const page = this.queryPaginator.page(prepared.session, prepared.source, spec, after, limit, scopeKey)
-          return { status: 'ok', hits: page.hits, next: page.next }
+          return { status: 'ok', ...page }
         } catch (err) {
           if (err instanceof QueryCursorError) return { status: 'bad-args' }
           return { status: 'error', error: String(err) }
@@ -1207,8 +1216,7 @@ export class KernelHost {
         const [ids, notesInSubtrees] = args
         if (!isRootList(ids) || (notesInSubtrees !== undefined && typeof notesInSubtrees !== 'boolean')) return { status: 'bad-args' }
         try {
-          const state = readSetting(s.db, META_KEYS.derivedState)
-          if (state !== 'ready') return { status: 'ok', rows: [], ready: false }
+          if (!this.candidatePagingReady()) return { status: 'ok', rows: [], ready: false }
           return { status: 'ok', rows: readRelations(s, ids, notesInSubtrees === true), ready: true }
         } catch (err) {
           return { status: 'error', error: String(err) }
@@ -1508,13 +1516,8 @@ export class KernelHost {
         this.broadcast('invalidate', { topics: ['search', 'derived'] })
         return { status: 'ok', rebuild: r.ok }
       }
-      case 'derivedStatus': {
-        const cat = readCatalog(this.session)
-        return {
-          status: 'ok',
-          ready: cat.meta.derivedState === 'ready' && cat.meta.derivedPathVersion === DERIVED_PATH_VERSION,
-        }
-      }
+      case 'derivedStatus':
+        return { status: 'ok', ready: this.candidatePagingReady() }
       case 'syncBookLoad':
         return bookLoad(this.session.db)
       case 'syncBookCtxs':
@@ -1661,4 +1664,3 @@ export class KernelHost {
     return this.session.assets.locate(hash)?.path ?? null
   }
 }
-

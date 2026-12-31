@@ -38,76 +38,72 @@ export interface RowBody {
  * 缓存只管**搬家**（重画时把 root 挪进新容器）。
  */
 export interface RowBodyCache {
-  /** 取（或搬家）一块的身体；返回它的 disposer（延后一拍真拆，见上） */
-  (block: Block, into: HTMLElement): () => void
+  /** 同屏可重复的读态槽提供 preview，已有真身时只展示入口。编辑器不传，永远接管真身。 */
+  (block: Block, into: HTMLElement, preview?: () => HTMLElement): () => void
   /** 缓存的主人拆台时调：所有活实例全拆（同一任务里被重新 open 的不在此列） */
   dispose(): void
 }
 
 export function createRowBodyCache(
-  mount: (block: Block, into: HTMLElement) => RowBody,
+  mount: (block: Block, into: HTMLElement) => RowBody | undefined,
   /** 缓存键（默认＝块 id）：身体的「形状」会变时把形状编进键里（如露面的镜像 ⇄ 投影） */
   keyOf: (block: Block) => string = (b) => b.id,
 ): RowBodyCache {
+  interface Slot {
+    into: HTMLElement
+    preview?: () => HTMLElement
+  }
   interface Entry {
     body: RowBody
-    pending: boolean
+    owner?: Slot
+    waiting?: Map<Slot, HTMLElement>
   }
+
   const live = new Map<string, Entry>()
-  const open = (block: Block, into: HTMLElement) => {
+  const park = (entry: Entry, slot: Slot) => {
+    if (!slot.preview) return
+    const link = slot.preview()
+    slot.into.appendChild(link)
+    entry.waiting ??= new Map()
+    entry.waiting.set(slot, link)
+  }
+  const open = (block: Block, into: HTMLElement, preview?: () => HTMLElement) => {
     const key = keyOf(block)
+    const slot = { into, preview }
     let e = live.get(key)
     if (!e) {
-      e = { body: mount(block, into), pending: false }
+      const body = mount(block, into)
+      if (!body) return () => {}
+      e = { body, owner: slot }
       live.set(key, e)
+    } else if (e.owner && preview && e.owner.into !== into) {
+      park(e, slot)
     } else {
-      e.pending = false
-      const body = e.body
-      // 搬家是「摘下来再挂上去」：原生 date/datetime-local 每填完一段就写一次值，
-      // 而每次写都会重画这一行。不把焦点一起搬，用户打一个数就掉到 body。
-      // 焦点连格位（文本输入的选区）一起还给原来的控件，再让投影按新真相补画。
-      const doc = typeof document === 'undefined' ? undefined : document
-      const active = doc?.activeElement ?? null
-      const focused = doc && active instanceof HTMLElement && e.body.root.contains(active) ? active : null
-      const textFocus =
-        focused !== null &&
-        (focused instanceof HTMLTextAreaElement ||
-          (focused instanceof HTMLInputElement &&
-            ['text', 'search', 'url', 'tel', 'password'].includes(focused.type)))
-      const caret =
-        focused !== null && textFocus && (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)
-          ? { start: focused.selectionStart, end: focused.selectionEnd }
-          : null
-      // 整棵搬（连同滚动位置／冻结结果／焦点子树），不重建
-      into.appendChild(e.body.root)
-      // 这一刻身体可能还挂在待换上的游离行里：focus() 对游离节点是空操作。
-      // 等同一任务把新行挂进文档后再还焦点（dispose 的延后一拍同理）。
-      if (focused) {
-        queueMicrotask(() => {
-          /**
-           * 这一拍之间焦点可能已有新落点（结构动作：先重排行、再把光标放进新块）。
-           * 只有焦点真的随搬家掉到 body 时才还，否则会把刚落好的光标抢回旧控件。
-           */
-          const now = doc?.activeElement ?? null
-          const unclaimed = now === null || now === doc?.body || now === focused
-          if (focused.isConnected && unclaimed) {
-            focused.focus({ preventScroll: true })
-            if (caret && (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) {
-              focused.setSelectionRange(caret.start, caret.end)
-            }
-          }
-          body.refresh?.()
-        })
-      } else {
-        body.refresh?.()
-      }
+      // 编辑岛优先拿真身；旧卡也可能在另一个组里，不能把它搬空。
+      if (e.owner && e.owner.into !== into) park(e, e.owner)
+      e.owner = slot
+      moveBody(e.body, into)
     }
     const entry = e
     return () => {
-      if (entry.pending) return
-      entry.pending = true
+      if (entry.owner !== slot) {
+        entry.waiting?.get(slot)?.remove()
+        entry.waiting?.delete(slot)
+        return
+      }
+      entry.owner = undefined
+      // 同一轮可能卸下整屏。等读态重画和岛接管结束再决定，避免依次搬过所有即将消失的组。
       queueMicrotask(() => {
-        if (!entry.pending) return // 这一轮行重建已经把它接回屏幕
+        if (entry.owner || live.get(key) !== entry) return
+        const next = entry.waiting?.entries().next().value
+        if (next) {
+          const [target, link] = next
+          entry.waiting?.delete(target)
+          link.remove()
+          entry.owner = target
+          moveBody(entry.body, target.into)
+          return
+        }
         live.delete(key)
         entry.body.dispose()
       })
@@ -115,8 +111,52 @@ export function createRowBodyCache(
   }
   return Object.assign(open, {
     dispose: () => {
-      for (const e of live.values()) e.body.dispose()
+      for (const entry of live.values()) {
+        for (const link of entry.waiting?.values() ?? []) link.remove()
+        entry.body.dispose()
+      }
       live.clear()
     },
   })
+}
+
+function moveBody(body: RowBody, into: HTMLElement): void {
+  // 搬家是「摘下来再挂上去」：原生 date/datetime-local 每填完一段就写一次值，
+  // 而每次写都会重画这一行。不把焦点一起搬，用户打一个数就掉到 body。
+  // 焦点连格位（文本输入的选区）一起还给原来的控件，再让投影按新真相补画。
+  const doc = typeof document === 'undefined' ? undefined : document
+  const active = doc?.activeElement ?? null
+  const focused = doc && active instanceof HTMLElement && body.root.contains(active) ? active : null
+  const textFocus =
+    focused !== null &&
+    (focused instanceof HTMLTextAreaElement ||
+      (focused instanceof HTMLInputElement &&
+        ['text', 'search', 'url', 'tel', 'password'].includes(focused.type)))
+  const caret =
+    focused !== null && textFocus && (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)
+      ? { start: focused.selectionStart, end: focused.selectionEnd }
+      : null
+  // 整棵搬（连同滚动位置／冻结结果／焦点子树），不重建
+  into.appendChild(body.root)
+  // 这一刻身体可能还挂在待换上的游离行里：focus() 对游离节点是空操作。
+  // 等同一任务把新行挂进文档后再还焦点（dispose 的延后一拍同理）。
+  if (focused) {
+    queueMicrotask(() => {
+      /**
+       * 这一拍之间焦点可能已有新落点（结构动作：先重排行、再把光标放进新块）。
+       * 只有焦点真的随搬家掉到 body 时才还，否则会把刚落好的光标抢回旧控件。
+       */
+      const now = doc?.activeElement ?? null
+      const unclaimed = now === null || now === doc?.body || now === focused
+      if (focused.isConnected && unclaimed) {
+        focused.focus({ preventScroll: true })
+        if (caret && (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) {
+          focused.setSelectionRange(caret.start, caret.end)
+        }
+      }
+      body.refresh?.()
+    })
+  } else {
+    body.refresh?.()
+  }
 }

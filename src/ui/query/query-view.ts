@@ -29,6 +29,8 @@ import {
   queryLimitOf,
   blockLabel,
   derivedPanelView,
+  isDerivedTabId,
+  resetTabSpec,
   displayNameOf,
   expandContexts,
   hasLiveChildren,
@@ -71,6 +73,7 @@ import {
   specKeyOf,
   contextKey,
   viewOwnerKey,
+  withRefFilter,
   readViewSet,
   mkBlock,
   setValue,
@@ -138,7 +141,7 @@ import { pasteTableCells } from './paste-columns.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/editor.ts'
-import { createRowBodyCache } from '../../view/editor/row-bodies.ts'
+import { createRowBodyCache, type RowBody } from '../../view/editor/row-bodies.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { mountCodeEditor, type CodeEditorHandle } from '../../view/editor/code-editor.ts'
 import { chartKindLabel, type SqlPort } from './sql-port.ts'
@@ -148,9 +151,12 @@ import { chartSchemaOf, type ResultSchema } from '../../core/query/sql-schema.ts
 import { SqlQueryBody } from './sql-query-body.ts'
 import type { WidgetPort } from '../../view/editor/code-projections/widget.ts'
 import { inForeignIsland } from '../../view/editor/block-dom.ts'
+import { withTagActions, type TagActionControls } from '../../view/editor/field-affordance.ts'
+import { syncChildren } from '../../view/reconcile.ts'
 import { DeferredFlush } from '../../view/editor/deferred-flush.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { rowsMoving, whenRowsStill } from '../../view/row-motion.ts'
+import { assetRefSummary, type AssetActivateDeps } from '../block-ui/asset-value.ts'
 import { SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { EditableBlock } from '../block-ui/editable-block.ts'
 import { mountTitleEditor, type TitleEditor } from '../block-ui/title-editor.ts'
@@ -161,7 +167,8 @@ import { bindRowPick } from './row-pick.ts'
 import { QueryTree, suggestRows, type ConditionDeps, type QueryTreeDeps, type TreeSuggestion } from './query-tree.ts'
 import { PickBar, type PickAction } from './pick-bar.ts'
 import { ContentHits, contentMatchesIn } from './content-hits.ts'
-import { iconTool, paintIconTool } from '../chrome/icon-tool.ts'
+import { iconTool, paintIconTool, refreshTool } from '../chrome/icon-tool.ts'
+import { RefFilterTool, type RefPage } from '../chrome/ref-filter-tool.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { renderArrange, type ArrangeModel } from '../views/arrange-panel.ts'
 import { arrangeText, groupAxisOf, groupIcon, sortAxisOf } from '../views/arrange-model.ts'
@@ -282,6 +289,7 @@ function sameHitIds(a: readonly QueryHit[], b: readonly QueryHit[]): boolean {
 
 export interface ViewHostDeps {
   store: BlockStore
+  tagActions?: TagActionControls
   /** 读门面：求值走 `kb.query`（索引），现读按 id（`kb.get`／`kb.pathOf`） */
   kb: KbClient
   /** 写入事务入口：执行者在装配层（见 `Run`） */
@@ -405,11 +413,11 @@ export interface ViewHostDeps {
    * **面级身体的挂载**（实例归这一台 ViewHost，读态与岛共用）：
    * 查询体＝嵌一台 ViewHost（`source` 解析「当前编辑器」，取得到就给）；
    * 自动化体／定义体＝编辑器无关的挂载（装配层从同一份工厂给）。
-   * 可返回回收函数（缓存按「延后一拍」收尾）。
+   * 只搬实例自己的根，不能把行的折叠状态和身体宿主一起搬走。
    */
-  mountViewBody?: (block: Block, into: HTMLElement, source: () => BlockEditor | undefined) => (() => void) | void
-  mountAutomationBody?: (block: Block, into: HTMLElement) => (() => void) | void
-  mountDefBody?: (block: Block, into: HTMLElement) => (() => void) | void
+  mountViewBody?: (block: Block, into: HTMLElement, source: () => BlockEditor | undefined) => RowBody
+  mountAutomationBody?: (block: Block, into: HTMLElement) => RowBody
+  mountDefBody?: (block: Block, into: HTMLElement) => RowBody
   /** 代码块语言徽章的菜单（与岛内同一扇门；via 归这一面） */
   codeLangMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
   /**
@@ -462,8 +470,7 @@ export interface ViewHostDeps {
   ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
   /** `asset` 值的来源弹窗（上传/链接；省略 ⇒ 退回直接选文件） */
   openAssetSource?: (o: AssetSourceRequest) => void
-  /** 值里的资产点一下：图→lightbox／外链→浏览器／其余→一句详情 */
-  activateAsset?: (ref: string, label: string) => void
+  assetActivation?: AssetActivateDeps
   /** 移除资产前的确认框（省略 ⇒ 直接移除） */
   confirm?: (o: ConfirmRequest) => void
   refLabel: (targetId: string) => string
@@ -601,11 +608,9 @@ export function createViewHostEls(): ViewHostEls {
   filters.className = 'queryview-filters'
   const views = document.createElement('div')
   views.className = 'queryview-views'
-  const filterBtn = iconTool('queryview-filter', () => undefined)
-  const arrangeBtn = iconTool('queryview-arrange', () => undefined)
-  const refresh = document.createElement('button')
-  refresh.type = 'button'
-  refresh.className = 'queryview-refresh'
+  const filterBtn = iconTool('queryview-filter')
+  const arrangeBtn = iconTool('queryview-arrange')
+  const refresh = refreshTool('queryview-refresh')
   const newRow = document.createElement('button')
   newRow.type = 'button'
   newRow.className = 'queryview-newrow'
@@ -617,7 +622,7 @@ export function createViewHostEls(): ViewHostEls {
   const sqlActions = document.createElement('div')
   sqlActions.className = 'queryview-sql-actions'
   sqlActions.hidden = true
-  head.append(title, count, topCount, stale, refresh, filters, hiddenNote, newRow, filterBtn, arrangeBtn, sqlActions, views)
+  head.append(title, count, topCount, stale, filters, hiddenNote, newRow, filterBtn, arrangeBtn, sqlActions, views, refresh)
 
   const tree = document.createElement('div')
   tree.className = 'queryview-tree'
@@ -738,6 +743,10 @@ export function refreshLiveQueryViews(): void {
   for (const host of [...liveViewHosts]) host.refresh({ silent: true })
 }
 
+export function refreshLiveQueryTagActions(tagIds: ReadonlySet<string>): void {
+  for (const host of liveViewHosts) host.refreshTagActions(tagIds)
+}
+
 export class ViewHost {
   private readonly els: ViewHostEls
   private readonly deps: ViewHostDeps
@@ -761,6 +770,10 @@ export class ViewHost {
   private optionsHost: HTMLElement | null = null
   /** 「分组和排序」「换视图」此刻开着的那张 */
   private popHost: HTMLElement | null = null
+  private readonly refFilter = new RefFilterTool(
+    () => JSON.stringify([viewOwnerKey(this.writeOwner), this.viewKey, this.source.kind]),
+    (btn) => this.openRefFilter(btn),
+  )
   private popRepaint: (() => void) | null = null
   private popWatch: IntersectionObserver | null = null
   /** 分了组的大纲：看得见的条，从上到下；没分组是 `null` */
@@ -783,38 +796,13 @@ export class ViewHost {
    * **面级身体缓存**（读态与岛**同一批实例**；跨「进编辑／退编辑」是搬家收养）。
    *
    * 卡片的读态行与卡片里开的岛都会为同一块请求身体：缓存按块 id 收着，
-   * 后请求的把已挂的 root 整棵搬走（冻结成员／stale／滚动／写态光标都活着）。
-   * 代码壳由这一面养**只读**份（写态必须经一台编辑器——岛里的代码壳
-   * 归那台编辑器自己的缓存，键位不混）。
+   * 编辑岛接管真身，跨组重复展示的卡片只补打开入口。代码壳的写态由岛自管。
    */
-  private readonly viewBodiesCache = createRowBodyCache((block, into) => {
-    const body = this.deps.mountViewBody?.(block, into, () => this.currentEditor())
-    // 没接挂载时覆写不会包含这一支（见 rowBodies）；这里的空壳只是类型兜底
-    if (!body) {
-      const empty = document.createElement('div')
-      into.appendChild(empty)
-      return { root: empty, dispose: () => empty.remove() }
-    }
-    return typeof body === 'function' ? { root: into, dispose: body } : body
-  })
-  private readonly automationBodiesCache = createRowBodyCache((block, into) => {
-    const body = this.deps.mountAutomationBody?.(block, into)
-    if (!body) {
-      const empty = document.createElement('div')
-      into.appendChild(empty)
-      return { root: empty, dispose: () => empty.remove() }
-    }
-    return typeof body === 'function' ? { root: into, dispose: body } : body
-  })
-  private readonly defBodiesCache = createRowBodyCache((block, into) => {
-    const body = this.deps.mountDefBody?.(block, into)
-    if (!body) {
-      const empty = document.createElement('div')
-      into.appendChild(empty)
-      return { root: empty, dispose: () => empty.remove() }
-    }
-    return typeof body === 'function' ? { root: into, dispose: body } : body
-  })
+  private readonly viewBodiesCache = createRowBodyCache((block, into) =>
+    this.deps.mountViewBody?.(block, into, () => this.currentEditor()),
+  )
+  private readonly automationBodiesCache = createRowBodyCache((block, into) => this.deps.mountAutomationBody?.(block, into))
+  private readonly defBodiesCache = createRowBodyCache((block, into) => this.deps.mountDefBody?.(block, into))
   private readonly codeBodiesCache = createRowBodyCache(
     (block, into) =>
       mountCodeBody({
@@ -835,6 +823,22 @@ export class ViewHost {
       }),
     (b) => `${b.id}\u0000${prop<string>(b, LANG_PROP) ?? ''}`,
   )
+
+  private cardBodyLink(block: Block): HTMLElement {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'queryview-chip'
+    const label = document.createElement('span')
+    label.className = 'ui-ellipsis'
+    label.textContent = `${t('ui.view.openBlock')} · ${blockLabel(block, (id) => this.deps.kb.get(id))}`
+    button.appendChild(label)
+    button.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.cell.commit()
+      this.deps.openBlock(block.id, openActionOf(e))
+    })
+    return button
+  }
 
   /** **宿主面的身体覆写**（只收装配层真给了挂载的那几支；岛与静态行共用） */
   private get rowBodies(): RowBodyOverrides {
@@ -882,6 +886,7 @@ export class ViewHost {
       derive,
     )
     return renderBlockRows(block, {
+      tagActions: this.deps.tagActions,
       project: (b, into) => this.deps.project(b, into),
       assetBody: (b, into) => this.deps.assetBody(b, into),
       find: (id) => store.find(id),
@@ -1072,7 +1077,7 @@ export class ViewHost {
     }
     this.hits = new ContentHits(els.body)
     this.offContextMenu = () => this.els.root.removeEventListener('contextmenu', onContextMenu)
-    /** 表格格里的块标：一份点击委托收在宿主根，五个渲染器零改动；拆台时摘掉 */
+    /** 读态行点击先认标签和块标，避免随后进编辑。 */
     const onMarkerClick = (e: MouseEvent): void => this.onTableMarkerClick(e)
     this.els.root.addEventListener('click', onMarkerClick, true)
     this.offMarkerClick = () => this.els.root.removeEventListener('click', onMarkerClick, true)
@@ -1091,14 +1096,6 @@ export class ViewHost {
      * 单独抄一份到挂载区就是第二份会漂的候选逻辑。条数挂载区已有 ⇒ 藏掉。
      */
     if (deps.derived) this.els.count.hidden = true
-    /**
-     * 抬头右侧的动作键一律**图标 ＋ 悬停/读屏文案**（与漏斗同一套画法）：
-     * 窄抬头里文字按钮会被挤成竖条，而刷新/排序/列这三个动作认图形就够了，
-     * 结构含义交给间距与分组去传达，不靠每个按钮自带一句名词。
-     */
-    renderIcon(this.els.refresh, 'lucide:rotate-ccw', 'rotate-ccw')
-    this.els.refresh.dataset.tip = t('ui.query.refresh')
-    this.els.refresh.setAttribute('aria-label', t('ui.query.refresh'))
     this.els.refresh.addEventListener('click', () => this.refresh())
     this.els.filterBtn.addEventListener('click', () => this.toggleConditions())
     this.els.arrangeBtn.addEventListener('click', () => this.openArrange())
@@ -1243,7 +1240,10 @@ export class ViewHost {
        * 只按 id 修补已有行不够 ⇒ 防抖整片重算（不冻结、不标 stale）。
        */
       if (this.deps.derived) {
-        if (labelIds.length > 0) syncLabelViews(labelIds)
+        // 搬动子块不会改变成员序列，下一次整栏重算会复用旧卡，须先修补原父与新父。
+        if (structural && ids?.length && this.cards && this.defaultView()?.kind === 'cards') {
+          this.cards.sync(labelIds.length > 0 ? [...new Set([...ids, ...labelIds])] : ids, true)
+        } else if (labelIds.length > 0) syncLabelViews(labelIds)
         // 只换计时器：重算语义不动（整片重算，不冻结、不标 stale）
         this.derivedFlush.arm()
         return
@@ -1384,15 +1384,21 @@ export class ViewHost {
    *
    * 三道让路：
    *   · 输入控件（表格格子的 `input` 等）→ 原生菜单；
-   *   · 行内原子／tag chip／引用／属性图标 → 它们有自己的手势，v1 不在记录面接，
-   *     但也不吞（保持「现在没有菜单」的原样，不制造错误行为）；
+   *   · 标签走自己的菜单。行内原子、引用、属性图标保留自己的手势；
    *   · 里层编辑器（卡片/标题格正在编辑）→ 岛界规则：归里层。
    */
   private openRecordMenu(e: MouseEvent): void {
-    if (!this.deps.blockMenu) return
     const target = e.target
     if (!(target instanceof Element)) return
-    if (target.closest('input, textarea, select')) return
+    const chip = target.closest<HTMLElement>('[data-tag-host] > .tag-chip[data-tag-id]')
+    const hostId = chip?.parentElement?.dataset.tagHost
+    if (this.deps.tagActions?.menu && hostId && chip?.dataset.tagId) {
+      e.preventDefault()
+      e.stopPropagation()
+      this.deps.tagActions.menu(hostId, chip.dataset.tagId, chip, new DOMRect(e.clientX, e.clientY, 0, 0))
+      return
+    }
+    if (!this.deps.blockMenu || target.closest('input, textarea, select')) return
     if (target.closest('[data-atom-id], [data-tag-id], [data-ref-to], [data-prop-id]')) return
     // 卡片正文平时是只读的行，虽然圈在岛里，却没有自己的菜单：右键仍归这张卡
     const readRow = target.closest('.block-rows') !== null && !(target as HTMLElement).isContentEditable
@@ -1403,19 +1409,29 @@ export class ViewHost {
     this.deps.blockMenu(el.dataset.blockId, new DOMRect(e.clientX, e.clientY, 0, 0), el)
   }
 
-  /** 表格/展开区里的块标：同一份 `buildMarker`，打开走与块标/卡片同一条落点路由 */
   private onTableMarkerClick(e: MouseEvent): void {
     const target = e.target
     if (!(target instanceof Element)) return
+    const chip = target.closest<HTMLElement>('[data-tag-host] > .tag-chip[data-tag-id]')
     const marker = target.closest<HTMLElement>('[data-focus-for]')
-    const blockId = marker?.dataset.focusFor
-    const surface = marker?.closest<HTMLElement>('.tv-row, .lt-cell, .lt-sub-item')
-    if (!marker || !blockId || !surface || !this.els.root.contains(surface)) return
+    const blockId = chip?.dataset.tagId ?? marker?.dataset.focusFor
+    const surface = chip ?? marker?.closest<HTMLElement>('.tv-row, .lt-cell, .lt-sub-item')
+    if (!blockId || !surface || !this.els.root.contains(surface)) return
     // 格子的点击处理会把这一下当成「点正文进编辑」；捕获阶段先拦掉
     e.preventDefault()
     e.stopPropagation()
     this.cell.commit()
     this.deps.openBlock(blockId, openActionOf(e))
+  }
+
+  refreshTagActions(tagIds: ReadonlySet<string>): void {
+    if (!this.deps.tagActions) return
+    for (const slot of this.els.body.querySelectorAll<HTMLElement>('[data-tag-host]')) {
+      const chips = [...slot.querySelectorAll<HTMLElement>(':scope > .tag-chip[data-tag-id]')]
+      if (!chips.some((chip) => tagIds.has(chip.dataset.tagId!))) continue
+      const block = this.deps.store.find(slot.dataset.tagHost!)
+      if (block) syncChildren(slot, withTagActions(block, chips, this.deps.tagActions))
+    }
   }
 
   dispose(): void {
@@ -1430,8 +1446,7 @@ export class ViewHost {
     this.optionsHost = null
     this.closePop()
     this.derivedFlush.dispose()
-    this.queryWindow?.dispose()
-    this.queryWindow = null
+    this.dropQuerySources()
     this.baseTree = null
     this.sliceTree = null
     this.hits.dispose()
@@ -1441,8 +1456,6 @@ export class ViewHost {
     this.title?.dispose()
     this.title = null
     this.cell.dispose()
-    this.sqlBody?.dispose()
-    this.sqlBody = null
     // 面拆了，面级身体缓存跟着拆（延后一拍：同一任务里被别的面重新 open 的会幸存）
     this.viewBodiesCache.dispose()
     this.automationBodiesCache.dispose()
@@ -1531,7 +1544,7 @@ export class ViewHost {
   private get effective(): QuerySpec | null {
     const src = this.source
     if (src.kind !== 'query') return null
-    return this.seededSpec(slicedSpec(src.spec, this.activeFilter))
+    return this.seededSpec(slicedSpec(src.spec, withRefFilter(this.activeFilter, this.refFilter.current)))
   }
 
   /** 同 `seededView`：刷新种子盖到成员序的 `random` 键上 */
@@ -1650,6 +1663,27 @@ export class ViewHost {
     this.sync(true)
   }
 
+  // 同一拥有者能原地更换查询源。旧执行器仍会写共享的条数和刷新按钮，必须与源一起退场。
+  private dropQuerySources(keep?: Source['kind']): void {
+    if (keep !== 'sql' && this.sqlBody) {
+      this.sqlBody.dispose()
+      this.sqlBody = null
+      this.els.refresh.disabled = this.filling
+    }
+    if (keep !== 'query' && (this.queryWindow || this.frozen)) {
+      this.queryWindow?.dispose()
+      this.queryWindow = null
+      this.queryStream = null
+      this.frozen = null
+      this.pendingRefresh = null
+      this.refreshSilent = false
+      this.quietRefresh = false
+      this.staleIds.clear()
+      this.wasPanelPending = false
+      this.els.pending.hidden = true
+    }
+  }
+
   /**
    * 装配层在每次装载之后叫一次：**画法变了就换分支**（激活视图被命令改过），
    * 没变就只把数据对齐（不整表重排 —— 那是「滚动一下整表重建」的来源）。
@@ -1676,7 +1710,9 @@ export class ViewHost {
     this.bindPageScroll()
     const b = this.deps.host()
     const view = this.defaultView()
-    const mode = view ? `${view.kind}:${view.id}` : `outline:${this.source.kind}`
+    const sourceKind = this.source.kind
+    this.dropQuerySources(sourceKind)
+    const mode = view ? `${view.kind}:${view.id}` : `outline:${sourceKind}`
     if (this.warned === false && viewsBroken(this.ownerBlock())) {
       this.warned = true
       this.deps.toast?.(t('ui.view.broken'), 'warn')
@@ -1690,7 +1726,7 @@ export class ViewHost {
       this.deps.toast?.(t('ui.mount.viewGone'), 'warn')
     }
     // SQL 源：源在 `_query`、结果在只读 worker；不走块命中冻结与块视图渲染器
-    if (this.source.kind === 'sql') {
+    if (sourceKind === 'sql') {
       this.syncSql(b, view)
       return
     }
@@ -1698,7 +1734,7 @@ export class ViewHost {
     this.els.sqlActions.hidden = true
     // 查询源：条件/上下文变了就重算冻结结果（不写块、不进撤销）
     // 派生栏是**只读关系视图**：不冻结、不标 stale —— 它每次都是现算的
-    if (!this.deps.derived && this.source.kind === 'query') this.ensureFrozen()
+    if (sourceKind === 'query') this.ensureFrozen()
     // 待定：候选未装齐且无答案可留 → 画占位（呼吸「正在载入…」＋条数待定），不画空白/零条
     if (this.panelPending()) {
       this.paintChrome(b, view)
@@ -1810,6 +1846,7 @@ export class ViewHost {
         openChartOptions: (trigger, info) => this.openSqlChartOptions(trigger, info),
         openBlock: (id) => this.deps.openBlock(id),
         onState: ({ count, pending }) => {
+          this.els.refresh.disabled = pending
           this.els.count.hidden = false
           this.els.count.textContent = count ?? '—'
           this.els.count.classList.toggle('prop-pending', pending)
@@ -1825,7 +1862,6 @@ export class ViewHost {
     this.els.sqlActions.hidden = false
     this.paintChrome(b, view)
     this.mode = `sql:${view?.id ?? view?.kind ?? ''}`
-    this.els.refresh.hidden = false
     this.els.stale.hidden = true
     this.sqlBody.update()
   }
@@ -2470,6 +2506,7 @@ export class ViewHost {
       return
     }
     this.filling = true
+    this.els.refresh.disabled = true
     try {
       do {
         this.fillAgain = false
@@ -2486,6 +2523,7 @@ export class ViewHost {
          * 重判已装工作集是平方成本。`up` 已由候选站祖先链增量判定，不在此列。
          */
         const fullStream = sorted || needsForestWalk(spec.where)
+        const target = fullStream ? Infinity : this.windowTarget(spec, ctx)
         let grew = false
         for (let pages = 0; pages < 100_000; pages++) {
           const beforeCount = win.snapshot().rows.length
@@ -2515,8 +2553,7 @@ export class ViewHost {
             // 抑制中的刷新照旧重算（早停判据 `hits` 读的是它），只是不逐页画
             if (this.pendingRefresh === null) this.sync(true)
           }
-          if (snap.complete) break
-          if (!fullStream && (this.frozen?.hits.length ?? 0) >= this.windowTarget(spec)) break
+          if (snap.complete || (this.frozen?.hits.length ?? 0) >= target) break
         }
         // 换窗时仍要经过循环尾的 fillAgain 判定，否则最新条件会一直等到滚动才首取。
         if (this.queryWindow !== win) continue
@@ -2541,38 +2578,44 @@ export class ViewHost {
       }
       this.deps.toast?.(t('ui.query.refreshFailed', { message: e instanceof Error ? e.message : String(e) }), 'warn')
     } finally {
-      // 正常到底（含早停）在这里收口：抑制中的刷新补唯一的一次求值＋画
-      if (this.queryWindow && this.pendingRefresh !== null) this.finishRefresh()
       this.filling = false
+      if (this.queryWindow) {
+        this.els.refresh.disabled = false
+        if (this.pendingRefresh !== null) this.finishRefresh()
+        if (this.popHost?.isConnected) this.popRepaint?.()
+      }
     }
   }
 
-  /** 这一窗要够几条命中：有 `sort` ⇒ 全集（`Infinity`）；声明了 `limit` ⇒ 就那么多 */
-  private windowTarget(spec: QuerySpec): number {
-    if ((spec.sort?.length ?? 0) > 0 || needsForestWalk(spec.where)) {
-      return Number.POSITIVE_INFINITY
+  private windowTarget(spec: QuerySpec, ctx: QueryContext): number {
+    if (spec.limit !== undefined) return queryLimitOf(spec.limit)
+    // 同一查询手动刷新保留已滚到的窗口；换条件不能背着旧命中数继续补页。
+    const old = this.pendingRefresh
+    if (old && !this.refreshSilent && !this.quietRefresh && !frozenStale(old, spec, ctx, this.viewKey)) {
+      return Math.max(HITS_PER_WINDOW, old.hits.length)
     }
-    return spec.limit !== undefined ? queryLimitOf(spec.limit) : HITS_PER_WINDOW
+    return HITS_PER_WINDOW
   }
 
-  /** 滚近底：再补一窗（与首屏同一个循环、同一条早停口径） */
-  private loadMore(): void {
+  private canLoadMore(): boolean {
     const snap = this.queryWindow?.snapshot()
-    if (!snap || snap.complete) return
+    if (!snap || snap.complete) return false
     const spec = this.effective
-    if (!spec) return
+    if (!spec) return false
     /**
      * **已经够数就别再取**：文档序 + 声明了 `limit` 时，再往后全是显示之外的行
      * （显示按 `limit` 截断）——继续取页只是白读。
      */
-    if (
+    return !(
       (spec.sort?.length ?? 0) === 0 &&
       spec.limit !== undefined &&
       (this.frozen?.hits.length ?? 0) >= queryLimitOf(spec.limit)
-    ) {
-      return
-    }
-    void this.fillPages()
+    )
+  }
+
+  /** 滚近底、引用面板继续统计：共享一份窗口和早停口径。 */
+  private loadMore(): void {
+    if (this.canLoadMore()) void this.fillPages()
   }
 
   /**
@@ -2652,7 +2695,7 @@ export class ViewHost {
       this.sqlBody?.refresh()
       return
     }
-    this.els.refresh.disabled = true
+    if (this.filling && !opts?.silent) return
     this.quietRefresh = opts?.silent === true
     try {
       this.rerollRandom()
@@ -2682,8 +2725,6 @@ export class ViewHost {
       this.pendingRefresh = null
       // 保留旧结果 + 明确告知（不静默清空）
       this.deps.toast?.(t('ui.query.refreshFailed', { message: e instanceof Error ? e.message : String(e) }), 'warn')
-    } finally {
-      this.els.refresh.disabled = false
     }
   }
 
@@ -2734,7 +2775,6 @@ export class ViewHost {
   }
 
   private rowCount(): number {
-    if (this.deps.derived) return this.deps.derived.records().length
     const src = this.source
     if (src.kind === 'sql') return 0
     if (src.kind === 'query') return (this.frozen?.hits ?? []).length
@@ -2753,6 +2793,8 @@ export class ViewHost {
     const derived = this.deps.derived
     const src = this.source
     const query = !derived && (src.kind === 'query' || src.kind === 'sql')
+    // 新命中不在旧结果里，不会点亮过期提示；是否能刷新只由源决定。
+    this.els.refresh.hidden = !query
     const name = displayNameOf(b).trim()
     /**
      * 查询源保留名字（它自己就是这张视图的标题）；
@@ -2790,7 +2832,7 @@ export class ViewHost {
     // children 记录视图的**显示掩码**：一次求值，记录／组内记录／页签三处共用（`null` ＝ 无掩码）
     this.maskIds = !derived && src.kind === 'children' && view !== null ? maskIdsOf(view.filter, this.deps.kb) : null
     // SQL 源的条数与待定态由 SqlQueryBody.onState 报（结果在 worker）；这里写只会把已出的数字/呼吸态清掉
-    if (src.kind !== 'sql') {
+    if (!derived && src.kind !== 'sql') {
       const n = this.rowCount()
       this.els.count.textContent = query ? t('ui.query.count', { count: n }) : t('ui.view.count', { count: n })
       // 待定样式只在 panelPending 分支挂上，正常画法每次从这里摘掉（count 元素长驻）
@@ -2814,7 +2856,7 @@ export class ViewHost {
     if (!query || view !== null) this.els.topCount.hidden = true
     this.paintTools()
     this.repaintPanels()
-    // 派生栏是只读关系视图 ⇒ 不给新建/改名/刷新；
+    // 派生栏是只读关系视图 ⇒ 不给新建/改名；
     // 导图的「新项」归到节点上（每个节点一颗＋新增子块），抬头再加一行只落到根末尾
     this.els.newRow.hidden = Boolean(derived) || query || view?.kind === 'mindmap'
     /**
@@ -2893,7 +2935,7 @@ export class ViewHost {
     this.els.filterBtn.hidden = derived || (base === null && !axes.includes('filter'))
     if (!this.els.filterBtn.hidden) {
       const count = (n: QueryNode | null): number => (filterNodeActive(n) ? (quickFilterNodeLeafCount(n) ?? 1) : 0)
-      const n = count(base?.where ?? null) + count(this.activeFilter)
+      const n = count(base?.where ?? null) + count(this.activeFilter) + (src.kind === 'query' ? this.refFilter.paint() : 0)
       paintIconTool(this.els.filterBtn, {
         icon: 'lucide:list-filter',
         tip: n > 0 ? t('ui.view.tool.filterOn', { count: n }) : t('ui.view.tool.filter'),
@@ -2939,7 +2981,7 @@ export class ViewHost {
               records,
               fields,
               cardinalityOf: (id) => this.cardinalityOf(id),
-              multi: view === null ? 'first' : view.kind === 'cards' ? 'off' : 'each',
+              multi: view === null ? 'first' : 'each',
               ...(structure ? { extra: [{ id: STRUCTURE_GROUP, label: t('ui.query.group.structure'), icon: 'lucide:list-tree' }] } : {}),
               pick: (key) =>
                 this.deps.invoke('core.view/set-group', {
@@ -3030,10 +3072,15 @@ export class ViewHost {
 
   /** 这一台拆了，它开着的面板跟着关：留在屏上点了只会写错地方 */
   private closePop(): void {
+    if (this.popHost?.isConnected) this.deps.closeLens?.()
+    this.releasePop()
+  }
+
+  private releasePop(): void {
     this.popWatch?.disconnect()
     this.popWatch = null
-    if (this.popHost?.isConnected) this.deps.closeLens?.()
     this.popHost = null
+    this.popRepaint = null
   }
 
   /** 默认大纲按什么分段（`''` ＝ 不分）；命名视图的分组在它自己身上 */
@@ -3273,6 +3320,35 @@ export class ViewHost {
     this.setConditionsOpen(!this.conditionsOpen())
   }
 
+  private openRefFilter(btn: HTMLButtonElement): void {
+    this.deps.openLens?.({
+      trigger: btn,
+      anchor: () => this.lensAnchor(btn),
+      placement: this.deps.surface === 'dock' ? 'left' : 'below',
+      render: (box) => {
+        this.holdPop(box)
+        this.popRepaint = this.refFilter.mount(box, {
+          kb: this.deps.kb,
+          sync: () => this.sync(true),
+          close: () => this.closePop(),
+          source: () => this.refPage(),
+        })
+      },
+      onClose: () => this.releasePop(),
+    })
+  }
+
+  private refPage(): RefPage | null {
+    if (!this.frozen || this.filling || this.pendingRefresh) return null
+    const { hits } = this.frozen
+    return {
+      key: hits,
+      ids: () => hits.map((h) => h.blockId),
+      shown: hits.length,
+      ...(this.canLoadMore() ? { more: () => this.loadMore() } : {}),
+    }
+  }
+
   /** 只重画抬头与条件树，不重建正文（打开/收起条件不该重置滚动与表格） */
   private repaintChrome(): void {
     this.paintChrome(this.deps.host(), this.defaultView())
@@ -3302,12 +3378,14 @@ export class ViewHost {
       queueMicrotask(() => tree.flush())
     }
     if (!open) return
-    const make = (o: Pick<QueryTreeDeps, 'spec' | 'apply' | 'note'>): { tree: QueryTree; host: HTMLElement } => {
+    const make = (o: Pick<QueryTreeDeps, 'spec' | 'apply' | 'note' | 'reset'>): { tree: QueryTree; host: HTMLElement } => {
       const host = document.createElement('div')
       box.append(host)
       const tree = new QueryTree(host, {
         ...this.deps.conditionDeps(),
         ...o,
+        ...(this.deps.openLens && this.source.kind === 'query' && (!base || !this.baseTree)
+          ? { refFilter: this.refFilter.button } : {}),
         live: true,
         showOptions: false,
         fields: (batch) => this.deps.fields(batch),
@@ -3317,9 +3395,23 @@ export class ViewHost {
       return { tree, host }
     }
     if (base && !this.baseTree) {
+      const owner = this.writeOwner
       this.baseTree = make({
         spec: () => (this.source.kind === 'query' ? this.source.spec : { where: { any: [] } }),
         apply: (next) => this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec: next }),
+        ...(owner.kind === 'tab' && isDerivedTabId(owner.tabId) ? {
+          reset: {
+            run: () => {
+              const spec = this.baseSpec()
+              if (!spec) return
+              const next = resetTabSpec(this.deps.host(), this.deps.kb.roots(), owner.tabId, spec)
+              const refs = this.refFilter.current.size
+              this.refFilter.clear()
+              if (next && next !== spec) this.deps.invoke('core.query/set-spec', { owner, spec: next })
+              else if (refs) this.sync(true)
+            },
+          },
+        } : {}),
       }).tree
     }
     if (slice && !this.sliceTree) {
@@ -3707,6 +3799,7 @@ export class ViewHost {
     if (want === 'cards') {
       if (!this.cards) {
         this.cards = new ViewCards({
+          tagActions: this.deps.tagActions,
           store: this.deps.store,
           project: (b, into) => this.deps.project(b, into),
           assetBody: (b, into) => this.deps.assetBody(b, into),
@@ -3718,10 +3811,10 @@ export class ViewHost {
             return { text: info.text, ...(info.hint !== undefined ? { hint: info.hint } : {}) }
           },
           // 读态的身体＝岛的同一批面级实例（收养不重建）；代码壳是这一面养的只读份
-          codeBody: (b, into) => this.codeBodiesCache(b, into),
-          viewBody: (b, into) => this.viewBodiesCache(b, into),
-          automationBody: (b, into) => this.automationBodiesCache(b, into),
-          defBody: (b, into) => this.defBodiesCache(b, into),
+          codeBody: (b, into) => this.codeBodiesCache(b, into, () => this.cardBodyLink(b)),
+          viewBody: (b, into) => this.viewBodiesCache(b, into, () => this.cardBodyLink(b)),
+          automationBody: (b, into) => this.automationBodiesCache(b, into, () => this.cardBodyLink(b)),
+          defBody: (b, into) => this.defBodiesCache(b, into, () => this.cardBodyLink(b)),
           ocrAction: (blockId) => this.deps.invoke('core.image/ocr', { blockId }),
           ...(this.deps.codeLangMenu ? { codeLangMenu: this.deps.codeLangMenu } : {}),
           inspect: (blockId, propId) =>
@@ -3978,6 +4071,7 @@ export class ViewHost {
   /** 表格的装配（同上：records 可换成某一组的；其余依赖与直连完全一致） */
   private buildTable(records: () => ViewRecord[], view: ViewConfig): ViewTable {
     return new ViewTable({
+      tagActions: this.deps.tagActions,
       store: this.deps.store,
       host: () => this.deps.host(),
       view: () => this.view ?? view,
@@ -4040,7 +4134,7 @@ export class ViewHost {
       ...(this.deps.pickAsset ? { pickAsset: this.deps.pickAsset } : {}),
       ...(this.deps.ingestAssetFiles ? { ingestAssetFiles: this.deps.ingestAssetFiles } : {}),
       ...(this.deps.openAssetSource ? { openAssetSource: this.deps.openAssetSource } : {}),
-      ...(this.deps.activateAsset ? { activateAsset: this.deps.activateAsset } : {}),
+      ...(this.deps.assetActivation ? { assetActivation: this.deps.assetActivation } : {}),
       ...(this.deps.confirm ? { confirm: this.deps.confirm } : {}),
       ...(this.deps.toast ? { toast: this.deps.toast } : {}),
       refLabel: this.deps.refLabel,
@@ -4114,22 +4208,17 @@ export class ViewHost {
     this.els.table.appendChild(p)
   }
 
-  /** 行（派生）：query＝命中（不折叠祖先）；children＝直接子块；items＝`_items` 解析到的活块 */
-  /** 字段基数（多值键的唯一口径：卡片列排除、表格 fan-out） */
   private cardinalityOf(propId: string): 'one' | 'many' {
     return this.deps.fields(this.source.kind === 'query' ? this.source.spec : undefined).find((f) => f.id === propId)?.cardinality ?? 'one'
   }
 
-  /**
-   * **分组头/列头的值名解析**：问 core 的唯一判据（`propValueText`）——`ref` 的值
-   * 是块 id，走 `refLabel`（目标没了兜「已删除」，那条链与抽屉同源）；其它 kind
-   * 的值是字面量，翻不动原样回落。kind 按 kb 现读判（不依赖 `fields()` 的覆盖面）。
-   */
   private groupValueLabel(propId: string, raw: unknown): string | undefined {
     // 所在页的值是页块 id：走 `refLabel` 一族（目标没了兜「已删除」，不露裸 id）
     if (propId === PAGE_COLUMN) return this.deps.refLabel(String(raw))
     const def = this.deps.kb.get(propId)
-    return propValueText({ id: propId, ...(def ? { kind: propKindOf(def) } : {}) }, raw, {
+    const kind = def ? propKindOf(def) : undefined
+    if (kind === 'asset' && typeof raw === 'string') return assetRefSummary(raw)
+    return propValueText({ id: propId, ...(kind ? { kind } : {}) }, raw, {
       ...(this.deps.choices ? { choices: this.deps.choices } : {}),
       ...(this.deps.refLabel ? { refLabel: this.deps.refLabel } : {}),
     })
@@ -4204,8 +4293,6 @@ export class ViewHost {
   private paintStale(): void {
     const dirty = this.staleIds.size > 0
     this.els.stale.hidden = !dirty
-    // 结果是冻着的：只有它可能过期了，才需要一颗「刷新」
-    this.els.refresh.hidden = !dirty
     if (dirty) this.els.stale.textContent = t('ui.query.stale')
   }
 

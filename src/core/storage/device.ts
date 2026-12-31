@@ -160,6 +160,18 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
       const prefs = Object.fromEntries(DEVICE_PREF_KEYS.map(key => [
         key, changed.has(key) ? next[key] : latest?.[key],
       ]))
+      // 不同库、不同标题的窗口共用设备键，只覆盖这一窗真正排过的方向。
+      if (changed.has('subjectRelationOrders')) {
+        const before = base?.subjectRelationOrders ?? {}
+        const after = next.subjectRelationOrders ?? {}
+        const orders = { ...latest?.subjectRelationOrders }
+        for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+          if (sameValue(before[key], after[key])) continue
+          if (after[key]) orders[key] = after[key]
+          else delete orders[key]
+        }
+        prefs.subjectRelationOrders = orders
+      }
       return commit({ prefs })
     }
     try {

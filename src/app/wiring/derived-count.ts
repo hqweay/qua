@@ -11,6 +11,7 @@ import { BlockStore } from '../../core/model/store.ts'
 import { MemoryKb } from '../../core/kb/memory.ts'
 import { derivedQuerySpecOf, type DerivedLens, type DerivedSource, type RowCountState } from '../../core/index.ts'
 import type { QueryContext } from '../../core/query/query.ts'
+import type { RefKind } from '../../core/relations/relations.ts'
 import { loadCandidatePage } from '../boot/query-load.ts'
 
 export async function countDerivedByScan(
@@ -19,6 +20,7 @@ export async function countDerivedByScan(
   host: Block,
   source: DerivedSource,
   lens: DerivedLens,
+  refKind: 'all' | RefKind = 'all',
 ): Promise<RowCountState> {
   if (!client) return { kind: 'pending' }
   const spec = derivedQuerySpecOf(host, forest, source, lens)
@@ -34,7 +36,10 @@ export async function countDerivedByScan(
   for (let i = 0; i < 100_000; i++) {
     const step = await loadCandidatePage(tempDeps, spec, ctx, host, after, false, 400)
     const matchCtx = { selfId: host.id, host, excludeIds: [host.id] }
-    total += kb.matchIds(spec, step.ids, matchCtx).length
+    const hits = kb.matchIds(spec, step.ids, matchCtx)
+    total += source === 'refs' && refKind !== 'all'
+      ? hits.filter(({ blockId }) => kb.relationsFrom(blockId).some((e) => e.to === host.id && e.kind === refKind)).length
+      : hits.length
     after = step.next
     if (after === null) break
   }

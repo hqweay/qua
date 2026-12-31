@@ -179,6 +179,21 @@ export function isTagAtom(atom: QuickFilterAtom): boolean {
   return 'tag' in atom || ('ref' in atom && atom.ref.kind.includes('tagMention'))
 }
 
+export function filterSearch(hint: string, draw: (query: string) => void): HTMLInputElement {
+  const term = document.createElement('input')
+  term.type = 'search'
+  term.className = 'quick-filter-search'
+  term.placeholder = hint
+  term.setAttribute('aria-label', hint)
+  term.dataset.filterSearch = '1'
+  term.dataset.focusKey = 'search'
+  term.addEventListener('input', (e) => {
+    if (!(e instanceof InputEvent && e.isComposing)) draw(term.value.trim())
+  })
+  term.addEventListener('compositionend', () => draw(term.value.trim()))
+  return term
+}
+
 /** 把 chips 面板画进 `host`。一次手势后由调用方重画 */
 export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): void {
   host.classList.add('quick-filter')
@@ -230,8 +245,8 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     const cols = document.createElement('div')
     cols.className = 'quick-filter-cols'
     cols.append(
-      filterCol('include', 'ui.filter.include', state.include, deps, alsoByAtom),
-      filterCol('remove', 'ui.filter.remove', state.remove, deps, alsoByAtom),
+      selectedAtomColumn('include', state.include, deps, alsoByAtom),
+      selectedAtomColumn('remove', state.remove, deps, alsoByAtom),
     )
     if (deps.onSavePreset) cols.appendChild(savePresetButton(deps))
     status.appendChild(cols)
@@ -296,15 +311,9 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
    * 就会出现「有条件却看不见」）。输入即重画，词随重画保住——
    * 词是这份面板的局部状态，不改调用方手里那份 chips。
    */
-  const term = document.createElement('input')
-  term.type = 'search'
-  term.className = 'quick-filter-search'
   // 只有接了 `textCount` 的面能直接拿打的字筛正文；中心大纲那台只用来找候选
   const hint = t(deps.textCount ? 'ui.filter.typeHint' : 'ui.filter.searchHint')
-  term.placeholder = hint
-  term.setAttribute('aria-label', hint)
-  term.dataset.filterSearch = '1'
-  term.dataset.focusKey = 'search'
+  const term = filterSearch(hint, (q) => drawCandidates(q))
   term.value = keepValue
   if (deps.search === true) host.appendChild(term)
 
@@ -397,7 +406,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
         ...(c.also ?? []),
         ...(matched !== null && matched !== c.label && !(c.also ?? []).includes(matched) ? [matched] : []),
       ]
-      const el = chip(
+      const el = filterChip(
         c.atom,
         c.label,
         c.count,
@@ -426,11 +435,6 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   }
   drawCandidates(keepValue.trim())
   if (deps.search === true) {
-    // 组合期的字还没定，不逐键重筛（拼音一个字要按好几下）
-    term.addEventListener('input', (e) => {
-      if (!(e instanceof InputEvent && e.isComposing)) drawCandidates(term.value.trim())
-    })
-    term.addEventListener('compositionend', () => drawCandidates(term.value.trim()))
     term.addEventListener('keydown', (e) => {
       const q = term.value.trim()
       // 组合期的回车是在选字，不是在加条件
@@ -537,14 +541,8 @@ function savePresetButton(deps: QuickFilterDeps): HTMLButtonElement {
   })
   return save
 }
-/** 一列已选 chips：列头 ＋ 这一颗颗（点击＝摘，Shift+点＝挪列） */
-function filterCol(
-  col: 'include' | 'remove',
-  title: MsgId,
-  atoms: readonly QuickFilterAtom[],
-  deps: QuickFilterDeps,
-  alsoByAtom: ReadonlyMap<string, readonly string[]>,
-): HTMLElement {
+
+export function filterColumn(col: 'include' | 'remove'): HTMLElement {
   const el = document.createElement('div')
   el.className = 'quick-filter-col'
   el.dataset.col = col
@@ -552,8 +550,18 @@ function filterCol(
   h.className = 'quick-filter-col-title'
   h.dataset.col = col
   renderIcon(h, col === 'include' ? 'lucide:plus' : 'lucide:minus', col === 'include' ? 'plus' : 'minus', 'sm')
-  h.append(document.createTextNode(t(title)))
+  h.append(document.createTextNode(t(col === 'include' ? 'ui.filter.include' : 'ui.filter.remove')))
   el.appendChild(h)
+  return el
+}
+
+function selectedAtomColumn(
+  col: 'include' | 'remove',
+  atoms: readonly QuickFilterAtom[],
+  deps: QuickFilterDeps,
+  alsoByAtom: ReadonlyMap<string, readonly string[]>,
+): HTMLElement {
+  const el = filterColumn(col)
   const gestures =
     col === 'include'
       ? { click: (a: QuickFilterAtom) => deps.onDrop(a), shift: (a: QuickFilterAtom) => deps.onAdd(a, 'remove'), hint: 'ui.filter.activeHint' as MsgId }
@@ -562,7 +570,7 @@ function filterCol(
     const label = deps.labelOf(a)
     const also = alsoByAtom.get(atomFocusKey(a))
     el.appendChild(
-      chip(a, label, undefined, gestures, deps.onChipMenu ? (anchor) => deps.onChipMenu!(a, col, anchor) : undefined, {
+      filterChip(a, label, undefined, gestures, deps.onChipMenu ? (anchor) => deps.onChipMenu!(a, col, anchor) : undefined, {
         focusKey: `sel:${col}:${atomFocusKey(a)}`,
         tag: isTagAtom(a),
         tagColor: deps.colorOf?.(a),
@@ -574,9 +582,9 @@ function filterCol(
   return el
 }
 
-interface ChipGestures {
-  click: (atom: QuickFilterAtom) => void
-  shift: (atom: QuickFilterAtom) => void
+interface ChipGestures<T> {
+  click: (atom: T) => void
+  shift: (atom: T) => void
   /** 提示这一颗上两种手势各是什么（`title`） */
   hint: MsgId
 }
@@ -585,11 +593,11 @@ interface ChipGestures {
  * 一颗 chip。候选带计数徽标（数＝这批记录里命中行数）；已选的不带——
  * 那颗数字在筛选生效后就说不清是「总命中」还是「剩余」，两说都错，干脆不说。
  */
-function chip(
-  atom: QuickFilterAtom,
+export function filterChip<T extends QuickFilterAtom | string>(
+  atom: T,
   label: string,
   count: number | undefined,
-  gestures: ChipGestures,
+  gestures: ChipGestures<T>,
   menu?: (anchor: HTMLElement) => void,
   opts?: { focusKey?: string; pressed?: boolean; ariaLabel?: string; tag?: boolean; tagColor?: string; also?: readonly string[] },
 ): HTMLElement {
@@ -608,7 +616,7 @@ function chip(
      * （包含/排除），token 底只在候选态在场。
      */
     btn.classList.add('quick-filter-chip--tag')
-    const id = quickFilterAtomId(atom)
+    const id = typeof atom === 'string' ? atom : quickFilterAtomId(atom)
     if (id) name.dataset.peekTo = id
     paintTargetColor(btn, opts.tagColor)
     name.appendChild(inlineTagEl(label, opts.tagColor))

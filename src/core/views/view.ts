@@ -38,21 +38,15 @@ export type { ChartConfig } from '../query/sql-chart.ts'
  * 它是**可编辑**的那种看法：一块一行，缩进/折叠/面包屑/块下属性行都在。
  * 没有单独的「列表」看法：同源同记录、只差只读紧凑行，那是同一个东西的第二种答案。
  * `list-table` 是**结构映射表**（表头＝直接子块、一列＝它的孩子），只接 children。
- * `cards` 是**卡片**：同一批记录、同一张卡，容器由**分组键**决定（见 `cardLayoutOf`）。
+ * `cards` 是**卡片**：同一批记录、同一张卡，容器由分组与方向决定（见 `cardLayoutOf`）。
  * `tabs` 是**页签**：一次只看一个子块，身体渲染那一块的整棵子树（不是卡片——
  * 页签有**激活项**这个自己的状态，是独立的视图种类，不是卡片的一种摆法）。
  * `columns` 是**分栏**：直接子块并排，一块一列，每列是整棵子树的正文。
  */
 export type ViewKind = 'outline' | 'table' | 'list-table' | 'cards' | 'calendar' | 'mindmap' | 'tabs' | 'columns' | 'chart'
 
-/**
- * 卡片的**两副面孔**。**不是两个 kind**：卡片本体（标题 ＋ 字段 ＋ 可选封面）只有一份，
- * 差别只在容器——不分组是网格（画廊），分组是列（看板）。
- *
- * 判据：换过去「身体」没变（同一张卡、同一批记录），变的是它怎么被摆，
- * 而「怎么摆」已经有配置位（`groupBy`）能表达。为它再裂一个 kind 就是同一件事的第二份答案。
- */
-export type CardLayout = 'grid' | 'columns'
+export type CardLayout = 'grid' | 'columns' | 'rows'
+export type CardGroupDirection = 'vertical' | 'horizontal'
 
 /**
  * 卡片的**呈现 preset**：同一批记录、同一张看法，两个卡面。
@@ -65,16 +59,16 @@ export type CardLayout = 'grid' | 'columns'
  */
 export type CardsPreset = 'block' | 'gallery'
 
-/** 画廊封面的比例；`native` 用资产索引的像素尺寸（索引没给就落回 16:9） */
+/** 卡片封面的比例；`native` 取图的像素尺寸 */
 export type CoverRatio = '16:9' | '4:3' | '1:1' | 'native'
 
-/** 画廊卡自己的脸（块卡不读它） */
+/** 两种卡面共用封面，只有画廊卡能隐藏标题 */
 export interface CardsGalleryConfig {
   /** 缺省 `own`；`none` ＝ 纯文字卡（没有任何封面位） */
   cover?: 'own' | 'none'
   /** 钉一栏（asset 字段）；`''` ＝ 自动取图。空的栏不退回自动 */
   coverProp?: string
-  /** 缺省 `16:9` */
+  /** 缺省按每张图的实际比例铺满卡宽 */
   coverRatio?: CoverRatio
   /**
    * 标题行：缺省画（有作者字才画字；没字又没有别的脸时才用兜底名）。
@@ -94,9 +88,11 @@ export interface CardsConfig {
    * 只在网格成立：分组列布局一行由列数决定，不读它。
    */
   columns?: number
+  masonry?: true
+  groupDirection?: 'horizontal'
   /** 列布局：把声明过、但这一批里没出现的值也画成空列（「把这个状态的东西挪走」要有落点） */
   showEmpty?: boolean
-  /** 画廊卡的封面来源／比例（块卡不读；缺省值不落盘） */
+  /** 封面来源、比例与画廊标题 */
   gallery?: CardsGalleryConfig
 }
 
@@ -237,19 +233,15 @@ export function defaultKindFor(source: Source): ViewKind {
   return source.kind === 'sql' ? 'table' : 'outline'
 }
 
-/**
- * 卡片这一张视图**长成网格还是列**（**唯一判据**）。
- *
- * 判据只有一条：**有没有分组键**。不分组＝看一堆卡（画廊），分组＝按值分列（看板）。
- * 为什么不存一格 `layout`：那会允许「分组了但排成网格」这类没有消费者的组合，
- * 而且与「分组是记录视图共用位」的口径打成两份答案。
- *
- * 拖拽门禁、空态、窄宽降级、选择器候选都读它——各判一遍的下场是
- * 「下拉选了分组，屏幕没变成列」。
- */
+/** 取消分组时记住方向，但不让它改变无分组网格。 */
 export function cardLayoutOf(v: ViewConfig | null | undefined): CardLayout {
-  if (groupsByStructure(v)) return 'columns'
-  return v && typeof v.groupBy === 'string' && v.groupBy !== '' ? 'columns' : 'grid'
+  const grouped = groupsByStructure(v) || (typeof v?.groupBy === 'string' && v.groupBy !== '')
+  if (!grouped) return 'grid'
+  return v?.cards?.groupDirection === 'horizontal' ? 'rows' : 'columns'
+}
+
+export function cardCoverRatioOf(view: ViewConfig | null): CoverRatio {
+  return view?.cards?.gallery?.coverRatio ?? 'native'
 }
 
 /**
@@ -319,11 +311,9 @@ export interface ViewConfig {
    */
   filter?: QueryNode
   /**
-   * **分组键**（记录视图共用）：卡片＝列（看板），表格＝分节——
+   * **分组键**（记录视图共用）：卡片按方向排列，表格按组分节。
    * 一个组、多种呈现，键不随视图种类各存一份。键＝列键（属性定义块 id 或保留键；
    * `_tags` ＝ 按标签归属分堆）。分组按**当前值**实时导出，不是成员集合的第二份答案。
-   *
-   * ⚠️ 对**卡片**它还是布局开关：`''` ⇒ 网格，有键 ⇒ 列（`cardLayoutOf` 一份判据）。
    */
   groupBy?: string
   /** 组的呈现顺序（存**原始值**：select 是选项块 id、`_tags` 是标签块 id）。缺省＝声明序 ＋ 第一次出现，「未设置」恒最后。 */
@@ -522,10 +512,23 @@ function listSortOf(raw: unknown): ListSort | undefined {
   return { col: s.col as number, dir: s.dir === 'desc' ? 'desc' : 'asc' }
 }
 
+export function cardLayoutConfigOf(c: CardsConfig): CardsConfig {
+  const out: CardsConfig = {}
+  if (c.groupDirection === 'horizontal') out.groupDirection = 'horizontal'
+  const columns = c.columns
+  if (typeof columns === 'number' && Number.isInteger(columns) && columns >= 1 && columns <= 6) {
+    out.columns = columns
+  }
+  if (c.masonry === true) out.masonry = true
+  if (c.size === 's' || c.size === 'm' || c.size === 'l') out.size = c.size
+  if (c.showEmpty === true) out.showEmpty = true
+  return out
+}
+
 /**
  * 卡片配置的**形状**（两边共用一份：写进去的必须能原样读回来）。
  *
- * 三个位：呈现 preset（缺省 `block` 不落盘）、`size`／`showEmpty`（块卡用）、
+ * 呈现 preset（缺省 `block` 不落盘）、分组方向、网格列数和瀑布流、`size`／`showEmpty`（块卡用）、
  * `gallery`（画廊卡的脸：来源／钉栏／比例，缺省值不落盘）。
  *
  * 旧库里的 `cover`／`coverProp`／`coverRatio`／`title`（卡片没画身体时的补偿）
@@ -534,27 +537,20 @@ function listSortOf(raw: unknown): ListSort | undefined {
 function cardsOf(raw: unknown): CardsConfig | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const c = raw as Partial<CardsConfig>
-  const out: CardsConfig = {}
+  const out = cardLayoutConfigOf(c)
   if (c.preset === 'gallery') out.preset = 'gallery'
-  if (c.size === 's' || c.size === 'm' || c.size === 'l') out.size = c.size
-  const columns = c.columns
-  if (typeof columns === 'number' && Number.isInteger(columns) && columns >= 1 && columns <= 6) {
-    out.columns = columns
-  }
-  if (c.showEmpty === true) out.showEmpty = true
   const gallery = galleryOf(c.gallery)
   if (gallery) out.gallery = gallery
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-/** 画廊配置：只留合法值与非缺省值（`own`／`16:9` 与「没配」同义） */
 function galleryOf(raw: unknown): CardsGalleryConfig | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const g = raw as Partial<CardsGalleryConfig>
   const out: CardsGalleryConfig = {}
   if (g.cover === 'none') out.cover = 'none'
   if (typeof g.coverProp === 'string' && g.coverProp !== '') out.coverProp = g.coverProp
-  if (g.coverRatio === '4:3' || g.coverRatio === '1:1' || g.coverRatio === 'native') out.coverRatio = g.coverRatio
+  if (g.coverRatio === '16:9' || g.coverRatio === '4:3' || g.coverRatio === '1:1' || g.coverRatio === 'native') out.coverRatio = g.coverRatio
   if (g.title === false) out.title = false
   return Object.keys(out).length > 0 ? out : undefined
 }
@@ -1003,6 +999,24 @@ export function withCardsColumns(view: ViewConfig, columns: number | null): View
   return next
 }
 
+export function withCardsGroupDirection(view: ViewConfig, direction: CardGroupDirection): ViewConfig {
+  const next = cloneView(view)
+  const cards = next.cards ?? {}
+  if (direction === 'horizontal') cards.groupDirection = direction
+  else delete cards.groupDirection
+  setCardsOf(next, cards)
+  return next
+}
+
+export function withCardsMasonry(view: ViewConfig, enabled: boolean): ViewConfig {
+  const next = cloneView(view)
+  const cards = next.cards ?? {}
+  if (enabled) cards.masonry = true
+  else delete cards.masonry
+  setCardsOf(next, cards)
+  return next
+}
+
 /** 写**画廊封面来源**（`own` ＝ 回到缺省，删键） */
 export function withGalleryCover(view: ViewConfig, cover: 'own' | 'none'): ViewConfig {
   const next = cloneView(view)
@@ -1027,13 +1041,12 @@ export function withGalleryCoverProp(view: ViewConfig, propId: string): ViewConf
   return next
 }
 
-/** 写**画廊封面比例**（`16:9` ＝ 回到缺省，删键） */
+/** 写两种卡面共用的封面比例 */
 export function withGalleryCoverRatio(view: ViewConfig, ratio: CoverRatio): ViewConfig {
   const next = cloneView(view)
   const cards: CardsConfig = { ...(next.cards ?? {}) }
   const gallery: CardsGalleryConfig = { ...(cards.gallery ?? {}) }
-  if (ratio === '16:9') delete gallery.coverRatio
-  else gallery.coverRatio = ratio
+  gallery.coverRatio = ratio
   cards.gallery = gallery
   setCardsOf(next, cards)
   return next
@@ -1135,9 +1148,6 @@ export function withStructureGroup(view: ViewConfig, on: boolean): ViewConfig {
 
 /**
  * 这个分组键是不是**多值**（一块可以有多个值 ⇒ 记录进每个所属组、禁拖）。
- *
- * 现阶段唯一的多值键是标签归属（`_tags` 是 ref 列表）；将来字段声明多值
- * （`_cardinality`）时在此续支，三处路由（候选标注／分桶 fan-out／拖拽禁用）吃同一份判据。
  */
 export function isMultiValueKey(
   key: string,
@@ -1152,7 +1162,7 @@ export function isMultiValueKey(
  * 这个分组键是不是**派生**（位置的推论，值不可写）。
  *
  * 看板的拖卡＝「写那格的值」、列尾新建＝「带着值出生」——派生键两样都不成立
- * （挪块是结构动作，不是改值），与多值键一样不进列分组。
+ * 挪块属于结构动作，不能靠写属性完成。
  */
 export function isDerivedGroupKey(key: string): boolean {
   return key === PAGE_COLUMN

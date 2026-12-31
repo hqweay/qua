@@ -796,11 +796,45 @@ button.ghost.wide {
 }
 /* 封顶内滚：短目录自然高，长目录不撑爆槽。封顶一档，不量 DOM。 */
 .belongs-tree .belongs-list {
-  max-height: min(46vh, 420px);
+  --directory-step: calc(var(--ui-row-h) + var(--ui-sep));
+  gap: var(--ui-sep);
+  max-height: calc(round(down, min(46vh, 420px) + var(--ui-sep), var(--directory-step)) - var(--ui-sep));
+  min-width: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.belongs-list > :is(.belongs-count, .belongs-more, .belongs-create, .belongs-row) {
+  flex: 0 0 var(--ui-row-h);
+  min-width: 0;
+  max-width: 100%;
+}
+.belongs-count {
+  display: grid;
+  align-items: center;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  text-align: end;
+}
+.belongs-more {
+  appearance: none;
+  border: 0;
+  background: none;
+  width: 100%;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-2xs);
+  cursor: pointer;
+}
+.belongs-more:hover {
+  background: var(--ui-surface-sunken);
 }
 .belongs-row {
-  padding-inline-start: calc(var(--ui-indent) * var(--depth, 0));
+  padding-inline-start: min(
+    calc(var(--ui-indent) * var(--depth, 0)),
+    max(0px, 100% - var(--ui-icon-md) - 3 * var(--ui-gap-3) - 6ch)
+  );
 }
 .belongs-cover {
   width: 100%;

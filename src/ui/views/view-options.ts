@@ -181,6 +181,20 @@ export function viewAxesWriteOf(
           columns: patch.columns,
         })
       }
+      if (patch.groupDirection !== undefined) {
+        deps.invoke('core.view/set-cards-group-direction', {
+          owner: deps.owner,
+          viewId: deps.viewId(),
+          direction: patch.groupDirection,
+        })
+      }
+      if (patch.masonry !== undefined) {
+        deps.invoke('core.view/set-cards-masonry', {
+          owner: deps.owner,
+          viewId: deps.viewId(),
+          enabled: patch.masonry,
+        })
+      }
       if (patch.cover !== undefined) {
         deps.invoke('core.view/set-cover', { owner: deps.owner, viewId: deps.viewId(), cover: patch.cover })
       }

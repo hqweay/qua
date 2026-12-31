@@ -185,9 +185,11 @@
   outline: none;
 }
 .media-stage[data-mode='mini'] {
+  /* 极窄视口先缩左右边距，四个固定键之外至少给可滚动工具组留一格。 */
+  --media-mini-gap: clamp(0px, (100vw - 5 * var(--ui-btn-h)) / 2, var(--ui-gap-6));
   inset-block-end: var(--ui-gap-6);
-  inset-inline-end: var(--ui-gap-6);
-  width: min(380px, 100% - 2 * var(--ui-gap-6));
+  inset-inline-end: var(--media-mini-gap);
+  width: min(380px, 100% - 2 * var(--media-mini-gap));
   aspect-ratio: 16 / 9;
   box-sizing: content-box;
   padding-block-start: var(--ui-topbar-btn);
@@ -201,6 +203,17 @@
   z-index: var(--ui-z-lightbox);
   inset: 0;
   border-radius: 0;
+}
+/* 原生窗控与拖窗区在网页层之外。放大和矮窗里的小窗都要让出整个窗口带。 */
+body[data-platform] .media-stage[data-mode='max'] {
+  inset-block-start: var(--ui-topbar-inset);
+}
+body[data-platform] .media-stage[data-mode='mini'] {
+  max-height: calc(100% - var(--ui-topbar-inset) - var(--ui-topbar-btn) - var(--ui-gap-6));
+}
+.media-stage:is([data-mode='mini'], [data-mode='max']) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 .media-stage-screen {
   position: relative;

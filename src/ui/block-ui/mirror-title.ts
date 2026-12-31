@@ -101,7 +101,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   badge.setAttribute('aria-live', 'polite')
   badge.contentEditable = 'false'
   const badgeText = document.createElement('span')
-  badgeText.className = 'mirror-sync-badge-text'
+  badgeText.className = 'mirror-sync-badge-text ui-ellipsis'
   badge.append(createIcon('pencil', 'sm'), badgeText)
 
   let composing = false
@@ -400,6 +400,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   }
 
   const updateBadgePosition = (row: HTMLElement): void => {
+    if (getComputedStyle(badge).position === 'static') return
     const rowRect = row.getBoundingClientRect()
     if (rowRect.width <= 0 || rowRect.height <= 0) return
     let anchorRect = title.getBoundingClientRect()

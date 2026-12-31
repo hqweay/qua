@@ -48,8 +48,9 @@ import type { Op, Tx, TxOrigin } from './core/kb/types.ts'
 import type { OpenAction } from './core/index.ts'
 import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.ts'
 import { sameValue } from './core/infra/same-value.ts'
+import { affectedActionTags } from './core/automation/tag-actions.ts'
 import type { MenuRow } from './core/infra/ports.ts'
-import { BlockEditor, clearRefBadgeCache, refreshAppearanceInLiveEditors, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, keepWritableSlotsInLiveEditors, setRefBadgeSource, setRemoteUndoBackend } from './view/editor/editor.ts'
+import { BlockEditor, clearRefBadgeCache, refreshAppearanceInLiveEditors, refreshTagActionsInLiveEditors, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, keepWritableSlotsInLiveEditors, setRefBadgeSource, setRemoteUndoBackend } from './view/editor/editor.ts'
 import { withEditMotion, withHistoryMotion } from './view/editor/edit-motion.ts'
 import { refreshCodeBodies } from './view/editor/code-body.ts'
 import { inputSession } from './view/editor/input-session.ts'
@@ -170,6 +171,7 @@ import { normalizeNativeSessionBinding, type AgentNativeSessionRequest } from '.
 import { assistantDefaultTarget, assistantTargetLabel, noteRecentModel, withAssistantDefaultModel } from './core/ai/assistant.ts'
 import type { AskModel, WriteControl, WriterAccess } from './core/ai/code-writer.ts'
 import { listenToAiRun, requestAiDraft } from './app/wiring/ai-draft.ts'
+import { createTodoAction } from './app/wiring/tag-action.ts'
 import { assistantNoteTarget } from './app/wiring/assistant-note-writer.ts'
 import type { DelegatedTaskStatusView } from './core/ai/delegation.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './core/ai/output-speed.ts'
@@ -187,7 +189,7 @@ import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
 import { DECL_BY_NAME } from './core/commands/decls.ts'
 import { capabilitySources } from './core/commands/capabilities.ts'
-import { aiRecipeLabel, rawVariablesIn, resolveAiRecipe, renderAiRecipePrompt, type AiRecipe, type AiRecipeValues } from './core/ai/recipe.ts'
+import { aiRecipeLabel, EXTRACT_TODOS_RECIPE_ID, rawVariablesIn, resolveAiRecipe, renderAiRecipePrompt, type AiRecipe, type AiRecipeValues } from './core/ai/recipe.ts'
 import {
   normalizeQuotaSnapshot,
   type QuotaSnapshot,
@@ -196,6 +198,7 @@ import {
 } from './core/ai/quota.ts'
 import { newlyConflictedSteps, stepCurrentView, type AiStepCurrentDeps } from './core/ai/step-current.ts'
 import { openAiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
+import { chooseTodoSources, openTodoReview } from './ui/overlay/ai-todos.ts'
 import { openAiTextPending } from './ui/overlay/ai-text.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
@@ -337,7 +340,7 @@ import { countDerivedByScan } from './app/wiring/derived-count.ts'
 import { loadCandidateWindow as loadCandidateWindowOf } from './app/boot/query-load.ts'
 import { loadAutomationTargetBlocks, loadAutomationTargets } from './app/boot/automation-targets.ts'
 import type { CandidateLoadStep, CandidateWindowRequest, QueryPageHitReply } from './core/storage/library-client.ts'
-import { refreshLiveQueryViews } from './ui/query/query-view.ts'
+import { refreshLiveQueryTagActions, refreshLiveQueryViews } from './ui/query/query-view.ts'
 import { rebuildFtsStreaming } from './app/boot/fts-rebuild.ts'
 import { FTS_TOKENIZER_VERSION } from './core/search/tokenizer.ts'
 import type { QueryContext, QueryHit, QueryNode, QuerySpec } from './core/query/query.ts'
@@ -1465,6 +1468,7 @@ const kernelQueryPage = kernelClient
         status?: unknown
         hits?: unknown
         next?: unknown
+        total?: unknown
         error?: unknown
       } | null
       if (!r || r.status !== 'ok' || !Array.isArray(r.hits)) {
@@ -1473,6 +1477,7 @@ const kernelQueryPage = kernelClient
       return {
         hits: r.hits as QueryHit[],
         next: typeof r.next === 'string' ? r.next : null,
+        ...(typeof r.total === 'number' ? { total: r.total } : {}),
       }
     }
   : undefined
@@ -4283,11 +4288,21 @@ function decodeSyncRows(raw: RawLibraryRows): SyncBlockEntry[] {
   return out
 }
 
+function refreshTagActions(tags: ReadonlySet<string>): void {
+  if (!tags.size) return
+  refreshTagActionsInLiveEditors(tags)
+  refreshLiveQueryTagActions(tags)
+}
+
 /** 把归一后的库编排写回当前状态（同步收端与冲突解决共用一条路） */
 function applyLibraryStateToDevice(next: LibraryState): void {
   const merged = mergeLibraryState(device.prefs, next)
+  const previousPins = device.prefs.tagPins
   // 保持 `device.prefs` 的对象身份：模块里可能已按引用持有它，换对象会让旧引用停在上一份
   Object.assign(device.prefs, merged.prefs)
+  if (!sameValue(previousPins, merged.prefs.tagPins)) {
+    refreshTagActions(new Set([...Object.keys(previousPins), ...Object.keys(merged.prefs.tagPins)]))
+  }
   device.folded = merged.folded
   device.bodyFolded = merged.bodyFolded
   device.conflicts = merged.conflicts ?? []
@@ -5395,6 +5410,8 @@ let popovers: ReturnType<typeof setupAtomPopovers>
 
 /** 行内原子浮层/右键菜单/露面点击的唯一口径；deps 全是活引用（app/registry/ws 都晚于此处初始化） */
 popovers = setupAtomPopovers({
+  kb,
+  prefs,
   uiCtx,
   isMac,
   shortId,
@@ -6410,6 +6427,8 @@ const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = 
   repaintBlock,
   viewMenus,
   prefs,
+  libraryId: () => desktopLibraryId,
+  scheduleDeviceSave,
   getPopovers: () => popovers,
   refPeek,
   shortId,
@@ -6834,7 +6853,20 @@ configureLinkFavicons({
 void syncCliAgentsOnBoot()
 syncAcpRegistryToMain()
 
+const todoAnchor = (id: string) => () => mainEd.blockEl(id)?.getBoundingClientRect() ?? null
+const openTodos = createTodoAction({
+  kb, prefs, run: runTx, repaint: repaintBlock,
+  toast: (text, kind) => app.toast(text, kind),
+  available: () => Boolean(LIBRARY_BRIDGE?.aiChat),
+  choose: (id, selection, model, context) => chooseTodoSources(selection, layers, todoAnchor(id), model, context),
+  review: (id, contextLabel, count, chars, onCancel) =>
+    openTodoReview({ layers, anchor: todoAnchor(id), contextLabel, count, chars, onCancel }),
+  ask: (target, system, user, signal) => askNoteDraft(target, system, user, true, { signal }),
+  failure: aiReasonText,
+})
+
 const app: App = {
+  openTagAction: (hostId, tagId, recipeId, automationId) => openTodos([hostId], { tagId, recipeId, automationId }),
   enterStyle: () => prefs().enterStyle,
   openAiBatch: place => {
     if (place === 'tab') assistant.openInTab()
@@ -7797,6 +7829,7 @@ const app: App = {
     })()
   },
   openAiStepProposals: (ids, onApply, recipeId) => {
+    if (recipeId === EXTRACT_TODOS_RECIPE_ID) return openTodos(ids)
     const anchor = (): DOMRect | null => mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
     const controller = new AbortController()
     const recipe = aiRecipeFor(recipeId)
@@ -8077,7 +8110,10 @@ const app: App = {
     prefs: () => prefs(),
     applyChrome,
     axisSlotOpen: (side) => axis.slotOpen(side),
-    setDockOpen,
+    setDockOpen: (side, open) => {
+      setDockOpen(side, open)
+      if (open) renderDocks()
+    },
     // 槽头按钮的键盘入口：状态与落盘的家都是 `toggleFoldAll`，命令只按侧转发
     toggleDockFoldAll: (side) => toggleFoldAll(side),
     openDockGallery: (side) => {
@@ -8438,6 +8474,13 @@ const app: App = {
   /* ---- 自动化（命令块）：core runner 管事务与原子性；这里收尾记账／重画／提示 ---- */
   ...automationCommands({
     kb,
+    tagActions: {
+      prefs,
+      changed: (tagId) => {
+        scheduleDeviceSave()
+        refreshTagActions(new Set([tagId]))
+      },
+    },
     // 装配层 runTx：op 进落盘队列、撤销记账（一次运行＝一步撤销）、按 changes 重画
     tx: (fn, opts) => runTx(fn, opts),
     // 批量共用一个撤销条目（每块仍是独立事务，失败互不牵连）
@@ -8634,6 +8677,7 @@ ed = new BlockEditor({
   doc: { roots: bootRoots, folded: device.folded, bodyFolded: device.bodyFolded },
   shells: bootShells,
   focusSurface: true,
+  isJournalFeed: () => mainEd ? isFeedView() : bootIsFeed,
   showDocInfo: () => prefs().docShowInfo,
   /**
    * 写入事务入口。source 由**编辑器自己**注入（见 `Run`）；`mainEd` 只是兜底
@@ -8872,7 +8916,8 @@ blocks.subscribe(() => {
   // tab 标题是 blockLabel 的派生投影，由同一宣布者这里补一次去抖刷新。
   scheduleTabs()
 })
-blocks.subscribe((_source, _ids, _structural, relations) => {
+blocks.subscribe((_source, ids, _structural, relations) => {
+  if (ids?.length) refreshTagActions(affectedActionTags(prefs().tagPins, ids))
   const targets = relations?.labelTargets
   const sources = relations?.labelSources
   if ((!targets || targets.length === 0) && (!sources || sources.length === 0)) return
@@ -9056,7 +9101,7 @@ const {
         kb,
         queryPage: derivedQueryPage,
         kernel: kernelClient !== null,
-        countFallback: (h, src, l) => countDerivedByScan(libraryClient, kb.roots(), h, src, l),
+        countFallback: (h, src, l, kind) => countDerivedByScan(libraryClient, kb.roots(), h, src, l, kind),
       },
       host,
       source,

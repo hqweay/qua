@@ -271,6 +271,20 @@ test('等式：移动子树走 tx ⇒ parentOf 只改被移的那一块', () => 
   assert.deepEqual(indexPathOf(next, 'b1').map((x) => x.id), ['p2', 'b', 'b1'])
 })
 
+test('等式：同笔先建子块再移到新父下，位置 op 先于父块入表也能定位', () => {
+  const { store, kb, idx } = kbFixture()
+  const child = b('child', '新子')
+  const parent = b('parent', '新父')
+  const next = txStep(kb, store, idx, (tx) => {
+    tx.insert(child, 'p1', 0)
+    tx.insert(parent, 'p2', 0)
+    tx.move(child.id, parent.id, 0)
+  })
+  assert.equal(next.all.get(child.id), child)
+  assert.equal(next.parentOf.get(child.id), parent.id)
+  assert.equal(next.rootOf.get(child.id), 'p2')
+})
+
 test('all：软删只从可见表退场，块与它的子树仍留在「树上有谁」里', () => {
   const { store, kb, idx } = kbFixture()
   const next = txStep(kb, store, idx, (tx) => tx.remove('b'))

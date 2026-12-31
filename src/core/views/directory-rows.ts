@@ -28,6 +28,37 @@ export interface DirectoryRowLike {
   depth: number
 }
 
+/** A bounded DOM batch plus the full filtered total used by the directory counter. */
+export interface DirectoryPage<T> {
+  rows: readonly T[]
+  shown: number
+  total: number
+  hasMore: boolean
+}
+
+export function directoryPage<T>(rows: readonly T[], requested: number): DirectoryPage<T> {
+  const shown = Math.min(rows.length, Math.max(0, Math.trunc(requested)))
+  return { rows: rows.slice(0, shown), shown, total: rows.length, hasMore: shown < rows.length }
+}
+
+export function directoryPageBudget(requested: number, total: number, pageSize: number): number {
+  const minimum = Math.max(1, Math.trunc(pageSize))
+  const budget = Math.max(minimum, Math.trunc(requested))
+  return Math.min(budget, Math.max(minimum, Math.trunc(total)))
+}
+
+export function directoryRowsByKey<T extends DirectoryRowLike & { parentId?: string }>(rows: readonly T[]): Map<string, T> {
+  const occurrences = new Map<string, number>()
+  const keyed = new Map<string, T>()
+  for (const row of rows) {
+    const edge = JSON.stringify([row.block.id, row.parentId])
+    const n = occurrences.get(edge) ?? 0
+    occurrences.set(edge, n + 1)
+    keyed.set(edge + n, row)
+  }
+  return keyed
+}
+
 /** 显示排序键。`default`＝索引先序，不改。 */
 export type DirectorySort = 'default' | 'name' | 'time'
 

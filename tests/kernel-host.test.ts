@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { createKernelClient } from '../src/app/kernel-client.ts'
 import { KernelHost } from '../src/kernel/host.ts'
 import { openSession, saveContent } from '../src/kernel/library/session.ts'
@@ -57,6 +58,44 @@ async function fixture(t: TestContext, blocks = [mkBlock('seed')]) {
   })
   return { host, id, seed, events, ask, dir }
 }
+
+test('冷启动重建期间可握手，关系批查在派生表就绪后返回持久化的标签提及', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'qua-index-boot-'))
+  const id = libraryId()
+  const opened = openSession(dir, { expectId: id })
+  assert.equal(opened.status, 'ok')
+  const blocks = [mkBlock('first'), mkBlock('second'), mkBlock('third')]
+  blocks[1]!.content.push({ t: 'ref', id: 'mention', to: blocks[0]!.id, flavor: 'tag' })
+  saveContent(opened.session, workspaceToRowWrites({
+    version: WORKSPACE_VERSION, blocks, savedAt: 1, activeId: blocks[0]!.id,
+  }), { replace: true })
+  opened.session.close()
+  const host = new KernelHost()
+  await host.start({ id, dir })
+  t.after(async () => {
+    await host.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const call = async (method: string, args: unknown[] = []) => {
+    const reply = await host.handleRequest('test', { id: method, op: 'call', method, args })
+    assert.ok(reply?.ok)
+    return reply.result as { ready?: boolean; status?: string; rows?: { from_id: string; kind: string; count: number }[] }
+  }
+  await nextTurn()
+  assert.equal((await call('derivedStatus')).ready, false)
+  const relations = () => call('relations', [[blocks[0]!.id]])
+  assert.deepEqual(await relations(), { status: 'ok', ready: false, rows: [] })
+  for (let i = 0; i <= blocks.length && !(await call('derivedStatus')).ready; i++) await nextTurn()
+  assert.equal((await call('ftsStatus')).status, 'building')
+  const hello = await host.handleRequest('test', { id: 'h', op: 'hello' })
+  assert.ok(hello?.ok)
+  assert.equal((hello.result as { libraryId: string }).libraryId, id)
+  assert.equal((await call('ftsRebuild')).status, 'ready')
+  assert.equal((await call('derivedStatus')).ready, true)
+  const refs = await relations()
+  assert.equal(refs.ready, true)
+  assert.deepEqual(refs.rows?.map((r) => [r.from_id, r.kind, r.count]), [[blocks[1]!.id, 'tagMention', 1]])
+})
 
 test('宿主契约：唯一写者提交成功后广播，提交方不回放；读面命中落盘行', async (t) => {
   const { events, seed, ask } = await fixture(t)
@@ -185,6 +224,7 @@ test('内核 queryPage：排序查询按候选预算分步扫描，扫完返回�
   for (let i = 0; i < 20; i++) {
     const page = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, after, 100] })
     assert.equal(page.result.status, 'ok')
+    assert.equal(page.result.total, page.result.hits.length === 0 ? undefined : expected.length)
     if (page.result.hits.length === 0) scanSteps += 1
     got.push(...page.result.hits.map((h: { blockId: string }) => h.blockId))
     after = page.result.next
@@ -254,6 +294,7 @@ test('内核 queryPage：排序 + limit 只保留 top-K，终页后扫描状态�
   for (let i = 0; i < 10; i++) {
     const page = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, after, 2] })
     assert.equal(page.result.status, 'ok')
+    assert.equal(page.result.total, page.result.hits.length === 0 ? undefined : 5, '总数服从显式 limit')
     got.push(...page.result.hits.map((h: { blockId: string }) => h.blockId))
     if (page.result.next === null) {
       terminalCursor = after

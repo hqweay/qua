@@ -331,7 +331,6 @@ const switchView = async (page, scope, label) => {
   await page.waitForTimeout(400)
 }
 
-/** 刷新平时藏着（结果可能过期才出现）；这里验的是刷新本身，直接触发它 */
 const forceRefresh = (page) => page.evaluate(() => document.querySelector('.queryview-refresh').click())
 
 /** 从条件树里取属性节点：缺省种子的方向条件会把它包在 `all` 里 */
@@ -432,6 +431,15 @@ const layerRows = (page) =>
 const mountTab = async (page, kind) => {
   await page.locator(`#editor .mount .mount-tabwrap[data-tab="${kind}"] .mount-tab`).first().click()
   await page.waitForTimeout(180)
+}
+
+const assertDerivedHead = async (page, expected) => {
+  const host = page.locator('#editor .mount[data-open="1"]').first()
+  const count = host.locator('.mount-derived-actions > .mount-derived-count:visible:has(+ .mount-derived-lens)')
+  const shown = await count.allTextContents()
+  assert(shown.length === 1 && shown[0] === String(expected), `筛选前应显示当前栏计数 ${expected}，实际 ${JSON.stringify(shown)}`)
+  const refresh = host.locator('.mount-derived-refresh:visible, .queryview-refresh:visible')
+  assert(await refresh.count() === 1 && await refresh.evaluate((b) => b.matches('button.mount-derived-refresh')), '派生栏只露出一颗自己的刷新按钮')
 }
 
 /** 派生栏换视图：抬头的视图图标，四格里点一格 */
@@ -5882,6 +5890,8 @@ await check('T38 查询视图：冻结成员与顺序、内容按 id 实时、�
   assert(first.rows.length === 1, `本页应只有 1 条待办，实际 ${JSON.stringify(first.rows)}`)
   assert(first.refresh.length > 0, '刷新按钮必须可读（图标也要带读屏文案）')
   assert(!first.stale, '刚冻结完不该显示「可能已过期」')
+  const refresh = page.locator('.queryview-head > .queryview-refresh:visible')
+  assert(await refresh.count() === 1 && await refresh.isEnabled(), '查询未过期时也应有一颗可用的刷新按钮')
   /**
    * 结果行可能来自库的任意深度 ⇒ 行首要标出祖先链；否则同一句话在别的页里
    * 也出现时，读者不知道这一行是哪一页的那一条。
@@ -5977,17 +5987,19 @@ await check('T38 查询视图：冻结成员与顺序、内容按 id 实时、�
   assert(stillThere.stale, '仍然要提示可能已过期')
 
   // ④ 刷新按钮（D6）：这时才改变成员
-  await page.click('.queryview-refresh')
+  await refresh.click()
   await page.waitForTimeout(300)
   const refreshed = await view()
   assert(refreshed.rows.length === 0, `刷新后才移除（D6）：${JSON.stringify(refreshed.rows)}`)
   assert(refreshed.count.startsWith('0'), `条数要跟着变：${refreshed.count}`)
   assert(!refreshed.stale, '刷新完不应再提示已过期')
+  assert(await refresh.isVisible() && await refresh.isEnabled(), '刷新至零条后仍能再次刷新')
   assert(!refreshed.hidden && refreshed.refresh.length > 0, '空结果也要保留抬头与刷新按钮（不是静默消失）')
 
   // ⑤ 落盘：**只有条件入 KB**，结果不入（它按表面实例冻结，重开重算）
+  await page.waitForFunction(() => Boolean(localStorage.getItem('qua.workspace')), null, { timeout: 3000 })
   const frozen = await page.evaluate((qid2) => {
-    const raw = localStorage.getItem(localStorage.key(0))
+    const raw = localStorage.getItem('qua.workspace')
     const data = JSON.parse(raw).data
     const q = data.blocks.flatMap(function flat(b) { return [b, ...b.children.flatMap(flat)] }).find((b) => b.id === qid2)
     return {
@@ -6317,6 +6329,7 @@ await check('T194 派生栏切表格：路径/引用次数/命中词/共同标�
   const refsHead = await head()
   const refsCount = num(refsHead.count)
   assert(refsCount >= 1, `引用栏应有命中（造过一条引用）：${JSON.stringify(refsHead)}`)
+  await assertDerivedHead(page, refsCount)
   await pickDerivedView(page, 'table')
   await page.waitForTimeout(450)
   const refsTable = await tableOf()
@@ -6378,7 +6391,8 @@ await check('T194 派生栏切表格：路径/引用次数/命中词/共同标�
     rename: [...document.querySelectorAll('.layer-label')].some((e) => (e.textContent ?? '').includes('重命名')),
   }))
   assert(!noOwner.addView, '派生栏不许有「新建视图」')
-  assert(!noOwner.refresh, '派生栏是 live 的：不许有刷新')
+  assert(!noOwner.refresh, '派生栏使用自己的刷新按钮，内层查询视图不能再露出一颗')
+  await assertDerivedHead(page2, same.rows)
   assert(!noOwner.rename, '派生栏不许改名')
 
   // ⑥ live：现算的成员会跟着数据变（不冻成员、没有刷新按钮）
@@ -6398,6 +6412,7 @@ await check('T194 派生栏切表格：路径/引用次数/命中词/共同标�
     rows: document.querySelectorAll('#editor .mount-view .tv-row').length,
   }))
   assert(afterLive.rows === beforeLive + 1, `派生栏是 live 的：新增一处引用后成员当场 +1（${beforeLive} → ${afterLive.rows}）`)
+  await assertDerivedHead(page2, afterLive.rows)
 
   await reopened.ctx.close()
   return `引用 ${refsCount} 条（路径＋次数）→ 重开仍表格 → 提及/同类各带命中词与共同标签`
@@ -6509,8 +6524,11 @@ await check('T194v 换视图直接露出本视图设置：四格切换、同层�
     })
     await mountTab(page, 'refs')
     const trigger = page.locator('#editor .mount-derived-view-btn').first()
-    await trigger.click()
+    await trigger.focus()
+    await page.keyboard.press('Enter')
     const panel = page.locator('.popover.viewgrid-inline')
+    await panel.waitFor({ timeout: 3000 })
+    assert(await panel.locator('[data-view-pick][aria-pressed="true"]:focus').count() === 1, '键盘打开后焦点应落在当前视图上')
     const body = panel.locator('.viewgrid-settings')
     const checkTab = async (id, control) => {
       await panel.locator(`[data-view-pick="${id}"]`).click()
@@ -6520,7 +6538,12 @@ await check('T194v 换视图直接露出本视图设置：四格切换、同层�
     }
     await checkTab('outline', '[data-paths-opt]')
     await checkTab('cards', '[data-focus-key="cards-preset-gallery"]')
+    const ratio = body.locator('[data-focus-key="cards-cover-ratio"]')
+    assert(await ratio.isVisible() && await ratio.inputValue() === 'native', '块卡也必须显示封面比例并默认自动')
+    await ratio.selectOption('4:3')
     await body.locator('[data-focus-key="cards-preset-gallery"]').click()
+    assert(await ratio.inputValue() === '4:3', '切换卡面保留明确选择的比例')
+    await ratio.selectOption('native')
     await body.locator('[data-gallery-title="hide"]').click()
     assert(await body.locator('[data-gallery-title="hide"]').getAttribute('data-active') === '1', '卡片的标题设置应即时生效')
     await checkTab('table', '[data-focus-key="display-custom"]')
@@ -6537,11 +6560,20 @@ await check('T194v 换视图直接露出本视图设置：四格切换、同层�
     await trigger.click()
     await panel.locator('[data-gallery-title="hide"][data-active="1"]').waitFor()
     await page.setViewportSize({ width: 360, height: 520 })
-    const fits = await panel.evaluate((el) => {
+    await checkTab('table', '[data-focus-key="display-custom"]')
+    await checkTab('cards', '[data-gallery-title="hide"]')
+    const bounds = await panel.evaluate(async (el) => {
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
       const r = el.getBoundingClientRect()
-      return r.width <= innerWidth && el.scrollWidth <= el.clientWidth + 1 && r.height <= innerHeight
+      return {
+        fits: r.width <= innerWidth && r.height <= innerHeight && el.scrollWidth <= el.clientWidth + 1,
+        left: r.left, top: r.top, right: innerWidth - r.right, bottom: innerHeight - r.bottom,
+      }
     })
-    assert(fits, '窄窗设置应纵向滚动，不向右溢出')
+    assert(
+      bounds.fits && Math.min(bounds.left, bounds.top, bounds.right, bounds.bottom) >= -1,
+      `窄窗由表格切回画廊后，设置面板四边应留在窗口内且不横向溢出：${JSON.stringify(bounds)}`,
+    )
     return '大纲路径、卡片样式、表格列、日历日期就在选中视图下；切换、重开仍保持配置'
   } finally { await ctx.close() }
 })
@@ -6575,6 +6607,7 @@ await check('T194w 查询视图同层切换：配置只写当前视图，选值�
     // 选视图是导航动作，会关闭浮层；重开后配置页应属于当前卡片视图。
     await panel.locator('[data-view-pick="cards"]').click()
     await reopenAndCheck('cards', 'viewopt/cards/preset')
+    assert(await panel.locator('[data-view-opt="viewopt/cards/ratio"]').isVisible(), '查询的块卡选项要能查看和重置封面比例')
     await panel.locator('[data-view-opt="viewopt/cards/preset"]').click()
     await panel.locator('[data-view-opt="viewopt/cards/preset/gallery"]').click()
     await panel.locator('[data-view-opt="viewopt/cards/title"]').waitFor()
@@ -6664,13 +6697,22 @@ await check('T194b 引用含属性引用：kind 过滤可切；标签页默认�
   const filterTree = page.locator('#editor .mount > .queryview-tree')
   assert(await filterTree.isVisible(), '新版筛选应在挂载区内联显示')
   assert((await filterTree.locator('[data-qt="clear"]').count()) === 0, '默认范围无额外条件不显示清除')
+  assert(await filterTree.locator('[data-qt="reset"]').isVisible(), '默认范围也能重置尚未提交的条件')
   assert(await filterTree.locator('[data-qt="save"]').isVisible(), '默认范围也可存为独立查询')
   await qtType(page, '属性引用源')
   await page.keyboard.press('Escape')
   await page.waitForTimeout(250)
   assert((await page.locator('#editor .mount-view .tv-row').count()) === 1, '新增内容条件应只剩属性引用源')
+  await assertDerivedHead(page, 1)
+  await page.locator('#editor .mount-derived-refresh').click()
+  await page.locator('#editor .mount-derived-refresh:enabled').waitFor({ timeout: 3000 })
+  await assertDerivedHead(page, 1)
+  const kept = await page.locator('#editor .mount-view .tv-row').evaluateAll((rows) => rows.map((r) => r.dataset.blockId))
+  assert(kept.length === 1 && kept[0] === setup.src, '刷新保留表格和当前筛选结果')
+  assert(await page.locator('#editor .mount-view .tv-head [data-col="refCount"]').getAttribute('data-sort') === 'asc', '刷新保留引用次数升序')
   assert(await filterTree.locator('[data-qt="save"]').isVisible(), '新增条件应可存为查询')
-  await filterTree.locator('[data-qt="clear"]').click()
+  assert(await filterTree.locator('[data-qt="clear"]').count() === 0, '有默认规则的栏只提供重置')
+  await filterTree.locator('[data-qt="reset"]').click({ timeout: 3000 })
   await page.waitForTimeout(300)
   const cleared = await page.evaluate((id) => {
     const host = window.__qua.__editor.store.find(id)
@@ -6679,6 +6721,7 @@ await check('T194b 引用含属性引用：kind 过滤可切；标签页默认�
   }, setup.P)
   assert(cleared.filter === null && cleared.where === null, `恢复默认应移除额外筛选：${JSON.stringify(cleared)}`)
   assert((await page.locator('#editor .mount-view .tv-row').count()) === 3, '清除后行集回到原样')
+  await assertDerivedHead(page, 3)
   await page.locator('#editor .mount-derived-lens').first().click()
   assert(!(await filterTree.isVisible()), '再次点筛选应收起内联条件树')
 
@@ -10537,6 +10580,34 @@ await check('T93 段排列：行序列包进 .sec；row 下段是列，点列尾
   return `6 段物质化；row 六列横排、空白不建块、列尾＋落当天；换排列不冒新段`
 })
 
+await check('T93n 日记备注：筛选左侧从 0 到 1 再到 2，刷新保留当前栏和计数', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const kid = await page.evaluate(() => {
+    window.__qua.setVirtualize(false)
+    window.__qua.invoke('core.journal/today', {})
+    return window.__smokeAddChild(window.__qua.__editor.doc.roots[0].id, '核对名单和访谈时间')
+  })
+  await mountTab(page, 'notes')
+  await assertDerivedHead(page, 0)
+  const mount = page.locator('#editor .mount[data-open="1"]').first()
+  for (const [n, end] of [[1, 4], [2, 9]]) {
+    await page.evaluate(([id, offset]) => window.__qua.focusBlock(id, offset), [kid, end])
+    await page.keyboard.press('Shift+ArrowLeft')
+    await page.keyboard.press('Shift+ArrowLeft')
+    await page.evaluate(() => window.__qua.invoke('core.notes/create'))
+    await page.locator('.popover .note-popover-body').waitFor({ timeout: 3000 })
+    await page.keyboard.insertText('日记备注' + n)
+    await page.keyboard.press('Escape')
+    await mount.locator('.mount-editor .blk').filter({ hasText: '日记备注' + n }).waitFor({ timeout: 3000 })
+    await assertDerivedHead(page, n)
+    await mount.locator('.mount-derived-refresh').click()
+    await mount.locator('.mount-derived-refresh:enabled').waitFor({ timeout: 3000 })
+    await assertDerivedHead(page, n)
+    assert(await mount.locator('[data-tab="notes"][data-active="1"]').count() === 1, '刷新后仍选中备注栏')
+  }
+  await ctx.close()
+})
+
 await check('T93a 日记流里整块派生全空的折叠天不画挂载区（单列/横排一致）；今日与普通块无折叠档（条数进 tab 行、无说明句）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   // 本用例逐个量所有段的挂载区；默认虚拟化下屏外段不挂 DOM，先关窗口化量结构
@@ -10620,6 +10691,7 @@ await check('T93a 日记流里整块派生全空的折叠天不画挂载区（�
       [...document.querySelectorAll('#editor .sec > .sec-mount .mount[data-open="0"]')].filter((el) => el.hidden).length,
     )
     assert(pastHidden >= 1, '从未展开过的折叠天在待定中仍藏根（摘要档不变）')
+    await assertDerivedHead(page, '…')
   } finally {
     await page.evaluate(() => {
       const s = window.__qua.__editor.store
@@ -10627,6 +10699,9 @@ await check('T93a 日记流里整块派生全空的折叠天不画挂载区（�
       delete s.__origDerivedSettled
     })
   }
+  const today = page.locator('#editor .sec > .sec-mount .mount[data-open="1"]').first()
+  await today.locator('.mount-derived-refresh').click()
+  await today.locator('.mount-derived-count:not([aria-busy])').filter({ hasText: /^\d+/ }).waitFor({ timeout: 3000 })
   await page.locator('#editor .sec > .sec-mount .mount[data-open="1"] .mount-tabwrap[data-tab="refs"] .mount-tab').click()
   await page.waitForFunction(
     () => document.querySelector('#editor .sec > .sec-mount .mount[data-open="1"] .mount-tabwrap[data-tab="refs"]')?.dataset.active === '1',
@@ -10705,6 +10780,7 @@ await check('T93a 日记流里整块派生全空的折叠天不画挂载区（�
     }
   })
   assert(!/\d/.test(backDerived.tabText) && backDerived.headInTabs === false, `切回派生栏簇应恢复（ViewHost 抬头摘下）：${JSON.stringify(backDerived)}`)
+  await assertDerivedHead(page, 0)
 
   /**
    * 聚焦一整天不是日记流：流里折叠的历史天在这里要展开，且不能被「全空摘要隐身」吞掉。
@@ -12419,7 +12495,7 @@ await check('T51 属性区：定义的独立块 / 平铺一行 / 来源标注 / 
 
 /* ------------------------------------------------- 归属边（属于 / 包含 / 成员） */
 
-await check('T52 归属边：属于在属性区、成员含算作、禁环、悬空两态分得开', async () => {
+await check('T52 归属边：标题可跳上级、抽屉能管理、成员含算作、禁环、悬空两态分得开', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
 
@@ -12452,8 +12528,7 @@ await check('T52 归属边：属于在属性区、成员含算作、禁环、悬
   )
   assert(rel.parents.includes(tags['人物']), `#演员 的上级应含 #人物：${JSON.stringify(rel)}`)
 
-  // 「属于」住在**管理面（抽屉）**：打开 #演员 的抽屉，那一行列出 #人物
-  // （行下管理档只画值段；「属于」是身份段，不重复进行脸）
+  // 标题可以打开上级，归属管理仍在抽屉。
   await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), tags['演员'])
   await page.waitForTimeout(250)
   await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), tags['演员'])
@@ -12474,10 +12549,12 @@ await check('T52 归属边：属于在属性区、成员含算作、禁环、悬
   assert(deep.includes(ids.b), `#人物 的成员应含只打 #演员 的块（算作）：${JSON.stringify(deep)}`)
   assert(deep.includes(ids.a), '#人物 也应含双打的块')
 
-  // 打开 #人物：成员收成了挂载区的「成员」栏（关系区已撤到属性区）
-  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), tags['人物'])
-  await page.waitForTimeout(250)
+  const up = page.locator(`#editor .blk[data-subject-root="1"][data-block-id="${tags['演员']}"] > .blk-belongs [data-ref-to="${tags['人物']}"]`)
+  assert(await up.innerText({ timeout: 3000 }) === '人物', '在演员标题下直接看到上级人物')
+  await up.click()
+  await page.waitForSelector(`#editor .blk[data-subject-root="1"][data-block-id="${tags['人物']}"]`, { timeout: 3000 })
   await mountTab(page, 'members')
+  assert(await page.locator('#editor .mount .blk-belongs').count() === 0, '上级的成员栏不重复显示普通行的归属')
   const ui = await page.evaluate(() => ({
     tabs: [...document.querySelectorAll('#editor .mount .mount-tab')].map((e) => e.textContent),
     hasRelations: !!document.querySelector('.tagpanel-relations, [data-tag-relations]'),
@@ -23146,20 +23223,11 @@ await check('T156 窄容器：表格不降级（横向滚动可用、标题列�
 
   // 显式设多列，让「列总宽 > 容器」确定性成立（默认两列在窄槽里可能刚好装得下）
   await page.evaluate((pid) => {
-    const walk = (l) => {
-      for (const x of l) {
-        if (x.id === pid) return x
-        const r = walk(x.children)
-        if (r) return r
-      }
-      return null
-    }
-    const b = walk(window.__qua.__editor.store.blocks)
-    const viewId = b.props?._activeView ?? ''
-    return window.__qua.invoke('core.view/set-columns', {
-      owner: pid,
+    const viewId = window.__qua.__editor.store.find(pid).props?._activeView ?? ''
+    return window.__qua.invoke('core.view/set-display', {
+      owner: { kind: 'block', blockId: pid },
       viewId,
-      columns: [{ key: 'tags' }, { key: 'created' }, { key: 'modified' }, { key: 'children' }],
+      props: ['tags', 'created', 'modified', 'children'],
     })
   }, id)
   await page.waitForTimeout(400)
@@ -23179,6 +23247,25 @@ await check('T156 窄容器：表格不降级（横向滚动可用、标题列�
   assert(table.rows > 0 && table.compactRows === 0, `窄容器仍是表格（不降级）：${JSON.stringify(table)}`)
   assert(table.overflowX, `列比容器宽时应横向溢出（滚动条出现）：${JSON.stringify(table)}`)
   assert(table.sticky === 'sticky', `标题列应钉在左侧：${JSON.stringify(table)}`)
+
+  const narrow = await page.locator('.tv').first().evaluate((tv) => {
+    const sc = tv.querySelector('.tv-scroll')
+    const cols = [...sc.querySelectorAll('.tv-head .tv-prop')]
+    const handles = cols.map((col) =>
+      Math.abs(col.getBoundingClientRect().right - col.querySelector('.tv-resize').getBoundingClientRect().right),
+    )
+    const width = tv.style.width
+    tv.style.width = '300px'
+    sc.scrollLeft = sc.scrollWidth
+    const add = sc.querySelector('.tv-add-col')
+    const r = add.getBoundingClientRect()
+    const reachable = add.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    tv.style.width = width
+    sc.scrollLeft = 0
+    return { handles, reachable }
+  })
+  assert(narrow.handles.length === 4 && narrow.handles.every((d) => d <= 1), `调宽把手应贴各列右缘：${narrow.handles}`)
+  assert(narrow.reachable, '300px 表格滚到末尾仍能点到新增列，固定标题不能盖住它')
 
   const scrolled = await page.evaluate(() => {
     const sc = document.querySelector('.tv-scroll')
@@ -23369,7 +23456,7 @@ await check('T158 查询源也能是表格：行＝冻结命中（不折叠祖�
   const table = await page.evaluate(() => ({
     rows: [...document.querySelectorAll('.tv-row')].map((r) => r.dataset.blockId ?? ''),
     newRow: !document.querySelector('.queryview-newrow')?.hidden,
-    refresh: document.querySelector('.queryview-refresh')?.hidden === true,
+    stale: document.querySelector('.queryview-stale')?.hidden === false,
     count: document.querySelector('.queryview-count')?.textContent ?? '',
   }))
   assert(table.rows.length === hits.frozen.length, `行＝冻结命中：${table.rows.length} vs ${hits.frozen.length}`)
@@ -23378,11 +23465,11 @@ await check('T158 查询源也能是表格：行＝冻结命中（不折叠祖�
     `每一行都来自冻结集合：${JSON.stringify(table.rows)}`,
   )
   assert(!table.newRow, '查询源没有「新建一行」（行是命中，不是这里能长出来的块）')
-  assert(table.refresh, '结果没过期 ⇒ 不摆刷新')
+  assert(!table.stale, '新表格不显示过期提示')
   assert(table.count.length > 0, '抬头要报条数')
 
   // 刷新不变成员：还是那几条（判据与大纲分支同一套）
-  await forceRefresh(page)
+  await page.locator('.queryview-head > .queryview-refresh:visible').click({ timeout: 3000 })
   await page.waitForTimeout(450)
   const after = await page.evaluate(() => [...document.querySelectorAll('.tv-row')].map((r) => r.dataset.blockId ?? ''))
   assert(JSON.stringify(after) === JSON.stringify(table.rows), `刷新后成员与顺序不变：${JSON.stringify(after)}`)
@@ -23762,6 +23849,20 @@ await check('T163 大纲表格：改格子⇒写回那一块（表头格写直�
   assert(ex.subs.length === 1, `点开之后那一格摊开一个子块：${JSON.stringify(ex.subs)}`)
   assert(ex.head.length === before.head.length, `展开不增加主表列：${ex.head.length}`)
   assert(ex.cols === before.cols, `列数没变：${ex.cols}`)
+  const layout = await page.locator('.lt').first().evaluate((lt) => {
+    const width = lt.style.width
+    lt.style.width = '300px'
+    const sc = lt.querySelector('.lt-scroll')
+    const spans = [...lt.querySelectorAll('.lt-row')].every((row) => row.clientWidth >= sc.scrollWidth - 1)
+    const clear = [...lt.querySelectorAll('.lt-cell[data-block-id]')].every((cell) =>
+      cell.querySelector('.lt-body').getBoundingClientRect().right <= cell.querySelector('.lt-chrome').getBoundingClientRect().left,
+    )
+    const overflow = sc.scrollWidth > sc.clientWidth
+    lt.style.width = width
+    return { overflow, spans, clear }
+  })
+  assert(layout.overflow && layout.spans, '大纲表横滚时表头和每行分隔线都要覆盖末列')
+  assert(layout.clear, '大纲表正文与加项、删除按钮不得重叠')
 
   // 表头块标：打开那一列的直接子块（换中心）；块标常驻（与大纲同一颗）
   const headCell = page.locator(`.lt-cell--head[data-block-id="${fx.rows[1]}"]`)
@@ -24914,7 +25015,6 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
     return {
       second: rows[1].dataset.blockId,
       outerX: scroll.left + 8,
-      innerX: rows[1].getBoundingClientRect().left + 4,
       y2: y(1),
       txX: (tx.left + tx.right) / 2,
       txY: (tx.top + tx.bottom) / 2,
@@ -24931,7 +25031,20 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
   await page.waitForTimeout(80)
 
   // ③ 行内 gutter 空白双击 ⇒ 同一行
-  await page.mouse.dblclick(geom.innerX, geom.y2)
+  // 切页时测得的横坐标会随页面平移。误点导轨会先折叠父块，第二次按下已是另一行。
+  const gap = await page.evaluate((id) => {
+    const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+    const box = row.getBoundingClientRect()
+    const y = Math.floor((box.top + box.bottom) / 2)
+    const end = row.querySelector(':scope > .blk-flow > .tx').getBoundingClientRect().left
+    for (let x = Math.ceil(box.left) + 2; x < end; x++) {
+      const hit = document.elementFromPoint(x, y)
+      if (hit === row || (hit?.parentElement === row && hit.classList.contains('left'))) return { x, y }
+    }
+    return null
+  }, geom.second)
+  assert(gap, '前置：第二行有可点击的 gutter 空白')
+  await page.mouse.dblclick(gap.x, gap.y)
   await page.waitForTimeout(120)
   const inner = await page.evaluate(() => window.__qua.__editor.bsel.selectedRowIds())
   assert(inner.length === 1 && inner[0] === geom.second, `行内空白双击应选中该行：${JSON.stringify({ inner, geom })}`)
@@ -27272,6 +27385,54 @@ await check('B6 底部面板：默认规则写成一行「范围」，点筛选�
 
   await ctx.close()
   return `范围内 ${within.length} 条 → 全库 ${all.length} 条 → 恢复 ${back.length} 条`
+})
+
+await check('B6r 关联栏另存为本地查询后，重置只恢复默认范围，撤销能找回原条件', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const id = await page.evaluate(() => {
+    const q = window.__qua
+    q.quiet(true)
+    const ed = q.__editor
+    const blockId = ed.insert.insertBlockAfter(ed.doc.roots[0].id, '物化关联探针')
+    q.invoke('core.block/as-tag', { blockId })
+    const kid = ed.insert.insertBlockAfter(blockId, '关联命中探针')
+    q.invoke('core.tags/add', { blockId: kid, tagId: blockId })
+    const host = { kind: 'block', blockId }
+    q.invoke('core.mount/add-local', { host, label: '另一栏', spec: { where: { text: '另一栏' } } })
+    q.invoke('core.mount/add-local', {
+      id: 'membersRefs', host, label: '关联',
+      spec: { where: { tag: window.__tagId('任务') }, sort: [{ by: 'created', dir: 'asc' }], limit: 9 },
+      views: [{ id: 'keep', kind: 'table' }],
+    })
+    q.invoke('core.block/focus-block', { blockId })
+    return blockId
+  })
+  const tab = page.locator('#editor .mount-tabwrap[data-kind="local"][data-tab="membersRefs"]')
+  await tab.locator('.mount-tab').click({ timeout: 3000 })
+  assert(await tab.locator('.mount-x').count() === 1, '前置：关联栏已另存为可以移除的本地查询')
+  const entries = () => page.evaluate((key) => window.__qua.__editor.store.find(key).props._mounts, id)
+  const before = await entries()
+  const expected = structuredClone(before)
+  const local = expected.find((e) => e.id === 'membersRefs')
+  assert(local.kind === 'local' && local.spec.limit === 9 && local.views.length === 1 && expected.length >= 2, '前置：本地查询包含上限、视图及相邻栏')
+  local.spec.where = { any: [{ tag: id }, { ref: '$self' }] }
+  const mount = page.locator('#editor .mount').first()
+  const tree = mount.locator('.queryview-tree:visible')
+  if (!await tree.isVisible()) await mount.locator('.queryview-filter:visible').click()
+  assert(await tree.locator('[data-qt="clear"]').isVisible(), '本地查询仍可清空自定义条件')
+  await tree.locator('[data-qt="reset"]').click({ timeout: 3000 })
+  assert(JSON.stringify(await entries()) === JSON.stringify(expected), '重置恢复标签成员与反链范围，保留排序、上限、视图和相邻栏')
+  await mount.locator('.queryview-editor .blk').filter({ hasText: '关联命中探针' }).first().waitFor({ timeout: 3000 })
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  assert(JSON.stringify(await entries()) === JSON.stringify(before), '一次撤销应完整恢复原本的关联查询')
+  await page.evaluate(({ id, spec }) => window.__qua.invoke('core.query/set-spec', {
+    owner: { kind: 'tab', host: { kind: 'block', blockId: id }, tabId: 'membersRefs' },
+    spec: { ...spec, where: { link: { url: 'before' } } },
+  }), { id, spec: local.spec })
+  await tree.locator('input[data-qt="value"]').fill('draft', { timeout: 3000 })
+  await tree.locator('[data-qt="reset"]').click({ timeout: 3000 })
+  assert(JSON.stringify(await entries()) === JSON.stringify(expected), '输入失焦不应吞掉紧接着的第一次重置点击')
+  await ctx.close()
 })
 
 await check('B6 拆不动的形状显示只读 JSON ＋ 一句提示（不静默吞掉编辑）', async () => {
@@ -30067,6 +30228,29 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(cal.days === 42, `月网格应有 42 格（6 周 × 7 天）：${JSON.stringify(cal)}`)
   assert(cal.today === 1, `今天要有描边（一个月里只有一格）：${JSON.stringify(cal)}`)
 
+  const monthDate = page.locator('.vc-day-num[tabindex="0"]')
+  assert((await monthDate.count()) === 1, '月网格只留一个日期停靠点')
+  await monthDate.focus()
+  const monthCursor = () => page.evaluate(() => document.activeElement?.closest('.vc-day')?.dataset.date ?? '')
+  const startDate = await monthCursor()
+  await page.keyboard.press('ArrowRight')
+  const nextDate = await monthCursor()
+  assert(startDate && Date.parse(nextDate) - Date.parse(startDate) === 86_400_000, `月格右移一天：${startDate} → ${nextDate}`)
+  await page.keyboard.press('ArrowLeft')
+  assert((await monthCursor()) === startDate && (await monthDate.count()) === 1, '月格左移复位，仍只有一个日期停靠点')
+
+  const monthTitle = page.locator('.vc-title')
+  const currentMonth = await monthTitle.textContent()
+  for (const nav of [page.locator('.vc-nav').last(), page.locator('.vc-nav').first()]) {
+    await nav.focus()
+    for (let i = 0; i < 2; i++) {
+      const from = await monthTitle.textContent()
+      await page.keyboard.press('Enter')
+      assert((await monthTitle.textContent()) !== from && await nav.evaluate((b) => b.matches(':focus')), '翻月后焦点仍在同向按钮，能连续翻页')
+    }
+  }
+  assert((await monthTitle.textContent()) === currentMonth, '正反各翻两次回到原月')
+
   // ③b 年视图：有值格印计数、月合计与抬头年总计同口径、键盘网格单停靠＋方向键走格
   const selAllInCal = await page.evaluate(async () => {
     const at = document.querySelector('.queryview :is(.vcard, .vc-day[data-today="1"], .queryview-editor .blk[data-depth="0"] .marker)')
@@ -30608,6 +30792,15 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
   assert(first.editable, '身体是可编辑大纲（contenteditable）')
   assert(first.cards === 0, `身体不是卡片：${first.cards}`)
 
+  const currentTab = () => page.locator('.vtabs > [role="tab"][aria-selected="true"][tabindex="0"]')
+  assert(await page.locator('.vtabs > [tabindex="0"]').count() === 1, '页签条只有当前页进入 Tab 序')
+  await currentTab().focus()
+  await page.keyboard.press('End')
+  assert((await currentTab().getAttribute('data-group-key')) === fx.rows[2], 'End 选中最后一页')
+  await page.keyboard.press('ArrowRight')
+  assert((await currentTab().getAttribute('data-group-key')) === fx.rows[0], '横排最右侧按右键回到第一页')
+  assert(await currentTab().evaluate((tab) => tab === document.activeElement), '键盘焦点跟随激活页')
+
   // 正文按普通块样式（页根 600 字重不借祖先行漏进身体），宿主聚焦不画浏览器默认焦点框
   const bodyPaint = await page.evaluate(() => {
     const ed = document.querySelector('.vtabs-editor')
@@ -30701,6 +30894,11 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
   assert(vertical.direction === 'vertical', `纵向要生效：${JSON.stringify(vertical)}`)
   assert(vertical.column === 'column', `纵向的切换条竖排：${JSON.stringify(vertical)}`)
   assert(vertical.tabs === 3, `换方向不换页：${JSON.stringify(vertical)}`)
+  assert(await page.locator('.vtabs').getAttribute('aria-orientation') === 'vertical', '纵排时读屏方向跟着切换条改变')
+  await currentTab().focus()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowDown')
+  assert((await currentTab().getAttribute('data-group-key')) === fx.rows[1], '纵排按下键激活下一页')
 
   // 方向写进了那张视图的配置（激活页不落盘——它是实例状态）
   const cardsProbe = await page.evaluate(
@@ -30741,6 +30939,36 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
 
   await ctx.close()
   return `3 页＝直接子块 → 身体是子树大纲（非卡）→ 切页 → 页内 Enter 撤销 → 纵向 → 子块页签正文就地画（子块行让位）`
+})
+
+await check('T268b 分栏按正文净宽换行，恢复宽度后仍能拖动和均分', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await buildListTree(page)
+  await page.evaluate((blockId) => window.__qua.invoke('core.view/add', { blockId, kind: 'columns' }), fx.root)
+  const view = page.locator('.vcols-view').first()
+  const divider = view.locator(':scope > .vcols-divider').first()
+  const widths = () => view.locator(':scope > .vcols-col').evaluateAll((cols) => cols.map((c) => c.clientWidth))
+  await view.evaluate((el) => { el.style.width = CSS.px(480).toString() })
+  await divider.waitFor({ state: 'hidden' })
+  const narrow = await widths()
+  assert(narrow.length === 3 && narrow.every((w) => w === 480), `三列放不下两条分隔线时整列上下排：${narrow}`)
+  await view.evaluate((el) => { el.style.width = CSS.px(650).toString() })
+  await divider.waitFor({ state: 'visible' })
+  const before = await widths()
+  const box = await divider.boundingBox()
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 30, y, { steps: 3 })
+  await page.mouse.up()
+  const moved = await widths()
+  assert(moved[0] > before[0] && moved[1] < before[1] && moved[2] === before[2], `拖动只改相邻列：${before} → ${moved}`)
+  await divider.dblclick()
+  await page.waitForFunction(() => new Set([...document.querySelectorAll('.vcols-col')].map((c) => c.clientWidth)).size === 1)
+  await ctx.close()
+  return `窄屏上下排 → 恢复并排 → 拖动 ${moved} → 双击均分`
 })
 
 /* ---------------------------------------------------------------- T269 */
@@ -34167,7 +34395,7 @@ await check('T229 聚焦一个有露面的查询块：段尾挂载区只搬进�
   return `聚焦露面块与源查询块都成功；正文 1 个段尾槽，岛里的 .sec 没有抢走挂载区`
 })
 
-await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组列；表格按标签分堆一块进多段', async () => {
+await check('T230 分组：卡片和表格按标签分组，多值卡可横排、同步刷新且不改写归属', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const pid = await pageByTitle(page, '欢迎使用相')
@@ -34183,12 +34411,10 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
     const other = window.__qua.allBlocks().find((b) => b.lists.includes('tag') && !b.aliases.includes('任务'))
     if (!member || !other) return { error: 'no-member-or-second-tag' }
     window.__qua.invoke('core.props/set-value', { blockId: member.id, propId: '_tags', value: [other.id, tag.id] })
-    return { member: member.id, other: other.id, otherName: other.aliases[0] ?? '' }
+    return { member: member.id, tag: tag.id, other: other.id, otherName: other.aliases[0] ?? '' }
   }, pid)
   assert(!prep.error, `前置：应能造出一块双标签：${JSON.stringify(prep)}`)
 
-  // 建卡片 ＋ 选一个单值分组列（「任务状态」是 select）：
-  // 分组入口在，但**多值键不做卡片候选**（拖卡写值没有唯一动作）
   await page.evaluate((pid) => window.__qua.invoke('core.view/add', { blockId: pid, kind: 'cards' }), pid)
   await page.waitForTimeout(350)
   const gid = await page.evaluate(
@@ -34222,20 +34448,11 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
     entry.options.some((o) => /（\d+／\d+）/.test(o.text)),
     `候选要标覆盖率（几条／共几条）：${JSON.stringify(entry.options)}`,
   )
-  /**
-   * 卡片列不给多值分组（拖卡写值没有唯一动作），但候选**留着且禁用**：
-   * 藏掉时用户只知道「没有这个标签属性」，禁用的候选项把那句理由说出来。
-   */
-  assert(
-    entry.options.every((o) => !o.text.includes('多值') || (o.disabled && o.multi)),
-    `卡片视图的多值候选只能以禁用态出现：${JSON.stringify(entry.options)}`,
-  )
-  assert(
-    entry.options.some((o) => o.multi && o.text.includes('表格可分组')),
-    `多值候选要带一句「表格可分组」：${JSON.stringify(entry.options)}`,
-  )
+  const multi = entry.options.filter((o) => o.multi)
+  assert(multi.some((o) => o.text.includes('标签')), '卡片分组应列出标签候选')
+  assert(multi.every((o) => !o.disabled), `多值分组应可选：${JSON.stringify(multi)}`)
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(150)
+  await page.keyboard.press('Escape')
   const dragFace = await page.evaluate(() => ({
     grip: document.querySelector('.vcard-grip')?.getAttribute('draggable') ?? null,
     card: document.querySelector('.vcard')?.getAttribute('draggable') ?? null,
@@ -34243,15 +34460,51 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
   assert(dragFace.grip === 'true', `单值分组的卡有拖拽手柄：${JSON.stringify(dragFace)}`)
   assert(dragFace.card !== 'true', `卡身不拖（它现在是编辑器，拖它会变选字）：${JSON.stringify(dragFace)}`)
 
-  // 配置里存着多值键（从别处带过来）⇒ 卡片如实说明，不静默 fan-out
-  await page.evaluate((pid) => {
-    const views = window.__qua.__editor.store.find(pid)?.props?._views ?? []
-    const cards = views.find((v) => v.kind === 'cards')
-    window.__qua.invoke('core.view/set-group', { blockId: pid, viewId: cards.id, groupBy: '_tags' })
-  }, pid)
-  await page.waitForTimeout(450)
-  const note = await page.evaluate(() => document.querySelector('.vcards')?.textContent ?? '')
-  assert(note.includes('不支持多值'), `卡片对多值分组给一句实话：${note.slice(0, 40)}`)
+  await openHeadOptions(page)
+  await pickHeadOption(page, 'viewopt/group')
+  const tag = page.locator('.viewmenu-row[data-view-opt="viewopt/group/_tags"]')
+  assert(await tag.isEnabled(), '卡片分组菜单里的标签可点选')
+  await tag.click()
+  const readCards = () => page.evaluate(({ member }) => {
+    const cards = [...document.querySelectorAll(`.vcards .vcard[data-block-id="${member}"]`)]
+    return {
+      groups: cards.map((el) => el.closest('.vcol')?.querySelector('.vcol-name')?.textContent),
+      writes: document.querySelectorAll('.vcards :is(.vcard-grip, .vcol-new)').length,
+      tags: window.__qua.__editor.store.find(member)?.props?._tags ?? [],
+    }
+  }, prep)
+  const waitForCopies = (count) => page.waitForFunction(
+    ({ member, count }) => document.querySelectorAll(`.vcards .vcard[data-block-id="${member}"]`).length === count,
+    { member: prep.member, count },
+    { timeout: 4000 },
+  )
+  await waitForCopies(2)
+  const copies = await readCards()
+  assert(copies.groups.includes(prep.otherName) && copies.groups.includes('任务'), `同一块按两个标签各出现一次：${JSON.stringify(copies)}`)
+  assert(copies.writes === 0, '多值分组不提供拖卡改值或列尾写值')
+  await page.keyboard.press('Escape')
+  await openHeadOptions(page)
+  await pickHeadOption(page, 'viewopt/cards/groupDirection')
+  await pickHeadOption(page, 'viewopt/cards/groupDirection/horizontal')
+  await page.waitForSelector('.vcards[data-layout="rows"]', { timeout: 4000 })
+  await page.keyboard.press('Escape')
+  const horizontal = await readCards()
+  assert(horizontal.writes === 0 && horizontal.groups.length === 2, '横排保留两份卡片及多值写保护')
+  assert(JSON.stringify(horizontal.tags) === JSON.stringify([prep.other, prep.tag]), '分组和切换方向不改写标签')
+
+  await page.evaluate((id) => window.__qua.__editor.insert.setText(id, '双组同步更新'), prep.member)
+  await page.waitForFunction((id) => {
+    const cards = [...document.querySelectorAll(`.vcards .vcard[data-block-id="${id}"]`)]
+    return cards.length === 2 && cards.every((el) => el.textContent?.includes('双组同步更新'))
+  }, prep.member, { timeout: 4000 })
+  const setTags = (value) => page.evaluate(({ id, value }) => {
+    window.__qua.invoke('core.props/set-value', { blockId: id, propId: '_tags', value })
+  }, { id: prep.member, value })
+  await setTags([prep.tag])
+  await waitForCopies(1)
+  assert((await readCards()).groups[0] === '任务', '摘掉一个标签后只保留另一组的卡片')
+  await setTags([prep.other, prep.tag])
+  await waitForCopies(2)
 
   // 表格视图：多值键 fan-out——双标签的块进两个段，段头是标签名
   await page.evaluate((pid) => window.__qua.invoke('core.view/add', { blockId: pid, kind: 'table' }), pid)
@@ -34274,11 +34527,6 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
   assert(memberSecs.length === 2, `双标签的块应进两个组（fan-out），实际 ${memberSecs.length} 段`)
   assert(memberSecs.some((x) => x.name === prep.otherName), `段头要是标签名而不是块 id：${JSON.stringify(grouped.secs)}`)
 
-  /**
-   * 表格里多值候选**可选、带尾注**：同一份候选在两个面里只差「能不能选」，
-   * 尾注说明这个键是多值（fan-out 下同一块会在多段各出现一次）。
-   * 面板可能还开着（前面点开过）：只在它没开时才点，否则这一次点击会把它关掉。
-   */
   const lensOpen = await page.evaluate(() => Boolean(document.querySelector('.vopt-group')))
   if (lensOpen) await page.keyboard.press('Escape')
   {
@@ -34296,7 +34544,7 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
   const tagOption = tableEntry.find((o) => o.text.includes('标签 · 多值'))
   assert(tagOption !== undefined, `表格的分组候选应有「标签」：${JSON.stringify(tableEntry)}`)
   assert(tagOption.text.includes('多值'), `表格的多值候选要带尾注：${JSON.stringify(tagOption)}`)
-  assert(!tagOption.disabled, `表格里多值候选可选（只禁拖，不精选）：${JSON.stringify(tagOption)}`)
+  assert(!tagOption.disabled, `表格里多值候选可选：${JSON.stringify(tagOption)}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
 
@@ -34314,7 +34562,7 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
   assert(stored === '', '清掉的分组不该留在配置里（删键，不留空串）')
 
   await ctx.close()
-  return `入口标覆盖率；卡片禁多值分组列（配置带多值给实话）；表格按标签 fan-out 双段、段头标签名；清掉删键`
+  return `标签可点选，卡片横排后改字同步两组，改标签 2→1→2，无跨组写入口；表格双段，清分组删键`
 })
 
 /* ---------------------------------------------------------------- 档位轴 */
@@ -35280,6 +35528,23 @@ await check('T239 筛选（块窗口 body 的挂载区·引用栏）：候选带
     `两页都排除后，条件里两页都在（排除是叠加层，不改基条件）：${JSON.stringify(e2)}`,
   )
 
+  await page.setViewportSize({ width: 900, height: 800 })
+  await page.evaluate(() => document.getElementById('app').style.setProperty('--dock-right-w', '180px'))
+  const narrow = await page.locator(`${card} .mount-tabs`).evaluate(async (tabs) => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    const box = tabs.getBoundingClientRect()
+    const tools = [...tabs.querySelectorAll('.mount-derived-count, .mount-derived-actions button, .mount-collapse')]
+    return {
+      tabWidth: tabs.querySelector('.mount-tabscroll').clientWidth,
+      overflow: tabs.scrollWidth - tabs.clientWidth,
+      allInside: tools.every((el) => {
+        const r = el.getBoundingClientRect()
+        return r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1
+      }),
+    }
+  })
+  assert(narrow.tabWidth > 0 && narrow.overflow <= 1 && narrow.allInside, `180px 右槽仍能切栏，计数、操作和收起按钮均在栏内：${JSON.stringify(narrow)}`)
+
   await ctx.close()
   return `窗口 body：候选两页各带计数 1；是／不是各剩 1 行、删光两行全回；都排除时不画空态句；筛选写在这一栏条目上`
 })
@@ -35355,6 +35620,105 @@ await check('T240 筛选（引用栏）：大纲筛行；切到表格是同一�
   await ctx.close()
   return `引用栏：包含一页→抬头与大纲同减；表格看法同一份条件（1 行）；删光＝无筛选；筛选写在这一栏条目上`
 })
+
+const refFilterFixture = (derived) => {
+  const q = window.__qua
+  q.quiet(true)
+  const hex = (n) => n.toString(16).padStart(32, '0')
+  const [host, common, rare] = [1, 2, 3].map((n) => hex(0xb61000 + n))
+  q.forceForest((forest) => {
+    const text = (v) => ({ t: 'text', v })
+    const block = (id, content, created = 1) => ({ id, content, children: [], created, modified: created })
+    forest.push(block(host, [text('访谈记录')]), block(common, [text('项目进度')]), block(rare, [text('复盘计划')]))
+    // 文档序和反链倒序一致，只有第二页的一行带「复盘计划」。
+    for (let i = 0; i < 421; i++) {
+      const ref = (to, j) => ({ t: 'ref', id: hex(0xb65000 + 4 * i + j), to, flavor: 'obj' })
+      forest.push(block(hex(0xb62000 + i), [
+        text('跨页访谈 ' + i), ref(host, 0), ref(common, 1), ref(common, 2), ...(i === 120 ? [ref(rare, 3)] : []),
+      ], 1000 - i))
+    }
+  })
+  if (derived) q.invoke('core.block/focus-block', { blockId: host })
+  else q.invoke('core.query/create', { name: '访谈索引', spec: { where: { text: '跨页访谈' } } })
+  return { host, common, rare, owner: derived ? host : q.snapshot().activeId }
+}
+
+for (const [name, derived] of [['T240r 反链栏', true], ['T240q 普通查询', false]]) {
+  await check(name + '筛选引用：跨页按块去重、搜索、包含、排除、移除、刷新和重置不改原条件', async () => {
+    const { ctx, page } = await freshPage(browser, base)
+    try {
+      page.setDefaultTimeout(5000)
+      const { host, common, rare, owner } = await page.evaluate(refFilterFixture, derived)
+      if (derived) await mountTab(page, 'refs')
+      const root = page.locator(derived ? '#editor .mount[data-open="1"]' : '.queryview[data-view-owner="b:' + owner + '"]:visible').first()
+      const original = () => page.evaluate((id) => {
+        const props = window.__qua.__editor.store.find(id).props
+        return JSON.stringify([props?._mounts, props?._query, props?._views, props?._defaultFilter])
+      }, owner)
+      const before = await original()
+      const count = root.locator(derived ? '.mount-derived-count' : '.queryview-count').first()
+      const result = (n) => count.filter({ hasText: new RegExp(derived ? '(?:^|/ )' + n + '$' : '^' + n + ' 条') }).waitFor()
+      await result(421)
+      const trigger = root.locator('[data-qt="refFilter"]:visible')
+      if (!await trigger.count()) await root.locator(derived ? '.mount-derived-lens' : '.queryview-filter').click()
+      if (!derived) {
+        assert(await root.locator('[data-qt="clear"]').isVisible(), '普通查询仍可清除条件')
+        assert(!await root.locator('[data-qt="reset"]').count(), '普通查询没有内置范围可重置')
+      }
+      await trigger.click()
+      const panel = page.locator('.popover.ref-filter')
+      const candidates = panel.locator('.quick-filter-candidates')
+      const target = (id) => '[data-focus-key="ref:' + id + '"]'
+      const chip = (id) => candidates.locator(target(id))
+      const hits = (n) => chip(common).locator('.quick-filter-chip-n').filter({ hasText: new RegExp('^' + n + '$') }).waitFor()
+      const loadedHits = async (n) => {
+        await result(n)
+        await hits(derived ? Number((await count.innerText()).split(' / ')[0]) : n)
+      }
+      const more = panel.locator('[data-ref-filter-more]')
+      if (derived) {
+        await hits(80)
+        assert(!await chip(host).count(), '反链不应把宿主自身列为候选')
+        assert(!await chip(rare).count(), '打开筛选不能自动拉取后续页')
+        assert((await panel.locator('[data-ref-filter-progress]').innerText()).includes('80'), '候选必须标明已统计范围')
+        await more.click()
+        await hits(160)
+        assert(await count.innerText() === '160 / 421', '继续统计只多加载一页')
+      } else await hits(421)
+      assert(await chip(rare).isVisible(), '第二页独有的引用应进入候选')
+      const search = panel.locator('.quick-filter-search')
+      await search.fill('复盘')
+      assert(await candidates.locator('.quick-filter-chip').count() === 1, '搜索只留下匹配的候选')
+      await chip(rare).click()
+      await result(1)
+      assert(await search.inputValue() === '复盘', '点选后保留搜索词')
+      await search.fill('')
+      await hits(1)
+      await panel.locator('.quick-filter-col[data-col="include"] ' + target(rare)).click()
+      await loadedHits(421)
+      if (derived && !await chip(rare).count()) await more.click()
+      await chip(rare).click({ modifiers: ['Shift'] })
+      await loadedHits(420)
+      assert(await panel.locator('.quick-filter-col[data-col="remove"] ' + target(rare)).isVisible(), '按住 Shift 点选应进入排除列')
+      await panel.locator('.ref-filter-close').click()
+      await root.locator(derived ? '.mount-derived-refresh' : '.queryview-refresh').click()
+      await result(420)
+      if (derived) {
+        await mountTab(page, 'notes')
+        await result(0)
+        await mountTab(page, 'refs')
+        await result(420)
+      }
+      await trigger.click()
+      await loadedHits(420)
+      await search.fill('进度')
+      await panel.locator('[data-filter-clear]').click()
+      await loadedHits(421)
+      assert(await search.inputValue() === '' && !await panel.locator('.quick-filter-cols .quick-filter-chip').count(), '重置清空搜索和已选条件')
+      assert(await original() === before, '临时筛选和重置不能改写原始查询、页签或视图')
+    } finally { await ctx.close() }
+  })
+}
 
 await check('T241 搜索面右预览：就地编辑落盘、Enter 建子块并看得见、↑↓ 换选中不重建编辑器、⌘↵ 打开、离开后活动编辑器回到正文', async () => {
   const { ctx, page } = await freshPage(browser, base)
@@ -48419,10 +48783,12 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
   await setDir(setup.id, 'right')
   const dirState = await page.evaluate((id) => {
     const views = window.__qua.allBlocks().find((b) => b.id === id)?.props?._views ?? []
-    const cards = [...document.querySelectorAll('.vm-node')]
+    const cards = [...document.querySelectorAll(`.queryview[data-view-owner="b:${id}"] .vm-node`)]
+    const root = cards.find((n) => n.dataset.depth === '0')?.getBoundingClientRect()
     return {
       stored: views.find((v) => v.kind === 'mindmap')?.mindmap?.direction ?? '',
-      allRight: cards.length > 0 && cards.every((n) => n.dataset.dir === 'right'),
+      allRight: root && cards.length > 1 && cards.every((n) =>
+        n.dataset.dir === 'right' && (n.dataset.depth === '0' || n.getBoundingClientRect().left > root.right)),
       n: cards.length,
     }
   }, setup.id)
@@ -48445,6 +48811,9 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
   await page.waitForTimeout(150)
   const fitPct = await page.evaluate(() => document.querySelector('.vm-zoom-pct')?.textContent ?? '')
   assert(fitPct !== '100%', `点看全貌应缩到 <100%（实际 ${fitPct}）`)
+  await page.click('.vm-viewall')
+  const restored = await page.locator('.vm-zoom-pct').first().textContent()
+  assert(restored === '100%', `看全貌后可回到实际大小（实际 ${restored}）`)
   // ⑤ 点击真的走 openBlock(tabWide) → 进入宽屏轴（钉住装配点，不只是画了颗按钮）
   await page.evaluate(() => { delete document.body.dataset.axis })
   await page.click('.blk-act[data-block-act="wide"]')
@@ -48479,6 +48848,49 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
 
   await ctx.close()
   return `${geom.nodes.length} 节点 / ${geom.edges.length} 边：端点贴边、文字零溢出、根居中、宽屏入口在场`
+})
+
+await check('T355a 窄栏导图：长父节点互不覆盖，全貌容纳每个分支，聚焦恢复可读比例', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const id = await page.evaluate(() => {
+    const q = window.__qua
+    q.quiet(true)
+    for (const side of ['left', 'right']) q.invoke('core.dock/toggle-' + side, {})
+    const owner = window.__smokeAddChild(q.pages()[0].id, '长标题分支')
+    for (let i = 0; i < 8; i++) {
+      const parent = window.__smokeAddChild(owner, `${i + 1} 整理各章地名与街道名称的译法，逐项确认稿件中的引文出处和照片授权，核对原始采访记录`)
+      window.__smokeAddChild(parent, '核对记录')
+    }
+    q.invoke('core.block/focus-block', { blockId: owner })
+    q.invoke('core.view/add', { blockId: owner, kind: 'mindmap' })
+    return owner
+  })
+  await page.setViewportSize({ width: 420, height: 760 })
+  const frame = page.locator(`.queryview[data-view-owner="b:${id}"] .vm-frame`)
+  await frame.locator('.vm-node').nth(16).waitFor({ state: 'attached' })
+  const measure = () => frame.evaluate(async (el) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const vm = el.querySelector('.vm').getBoundingClientRect()
+    const boxes = [...el.querySelectorAll('.vm-node')].map((n) => n.getBoundingClientRect())
+    return {
+      overlaps: boxes.some((a, i) => boxes.slice(i + 1).some((b) =>
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)),
+      visible: boxes.filter((r) => r.left >= vm.left && r.right <= vm.right && r.top >= vm.top && r.bottom <= vm.bottom).length,
+      zoom: el.querySelector('.vm-zoom-pct').textContent,
+      controlsClear: el.querySelector('.vm-viewall').getBoundingClientRect().top >= vm.bottom,
+    }
+  })
+  const initial = await measure()
+  assert(!initial.overlaps && initial.controlsClear, `长标题和工具不能遮盖其他节点：${JSON.stringify(initial)}`)
+  await frame.locator('.vm-viewall').click()
+  const fit = await measure()
+  assert(fit.visible === 17 && fit.controlsClear, `看全貌应包含所有节点：${JSON.stringify(fit)}`)
+  await frame.locator('.vm-node-focus').first().focus()
+  await page.keyboard.press('Enter')
+  await frame.locator('.vm-focus-exit').waitFor({ state: 'visible' })
+  assert((await measure()).zoom === '100%', '键盘聚焦后应以实际大小阅读分支')
+  await ctx.close()
+  return '8 条长标题分支不重叠、17 节点都在画布内、键盘聚焦恢复 100%'
 })
 
 /**
@@ -49000,7 +49412,9 @@ await check('T357c 导图节点新增子块：抬头退场、节点＋、空态�
     emptyAdded.kids === 1 && emptyAdded.editingId === emptyAdded.newId && emptyAdded.editor && emptyAdded.nodes === 2,
     `空导图的「新增子块」要长出根＋首个子节点并进编辑：${JSON.stringify(emptyAdded)}`,
   )
+  const initialHost = await page.locator(`${emptyScope} .vm-node[data-editing="1"] .inline-editor`).elementHandle()
   await page.keyboard.type('第一块')
+  assert(await initialHost.evaluate((host) => host === document.activeElement), '内层导图输入首行时，外层导图不得重挂编辑器')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(260)
   const emptyTyped = await page.evaluate(
@@ -51411,13 +51825,12 @@ await check('T379 单行正文块末尾 ↑ 也能选中上方查询块（按可
 await check('T383 卡片的脸：图片块画的是那张图（不是只画说明行）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
-  const anchor = await page.evaluate(() => {
+  const anchor = await page.evaluate(async () => {
     const q = window.__qua
+    await q.invoke('core.page/create', { name: '图片卡片', mode: 'outline' })
     const root = q.__editor.doc.roots[0]
-    const first = root?.children?.[0]
-    return first ? { blockId: first.id, pageId: root.id } : null
+    return { blockId: root.children[0].id, pageId: root.id }
   })
-  assert(anchor, '前置：这一屏有一页可写')
 
   // 真入口插一块图：选文件 → 入库 → 落成一块（与用户动作同一条路）
   const b64 =
@@ -51434,11 +51847,11 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
   let imgId = ''
   for (let i = 0; i < 40 && imgId === ''; i++) {
     imgId = await page.evaluate(
-      ({ parentId, anchorId }) => {
+      (parentId) => {
         const kids = window.__qua.__editor.store.find(parentId)?.children ?? []
-        return kids.find((b) => b.id !== anchorId && typeof b.props?._asset === 'string')?.id ?? ''
+        return kids.find((b) => typeof b.props?._asset === 'string')?.id ?? ''
       },
-      { parentId: anchor.pageId, anchorId: anchor.blockId },
+      anchor.pageId,
     )
     if (imgId === '') await page.waitForTimeout(100)
   }
@@ -51493,6 +51906,15 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
     face.bodyRailX !== null && face.railLineX !== null && Math.abs(face.bodyRailX - face.railLineX) <= 1,
     `图片身体自己的补线要和行导轨同一条 x：${JSON.stringify(face)}`,
   )
+  await page.evaluate((blockId) => window.__qua.invoke('core.tags/add', { blockId, name: '截图' }), imgId)
+  const tagged = page.locator(`.vcard[data-block-id="${imgId}"] .block-rows > .blk[data-figure]`)
+  await tagged.locator(':scope > .blk-tags > .tag-chip').first().waitFor()
+  const gap = await tagged.evaluate((row) => {
+    const marker = row.querySelector(':scope > .left > .marker').getBoundingClientRect()
+    const chip = row.querySelector(':scope > .blk-tags > .tag-chip').getBoundingClientRect()
+    return { x: chip.left - marker.right, y: (chip.top + chip.bottom - marker.top - marker.bottom) / 2 }
+  })
+  assert(gap.x >= 4 && Math.abs(gap.y) <= 1, `图片块标与首枚标签应有独立点击区且首行居中：${JSON.stringify(gap)}`)
   // 空说明行不占位；进这张卡的就地编辑靠点卡面（空白 padding），编辑器聚焦图片的 title 行。
   // 不再有「添加说明」图标：title 已经被聚焦，再放一颗按钮就是同一格的第二次入口。
   const cardBox = await page.locator(`.vcard[data-block-id="${imgId}"]`).boundingBox()
@@ -51885,6 +52307,77 @@ await check('T385 卡片读态＝编辑态的身体：代码面、折叠钮、�
   return '卡片读态＝编辑态：代码面直画、折叠钮活、徽章在场、折态跨读编、写态仍归岛、嵌套视图身体跨读编搬家、页签身体画行内视图'
 })
 
+await check('T386a 换页、换卡面和分组后，自动封面仍按每一张真实图的比例铺满本列', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1580, height: 1150 } })
+  try {
+    const sizes = [[90, 60], [60, 90], [100, 100], [40, 140], [320, 60], [60, 90]]
+    await page.route('**/cover-test-*.svg', (route) => {
+      const [w, h] = route.request().url().match(/\d+/g)
+      return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="red"/></svg>` })
+    })
+    const data = await page.evaluate((sizes) => {
+      const q = window.__qua
+      q.quiet(true)
+      const pages = q.pages().map((p) => q.__editor.store.find(p.id)).sort((a, b) => b.children.length - a.children.length)
+      return pages.slice(0, 2).map((p, index) => {
+        const owner = { kind: 'block', blockId: p.id }
+        const ids = p.children.slice(0, index ? 2 : sizes.length).map((b) => b.id)
+        const label = '测试卡面图片' + index
+        q.invoke('core.props/create-def', { blockId: ids[0], label, kind: 'asset', target: 'own' })
+        const propId = q.propDefs().find((d) => d.label === label).id
+        for (const [i, blockId] of ids.entries()) {
+          const [w, h] = sizes[index ? 1 : i]
+          q.invoke('core.props/set-value', { blockId, propId, value: `https://example.com/cover-test-${w}x${h}.svg` })
+        }
+        q.invoke('core.view/add', { owner, kind: 'cards' })
+        const viewId = q.__editor.store.find(p.id).props._activeView
+        q.invoke('core.view/set-cover-prop', { owner, viewId, propId })
+        if (index) q.invoke('core.view/set-cards-preset', { owner, viewId, preset: 'gallery' })
+        return { owner, viewId, ids }
+      })
+    }, sizes)
+    assert(data[0].ids.length === sizes.length && data[1].ids.length === 2, '前置：两页都有足够的图片记录')
+    const open = (index) => page.evaluate((pageId) => window.__qua.invoke('core.page/open', { pageId }), data[index].owner.blockId)
+    const change = (command, patch) => page.evaluate(({ owner, viewId, command, patch }) =>
+      window.__qua.invoke(command, { owner, viewId, ...patch }), { ...data[0], command, patch })
+    const checkImages = async (index, layout, ratio = 'native') => {
+      const selector = `.vcards[data-layout="${layout}"][data-cover-ratio="${ratio}"]`
+      await page.waitForFunction(({ selector, ids }) => ids.every((id) =>
+        document.querySelector(`${selector} .vcard[data-block-id="${id}"] > .vcard-cover > img`)?.naturalWidth > 0),
+      { selector, ids: data[index].ids }, { timeout: 5000 })
+      const dims = await page.evaluate(({ selector, ids }) => ids.map((id) => {
+        const el = document.querySelector(`${selector} .vcard[data-block-id="${id}"]`)
+        const photo = el.querySelector(':scope > .vcard-cover > img')
+        const { width, height } = photo.getBoundingClientRect()
+        const box = photo.parentElement.getBoundingClientRect()
+        return { width, height, area: el.clientWidth, frame: box.height, w: photo.naturalWidth, h: photo.naturalHeight }
+      }), { selector, ids: data[index].ids })
+      for (const [i, d] of dims.entries()) {
+        const [w, h] = sizes[index ? 1 : i]
+        assert(d.w === w && d.h === h, `换页后应解码当前卡片的真实图片：${JSON.stringify(d)}`)
+        const expectedHeight = d.width * (ratio === 'native' ? h / w : 9 / 16)
+        assert(d.width > 0 && Math.abs(d.width - d.area) < 1 && Math.abs(d.height - expectedHeight) < 1 &&
+          Math.abs(d.frame - expectedHeight) < 1, `第${index + 1}页 ${layout} ${ratio} 图片与框高应吻合：${JSON.stringify(d)}`)
+      }
+    }
+    await open(0)
+    await checkImages(0, 'grid')
+    await open(1)
+    await checkImages(1, 'grid')
+    await open(0)
+    await checkImages(0, 'grid')
+    await change('core.view/set-group', { groupBy: '_tags' })
+    await checkImages(0, 'columns')
+    await change('core.view/set-cards-group-direction', { direction: 'horizontal' })
+    await checkImages(0, 'rows')
+    await change('core.view/set-cover-ratio', { ratio: '16:9' })
+    await checkImages(0, 'rows', '16:9')
+    await change('core.view/set-cover-ratio', { ratio: 'native' })
+    await checkImages(0, 'rows')
+    return '两页混合横竖方、极端比例和重复图片在自动列宽下铺满；看板、横向分组和手选宽屏回自动均正确'
+  } finally { await ctx.close() }
+})
+
 /**
  * **画廊卡**：同一张 cards 看法换一个呈现 preset（不是新 kind）。
  * 判据：封面＋名字＋选定属性；点卡打开那一块，不挂 inline 编辑器；分组仍走列。
@@ -51938,6 +52431,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
     const cards = document.querySelector('.vcards')
     const image = document.querySelector(`.vcard-gallery[data-block-id="${imgId}"]`)
     return {
+      pictures: document.querySelectorAll('.vcard-gallery > .vcard-cover > .vcard-cover-img').length,
       preset: cards?.dataset.preset ?? '',
       count: document.querySelectorAll('.vcard-gallery').length,
       covers: document.querySelectorAll('.vcard-gallery > .vcard-cover').length,
@@ -51954,7 +52448,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   assert(face.count > 0, `画廊要画出卡：${JSON.stringify(face)}`)
   assert(face.rows === 0 && face.editor === 0, `画廊卡不画块的行、不挂编辑器：${JSON.stringify(face)}`)
   assert(face.cover && face.src !== '', `图片块的脸＝身体那张图（封面）：${JSON.stringify(face)}`)
-  assert(face.covers === face.count, `开着封面时每张卡都占住封面位（没有图也不塌）：${JSON.stringify(face)}`)
+  assert(face.covers === face.pictures && face.covers < face.count, `只有真实有图的卡占封面位：${JSON.stringify(face)}`)
   assert(face.title === '', `图片块有封面且无说明时不画标题行（不补「未命名图片」）：${JSON.stringify(face)}`)
   assert(face.titled > 0, `有作者字的普通记录卡标题照常画：${JSON.stringify(face)}`)
   assert(face.summary === false, `没标题没属性时摘要整格不挂（不留底部空白带）：${JSON.stringify(face)}`)
@@ -51965,14 +52459,17 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
       window.__qua.invoke('core.view/set-cover-ratio', { owner: { kind: 'block', blockId: ownerId }, viewId, ratio: 'native' }),
     { ownerId: anchor.pageId, viewId: added },
   )
-  await page.waitForTimeout(500)
+  await page.waitForFunction((id) =>
+    document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-cover-img`)?.naturalWidth === 40, imgId, { timeout: 6000 })
   const native = await page.evaluate((id) => {
     const img = document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-cover-img`)
     const box = document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-cover`)
-    return { fit: img ? getComputedStyle(img).objectFit : '', ratio: box?.style.aspectRatio ?? '' }
+    const { width, height } = box.getBoundingClientRect()
+    return { fit: getComputedStyle(img).objectFit, width, height, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight }
   }, imgId)
   assert(native.fit === 'contain', `原比例应整图 contain 不裁剪：${JSON.stringify(native)}`)
-  assert(native.ratio !== '', `原比例盒高应按资产像素尺寸定：${JSON.stringify(native)}`)
+  assert(native.width > 0 && native.naturalWidth === 40 && native.naturalHeight === 40 && Math.abs(native.height - native.width) < 1,
+    `原比例盒高应与解码后的正方形图片一致：${JSON.stringify(native)}`)
   await page.evaluate(
     ({ ownerId, viewId }) =>
       window.__qua.invoke('core.view/set-cover-ratio', { owner: { kind: 'block', blockId: ownerId }, viewId, ratio: '16:9' }),
@@ -52094,7 +52591,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
 
-  // 钉一栏而那一栏是空的 ⇒ 不退回自动取图；封面位仍占着，只把图换成空位
+  // 钉的栏为空，不回退到自动取图，也不保留空框。
   await page.evaluate(
     ({ ownerId, viewId }) =>
       window.__qua.invoke('core.view/set-cover-prop', { owner: { kind: 'block', blockId: ownerId }, viewId, propId: 'p-missing' }),
@@ -52106,13 +52603,18 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
     const cover = card?.querySelector('.vcard-cover')
     return {
       slot: Boolean(cover),
-      empty: cover?.classList.contains('vcard-cover-empty') ?? false,
-      img: Boolean(cover?.querySelector('.vcard-cover-img')),
+      img: Boolean(card?.querySelector('.vcard-cover-img')),
     }
   }, imgId)
-  assert(pinned.slot && pinned.empty && !pinned.img, `钉的栏空了：不退回自动，但封面位要空出来：${JSON.stringify(pinned)}`)
+  assert(!pinned.slot && !pinned.img, `钉的栏空了：不退回自动，也不留空框：${JSON.stringify(pinned)}`)
 
-  // 「不要封面」才是纯文字卡：连空位都不留
+  // 「不要封面」使有图片的卡也不留封面位。
+  await page.evaluate(
+    ({ ownerId, viewId }) =>
+      window.__qua.invoke('core.view/set-cover-prop', { owner: { kind: 'block', blockId: ownerId }, viewId, propId: '' }),
+    { ownerId: anchor.pageId, viewId: added },
+  )
+  await page.locator(`.vcard-gallery[data-block-id="${imgId}"] .vcard-cover-img`).waitFor({ state: 'visible', timeout: 6000 })
   await page.evaluate(
     ({ ownerId, viewId }) =>
       window.__qua.invoke('core.view/set-cover', { owner: { kind: 'block', blockId: ownerId }, viewId, cover: 'none' }),
@@ -52185,7 +52687,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   assert(opened.editor === 0, `画廊卡不挂 inline 编辑器：${JSON.stringify(opened)}`)
 
   await ctx.close()
-  return '画廊卡：封面位恒定（缺图留空）、标题/选定属性只读；点卡打开不挂编辑器；不要封面才是纯文字卡'
+  return '画廊卡：有图才留封面位，整图不裁；标题和选定属性只读，点卡打开不挂编辑器'
 })
 
 /**
@@ -59891,10 +60393,11 @@ await check('T545 画廊卡：封面可按记录/视图的图片属性取图，�
     window.__qua.invoke('core.props/create-def', { blockId: rec.id, label: '卡片多值', kind: 'text', target: 'own' })
     const many = window.__qua.propDefs().find((d) => d.label === '卡片多值')
     window.__qua.invoke('core.props/set-choice-cardinality', { defId: many.id, cardinality: 'many' })
-    window.__qua.invoke('core.props/set-value', { blockId: rec.id, propId: many.id, value: ['甲', '乙', '丙'] })
+    const actors = ['配音演员与角色名'.repeat(18), '乙', '丙']
+    window.__qua.invoke('core.props/set-value', { blockId: rec.id, propId: many.id, value: actors })
     window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: root.id }, kind: 'cards' })
     const viewId = window.__qua.__editor.store.find(root.id)?.props?._activeView ?? ''
-    return { rootId: root.id, recId: rec.id, defId: def.id, manyId: many.id, viewId }
+    return { rootId: root.id, recId: rec.id, defId: def.id, manyId: many.id, viewId, actors }
   }, url)
   assert(setup.viewId !== '', '前置：卡片视图应建出')
   await page.evaluate(
@@ -59903,17 +60406,24 @@ await check('T545 画廊卡：封面可按记录/视图的图片属性取图，�
     setup,
   )
   await page.evaluate(
-    ({ rootId, viewId, defId, manyId }) =>
-      window.__qua.invoke('core.view/set-display', { owner: { kind: 'block', blockId: rootId }, viewId, props: [defId, manyId] }),
-    setup,
-  )
-  await page.evaluate(
     ({ rootId, viewId, defId }) =>
       window.__qua.invoke('core.view/set-cover-prop', { owner: { kind: 'block', blockId: rootId }, viewId, propId: defId }),
     setup,
   )
   await page.waitForFunction(
-    ({ recId, defId }) => document.querySelector(`.vcard-gallery[data-block-id="${recId}"] .vcard-prop[data-prop-id="${defId}"] .prop-asset-img`),
+    ({ recId }) => document.querySelector(`.vcard-gallery[data-block-id="${recId}"] .vcard-cover-img`)?.naturalWidth === 80,
+    setup,
+    { timeout: 6000 },
+  )
+  const duplicate = await page.locator(`.vcard-gallery[data-block-id="${setup.recId}"] .vcard-prop[data-prop-id="${setup.defId}"]`).count()
+  assert(duplicate === 0, '跟随模式不重复展示已经铺成封面的单张图片')
+  await page.evaluate(
+    ({ rootId, viewId, defId, manyId }) =>
+      window.__qua.invoke('core.view/set-display', { owner: { kind: 'block', blockId: rootId }, viewId, props: [defId, manyId] }),
+    setup,
+  )
+  await page.waitForFunction(
+    ({ recId, defId }) => document.querySelector(`.vcard-gallery[data-block-id="${recId}"] .vcard-prop[data-prop-id="${defId}"] .prop-asset-img`)?.naturalWidth > 0,
     { recId: setup.recId, defId: setup.defId },
     { timeout: 6000 },
   )
@@ -59932,7 +60442,11 @@ await check('T545 画廊卡：封面可按记录/视图的图片属性取图，�
         text: value?.textContent ?? '',
         rawLeaked: (value?.textContent ?? '').includes(link) || (value?.textContent ?? '').includes(link.slice(-19)),
         tip: value?.getAttribute('data-tip') ?? '',
-        chips: manyLine?.querySelectorAll('.blk-prop-chip').length ?? -1,
+        chips: [...(manyLine?.querySelectorAll('.blk-prop-chip') ?? [])].map((chip) => chip.textContent),
+        readable: [...(manyLine?.querySelectorAll('.blk-prop-chip') ?? [])].every((chip) =>
+          chip.scrollWidth <= chip.clientWidth + 1 && chip.scrollHeight <= chip.clientHeight + 1),
+        photo: card?.querySelector('.vcard-cover-img')?.getBoundingClientRect().height ?? 0,
+        width: card?.querySelector('.vcard-cover')?.getBoundingClientRect().width ?? 0,
         count: manyLine?.querySelector('.blk-prop-count')?.textContent ?? '',
         manyJoined: manyLine?.textContent?.includes('甲、乙、丙') ?? false,
       }
@@ -59944,9 +60458,20 @@ await check('T545 画廊卡：封面可按记录/视图的图片属性取图，�
   assert(out.thumbs === 1 && out.imgW > 0, `图片属性值画缩略图而不是文字：${JSON.stringify(out)}`)
   assert(!out.rawLeaked && out.text === '', `不把裸地址/hash 当值展示：${JSON.stringify(out)}`)
   assert(out.tip.includes('example.com'), `原地址留在 tooltip（人话摘要）：${JSON.stringify(out)}`)
-  assert(out.chips === 2 && out.count.includes('3') && !out.manyJoined, `卡片多值走同一套 chips＋计数：${JSON.stringify(out)}`)
+  assert(out.chips.join(',') === setup.actors.join(',') && out.readable && out.count === '' && !out.manyJoined, `卡片多值完整保留每个独立入口：${JSON.stringify(out)}`)
+  assert(out.width > 0 && Math.abs(out.photo - out.width * 0.75) < 1, `缺尺寸外链图加载后按原比例铺宽：${JSON.stringify(out)}`)
+  await page.evaluate(
+    ({ rootId, viewId }) => window.__qua.invoke('core.view/set-display', { owner: { kind: 'block', blockId: rootId }, viewId, props: null }),
+    setup,
+  )
+  const card = page.locator(`.vcard-gallery[data-block-id="${setup.recId}"]`)
+  const source = card.locator(`.vcard-prop[data-prop-id="${setup.defId}"]`)
+  await source.waitFor({ state: 'detached', timeout: 6000 })
+  await card.locator('.vcard-cover-img').evaluate((img) => { img.src = 'data:image/svg+xml,broken' })
+  await card.locator('.vcard-cover').waitFor({ state: 'detached', timeout: 6000 })
+  assert(await source.isVisible(), '外链封面加载失败时应恢复原来的图片属性入口')
   await ctx.close()
-  return '画廊封面按图片属性取值；属性行图片值画真缩略图、不露裸地址；多值与块下行同一套 chips＋计数'
+  return '画廊封面按图片属性取值；属性行图片值画真缩略图、不露裸地址；卡片多值分项完整展示'
 })
 
 /**
@@ -61178,9 +61703,9 @@ await check('T566 视图切换选中态、行选中反馈、窄栏不横溢与�
   assert(
     cardsNarrow.viewSw <= cardsNarrow.viewCw + 1 &&
       cardsNarrow.headSw <= cardsNarrow.headCw + 1 &&
-      cardsNarrow.tools === 3 &&
+      cardsNarrow.tools === 4 &&
       cardsNarrow.toolsInside,
-    `窄槽卡片视图不应横向溢出，三颗图标都看得见：${JSON.stringify(cardsNarrow)}`,
+    `窄槽卡片视图不应横向溢出，筛选、排序、视图、刷新都看得见：${JSON.stringify(cardsNarrow)}`,
   )
   await page.evaluate(({ id, viewId }) =>
     window.__qua.invoke('core.view/set-active', { owner: { kind: 'block', blockId: id }, viewId }),
@@ -61194,7 +61719,7 @@ await check('T566 视图切换选中态、行选中反馈、窄栏不横溢与�
   )
 
   await ctx.close()
-  return '当前视图选中态/图标；行选中反馈；筛选排序/已保存视图不丢；空条件表格+卡片同句且有入口；180px 槽卡片/表格与抬头不横溢，三颗图标都在'
+  return '当前视图选中态/图标；行选中反馈；筛选排序/已保存视图不丢；空条件表格+卡片同句且有入口；180px 槽卡片/表格与抬头不横溢，四颗图标都在'
 })
 
 await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduced-motion 瞬切、不挤布局', async () => {

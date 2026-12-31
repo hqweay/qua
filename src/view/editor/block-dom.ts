@@ -63,6 +63,7 @@ import {
   styleOf,
   resolveEmbed,
   tagIdsOf,
+  resolveTagIds,
   typeDeclOf,
   type Block,
   type BelowFields,
@@ -94,7 +95,7 @@ import { assetNameKindOf, assetViewOf } from '../asset-views.ts'
 import { createIcon, renderIcon } from '../icons.ts'
 import { buildMarker } from './marker.ts'
 import { EDIT_ISLAND_ATTR } from './edit-island.ts'
-import { makeTaggedChip, wireTagChipDrag, wireTagReorderSlot } from './field-affordance.ts'
+import { makeTaggedChip, withTagActions, wireTagChipDrag, wireTagReorderSlot, type TagActionControls } from './field-affordance.ts'
 import { ROW_FLOW_CLASS } from './row-dom.ts'
 import { makeBlockCoverEl, type CoverDomHooks } from './cover-dom.ts'
 
@@ -366,6 +367,7 @@ export function visibleRowHeight(
   coverHeight = 0,
   /** 单主体屏根行（大标题 + 冗余正文行隐藏；与渲染层同一份判据） */
   subjectRoot = false,
+  hasRelations = false,
 ): number {
   const inlineName = inlineAlias(b, subjectRoot)
   const aliasHead = !inlineName && aliasesOf(b).length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text' ? 1 : 0
@@ -389,6 +391,7 @@ export function visibleRowHeight(
     (aliasHead + extraHeads) * ALIAS_HEAD_H +
     (inlineName && !rootDescriptionHidden(b) ? LINE_H : 0) +
     (subjectTitle ? SUBJECT_TITLE_HEAD_H - ALIAS_HEAD_H : 0) +
+    (subjectTitle && hasRelations ? PROP_LINE_H : 0) +
     (subjectTitle && manageRows > 0 ? SUBJECT_TITLE_GAP_H : 0) -
     (subjectDescHidden ? LINE_H : 0) +
     propRows * PROP_LINE_H +
@@ -610,12 +613,14 @@ export function makeTagsEl(
   b: Block,
   find?: FindBlock,
   onReorder?: (orderedFull: string[]) => void,
+  actions?: TagActionControls,
 ): HTMLElement | null {
   if (!find) return null
-  const tags = [...tagIdsOf(b)].filter((tagId) => find(tagId))
+  const tags = resolveTagIds(b, { get: find })
   if (tags.length === 0) return null
   const el = document.createElement('span')
   el.className = 'blk-tags'
+  if (actions?.menu) el.dataset.tagHost = b.id
   el.contentEditable = 'false'
   // 任意一枚块标签都能起拖（载荷是标签身份，拖到别的块＝挂上去）；
   // 只有同宿主≥2 枚且有回调时才接前者那条「重排」落点。
@@ -633,15 +638,16 @@ export function makeTagsEl(
           onReorder: (order) => onReorderTags(order),
         })
       : null
-  for (const tagId of tags) {
-    const tag = find(tagId)!
-    const chip = makeTaggedChip(b.id, tag, blockLabel(tag, find))
+  const chips = tags.map((tag) => {
+    const name = blockLabel(tag, find)
+    const chip = makeTaggedChip(b.id, tag, name)
     // 披露控件统一在**起点**：块折叠在块首，标签字段披露在 chip 首——
     // 位置跟「它披露的是谁的 body」走，不跟内容最终浮在卡里还是行下走。
-    wireTagChipDrag(chip, b.id, tagId, blockLabel(tag, find))
+    wireTagChipDrag(chip, b.id, tag.id, name)
     reorder?.(chip)
-    el.appendChild(chip)
-  }
+    return chip
+  })
+  el.append(...withTagActions(b, chips, actions))
   return el
 }
 
@@ -718,11 +724,13 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'blk-cover',
   'blk-context',
   'blk-alias',
+  'blk-belongs',
   'rails',
   'rail-self',
   'left',
   'blk-flow',
   'tx',
+  'journal-step',
   'blk-insert',
   'blk-kind',
   'blk-doc-badge',
@@ -1062,6 +1070,7 @@ export function makeBlockEl(
     trailing?: readonly (HTMLElement | null)[]
     /** 标签 chips 拖拽重排的落点（≥2 枚才可拖）：收并回内联位次后的完整归属序，由编辑器写回 */
     onReorderTags?: (blockId: string, orderedIds: string[]) => void
+    tagActions?: TagActionControls
     context?: readonly Block[]
     /** 这一行为什么出现在这一屏里（`Doc.rootNotes`）；省略 ＝ 不画那一格 */
     note?: string
@@ -1540,7 +1549,7 @@ export function makeBlockEl(
     const config = makeBtn('config', t('ui.blockConfig.title'), 'sliders-horizontal')
     const props = makeBtn('props', t('ui.block.properties'), 'panel-right')
     /**
-     * 单主体屏根行：按钮收进 `.blk-alias-acts`，紧贴标题名之后（悬停/聚焦显形）；
+     * 单主体屏根行：按钮收进 `.blk-alias-acts`，紧贴标题名之后；
      * 顺序与普通行一致（名字 → 动作），不再被推到标题行最右端。
      */
     if (subjectRootRow) {
@@ -2161,6 +2170,7 @@ export function makeBlockEl(
     b,
     opts.find,
     opts.onReorderTags ? (full) => opts.onReorderTags!(b.id, full) : undefined,
+    opts.tagActions,
   )
   const meta = makeMetaEl(opts.trailing)
   /**
@@ -2174,7 +2184,7 @@ export function makeBlockEl(
   const hostTags = embedLive ? null : tags
   const hostMeta = embedLive ? null : meta
   /**
-   * **单主体屏根行有别名**：挂载顺序＝标题名 → 悬停动作 → 标签槽 → 行尾徽章 → 身体动作；
+   * **单主体屏根行有别名**：挂载顺序＝标题名 → 配置与属性 → 标签槽 → 行尾徽章 → 身体动作；
    * 动作紧跟标题名，标签槽 `flex: 1` 吃掉剩余宽度把徽章顶到最右端。
    *
    * ⚠️ 折身体/全屏也挂进标题行：描述行被光标临时叫出时，它只占标题与身体之间的一行；

@@ -99,9 +99,9 @@ const NODE_W_OUTLINE = 300
 /** 卡片最小高（单行）；实际高度量出来——三行的卡片本就该更高 */
 const NODE_H_MIN = 32
 const COL_GAP = 40
-const ROW_GAP = 10
+const ROW_GAP = 14
 const PAD = 24
-/** 缩放档：fit 也夹在这两档里，避免把 500 节点缩成一个点或放到糊掉 */
+/** 手动缩放的边界。主动查看全图时允许缩得更小，窄栏也要能看到完整分支。 */
 const SCALE_MIN = 0.25
 const SCALE_MAX = 2
 
@@ -187,7 +187,7 @@ export class ViewMindmap {
   private readonly tools: HTMLElement
   /** 正文态角落的「看全貌」：主动 fit，不是默认缩小 */
   private readonly viewAllBtn: HTMLButtonElement
-  /** 聚焦时左上角的返回（退出节点聚焦，回到整张导图） */
+  /** 退出节点聚焦，回到整张导图 */
   private readonly focusExitBtn: HTMLButtonElement
   /** 拖拽空白平移（pan）：会话态，与 scale 一样不落盘；节点拖拽仍走 dnd 协议 */
   private pan: { id: number; x: number; y: number; left: number; top: number } | null = null
@@ -234,11 +234,14 @@ export class ViewMindmap {
     this.viewAllBtn = document.createElement('button')
     this.viewAllBtn.type = 'button'
     this.viewAllBtn.className = 'vm-viewall'
-    this.viewAllBtn.textContent = t('ui.mindmap.viewAll')
-    this.viewAllBtn.dataset.tip = t('ui.mindmap.viewAllTip')
     this.viewAllBtn.addEventListener('click', (e) => {
       e.stopPropagation()
-      this.fit()
+      if (this.scale === 1) this.fit()
+      else {
+        this.scale = 1
+        this.applyScale()
+        this.centerRoot()
+      }
     })
     this.frame.appendChild(this.viewAllBtn)
 
@@ -351,7 +354,23 @@ export class ViewMindmap {
     this.canvasEl.style.transform = `scale(${s})`
     this.viewport.style.width = CSS.px(this.naturalW * s).toString()
     this.viewport.style.height = CSS.px(this.naturalH * s).toString()
-    this.zoomLabel.textContent = `${Math.round(s * 100)}%`
+    this.zoomLabel.textContent = `${(s * 100).toFixed(s < 0.01 ? 1 : 0)}%`
+    for (const button of this.tools.querySelectorAll<HTMLButtonElement>('[data-act^="zoom-"]')) {
+      button.disabled = button.dataset.act === 'zoom-out' ? s <= SCALE_MIN : s >= SCALE_MAX
+    }
+    this.viewAllBtn.textContent = s === 1 ? t('ui.mindmap.viewAll') : t('menu.item.actualSize')
+    this.viewAllBtn.dataset.tip = s === 1 ? t('ui.mindmap.viewAllTip') : t('menu.item.actualSize')
+    this.viewAllBtn.hidden = s === 1 && this.naturalW <= this.scroller.clientWidth && this.naturalH <= this.scroller.clientHeight
+  }
+
+  private centerRoot(): void {
+    const root = this.layout && this.cards.get(this.layout.rootNode.block.id)
+    if (!root) return
+    const s = this.scroller
+    s.scrollTo({
+      left: (root.offsetLeft + root.offsetWidth / 2) * this.scale - s.clientWidth / 2,
+      top: (root.offsetTop + root.offsetHeight / 2) * this.scale - s.clientHeight / 2,
+    })
   }
 
   /**
@@ -360,32 +379,31 @@ export class ViewMindmap {
    */
   private fit(): void {
     if (!this.naturalW || !this.naturalH) return
-    const availW = this.scroller.clientWidth - PAD * 2
-    const availH = this.scroller.clientHeight - PAD * 2
+    const availW = this.scroller.clientWidth
+    const availH = this.scroller.clientHeight
     if (availW <= 0 || availH <= 0) return
-    const k = Math.min(1, availW / this.naturalW, availH / this.naturalH)
-    this.scale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, k))
+    this.scale = Math.min(1, availW / this.naturalW, availH / this.naturalH)
     this.applyScale()
-    this.scroller.scrollTo({ left: 0, top: 0 })
+    this.centerRoot()
   }
 
   /** 以视口中心为不动点缩放：滚动补偿让指着的那一块留在原地 */
   private zoomBy(factor: number): void {
     const next = Math.max(SCALE_MIN, Math.min(SCALE_MAX, this.scale * factor))
     if (next === this.scale) return
-    const before = this.scale
+    const s = this.scroller
+    const cx = (s.scrollLeft + s.clientWidth / 2 - this.viewport.offsetLeft) / this.scale
+    const cy = (s.scrollTop + s.clientHeight / 2 - this.viewport.offsetTop) / this.scale
     this.scale = next
     this.applyScale()
-    const cx = this.scroller.scrollLeft + this.scroller.clientWidth / 2
-    const cy = this.scroller.scrollTop + this.scroller.clientHeight / 2
-    this.scroller.scrollLeft = cx * (next / before) - this.scroller.clientWidth / 2
-    this.scroller.scrollTop = cy * (next / before) - this.scroller.clientHeight / 2
+    s.scrollTo({ left: cx * next - s.clientWidth / 2, top: cy * next - s.clientHeight / 2 })
   }
 
   /** 聚焦一个节点（`null`＝退出回到整棵导图）：会话态，不落盘 */
   private setFocus(id: string | null): void {
     if (this.focusId === id) return
     this.focusId = id
+    this.scale = 1
     this.lastW = -1
     this.scroller.scrollTop = 0
     this.render()
@@ -469,12 +487,17 @@ export class ViewMindmap {
       return
     }
     let touched = false
-    walkForest([base], (b) => {
-      if (hit.has(b.id)) {
-        touched = true
-        return false
-      }
-    })
+    // 视图身体自行订阅后代，外层重铺会摘掉正在输入的内层编辑器。大纲节点仍由本图更新。
+    walkForest(
+      [base],
+      (b) => {
+        if (hit.has(b.id)) {
+          touched = true
+          return false
+        }
+      },
+      { childless: (b) => this.meta.get(b.id)?.mode === 'view' },
+    )
     if (touched) this.render()
   }
 
@@ -827,6 +850,10 @@ export class ViewMindmap {
       }
     }
     this.focusExitBtn.hidden = this.focusId === null
+    const direction = this.deps.view()?.mindmap?.direction ?? 'both'
+    for (const button of this.tools.querySelectorAll<HTMLButtonElement>('[data-act^="dir-"]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.act === `dir-${direction}`))
+    }
 
     // 走树只经 `walkForest`（`arch-check [22]`）：自己写一份递归＝多一份「哪些块算活着」
     // 先序 ⇒ 父一定排在子之前，下面按 id 挂孩子不需要两遍。
@@ -840,14 +867,20 @@ export class ViewMindmap {
       },
       { childless: (b) => b.id !== top.id && this.modeOf(b, false) !== 'nodes' },
     )
-    if (flat.length <= 1 && this.focusId === null) {
+    const empty = flat.length <= 1 && this.focusId === null
+    this.tools.hidden = empty
+    if (empty) {
+      this.viewAllBtn.hidden = true
+      this.scale = 1
+      this.lastW = -1
+      this.viewport.removeAttribute('style')
+      this.canvasEl.removeAttribute('style')
       const note = viewNote(t('ui.mindmap.empty'))
       // 抬头的新建一行已退场 ⇒ 空图必须留首个入口，不然这一屏只有一句话、没有动作
       if (!isQueryBlock(base)) {
         const add = document.createElement('button')
         add.type = 'button'
-        add.className = 'vm-empty-add'
-        add.dataset.tip = t('ui.mindmap.addChildTip')
+        add.className = 'vm-empty-add ui-empty-secondary'
         add.setAttribute('aria-label', t('ui.mindmap.addChildTip'))
         add.append(createIcon('plus', 'sm'), document.createTextNode(t('ui.mindmap.addChild')))
         add.addEventListener('click', (e) => {
@@ -908,7 +941,7 @@ export class ViewMindmap {
     }
     const rightSide = new Set<Node>()
     const leftSide = new Set<Node>()
-    if (this.deps.view()?.mindmap?.direction === 'right') {
+    if (direction === 'right') {
       for (const c of rootNode.children) rightSide.add(c)
     } else {
       const total = rootNode.children.reduce((s, c) => s + (weight.get(c) ?? 1), 0)
@@ -936,7 +969,6 @@ export class ViewMindmap {
       card.className = 'vm-node'
       card.dataset.blockId = n.block.id
       card.dataset.depth = String(n.depth)
-      card.dataset.dir = n.dir === 1 ? 'right' : 'left'
       card.dataset.mode = mode
       card.draggable = true
       card.dataset.dragFor = n.block.id
@@ -977,7 +1009,10 @@ export class ViewMindmap {
     canvas.insertBefore(svg, canvas.firstChild)
     this.layout = { nodes: order, rootNode, rightSide, leftSide, svg, edges, rightShift: 0, leftShift: 0 }
     this.nodeObs?.disconnect()
-    if (this.nodeObs) for (const card of this.cards.values()) this.nodeObs.observe(card)
+    if (this.nodeObs) {
+      this.nodeObs.observe(this.scroller)
+      for (const card of this.cards.values()) this.nodeObs.observe(card)
+    }
     this.applyLayout(true)
   }
 
@@ -1035,26 +1070,27 @@ export class ViewMindmap {
           n.x = (rightEdge[n.depth] ?? 0) - n.w
         }
       }
-      // 叶子按先序占纵向槽，父取首末孩子中点（逆序保证孩子已有 y）；整侧再对中到根（y=0）
-      let cursor = 0
-      for (const n of nodes) {
-        if (!n.children.length) {
-          n.y = cursor + n.h / 2
-          cursor += n.h + ROW_GAP
-        }
-      }
+      // 父卡可能高于整组孩子。先逆序量子树，再按先序分槽，兄弟分支才不会互相覆盖。
+      const heights = new Map<Node, number>()
+      const groupHeight = (group: Node[]): number =>
+        group.reduce((sum, n) => sum + heights.get(n)! + ROW_GAP, 0) - ROW_GAP
       for (let i = nodes.length - 1; i >= 0; i--) {
         const n = nodes[i]!
-        if (n.children.length) n.y = (n.children[0]!.y + n.children[n.children.length - 1]!.y) / 2
+        heights.set(n, Math.max(n.h, groupHeight(n.children)))
       }
-      let min = Infinity
-      let max = -Infinity
+      const place = (group: Node[], top: number): void => {
+        for (const n of group) {
+          const height = heights.get(n)!
+          n.y = top + height / 2
+          top += height + ROW_GAP
+        }
+      }
+      const branches = [...side]
+      const shift = fresh || !this.deps.editingId() ? -groupHeight(branches) / 2 : prevShift
+      place(branches, shift)
       for (const n of nodes) {
-        min = Math.min(min, n.y - n.h / 2)
-        max = Math.max(max, n.y + n.h / 2)
+        if (n.children.length) place(n.children, n.y - groupHeight(n.children) / 2)
       }
-      const shift = fresh ? -(min + max) / 2 : prevShift
-      for (const n of nodes) n.y += shift
       return shift
     }
     layout.rightShift = layoutSide(rightSide, 1, layout.rightShift)
@@ -1096,6 +1132,7 @@ export class ViewMindmap {
     for (const n of order) {
       const card = this.cards.get(n.block.id)
       if (!card) continue
+      card.dataset.dir = n.dir === 1 ? 'right' : 'left'
       card.style.left = CSS.px(n.x + dx).toString()
       card.style.top = CSS.px(n.y - n.h / 2 + dy).toString()
     }
@@ -1105,17 +1142,10 @@ export class ViewMindmap {
     this.naturalW = width
     this.naturalH = height
     this.applyScale()
-    // 两侧铺开的图比面板宽时，初始横滚要落在**根**上。宽度变了才重对中，
-    // 同一宽度下的重绘保留用户拖到的位置。必须等一拍：刚 replaceChildren 时
-    // 父面板还没按新内容定宽，当场量到的 clientWidth 是旧的（钳成 0）。
-    if (fresh && width !== this.lastW) {
-      this.lastW = width
-      requestAnimationFrame(() => {
-        if (this.lastW !== width) return
-        const s = this.scroller
-        const rootCenter = dx + rootNode.x + rootNode.w / 2
-        s.scrollLeft = Math.max(0, rootCenter - s.clientWidth / 2)
-      })
+    // 首铺时行高、父面板宽度可能还未定，等首轮实测后再记宽度。之后重排保留手动平移。
+    if (width !== this.lastW) {
+      if (!fresh || !this.nodeObs) this.lastW = width
+      this.centerRoot()
     }
   }
 }

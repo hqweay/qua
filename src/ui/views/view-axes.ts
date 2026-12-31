@@ -33,9 +33,12 @@ import {
   PATH_COLUMN,
   TAGS_COLUMN,
   axesFor,
+  cardCoverRatioOf,
   cardLayoutOf,
   groupChoicesOf,
   groupsByStructure,
+  type CardGroupDirection,
+  type CardLayout,
   type Source,
   type ViewAxis,
   type ViewConfig,
@@ -83,6 +86,8 @@ export interface ViewAxesWrite {
   cards?: (patch: {
     preset?: 'block' | 'gallery'
     columns?: number | null
+    groupDirection?: CardGroupDirection
+    masonry?: boolean
     cover?: 'own' | 'none'
     coverProp?: string
     coverRatio?: string
@@ -112,8 +117,8 @@ export interface ViewAxesDeps {
   write: ViewAxesWrite
   /** 开放目录取值（排序字段/分组键/日期列/封面列）：装配层开可搜索菜单，面板不认 Layers 实例 */
   openDirMenu: OpenDirMenu
-  /** 写成功后重画这一面（拥有者重画选项面板，派生栏重画镜头） */
-  refresh: () => HTMLElement | void
+  /** 拥有者按读数签名刷新，派生栏可原位更新不影响其他段的控件。 */
+  refresh: (update?: () => void) => HTMLElement | void
   fields: () => readonly {
     id: string
     label: string
@@ -140,6 +145,35 @@ export interface ViewAxesDeps {
   declarationBlockId?: string
   /** 「自定义显示」的编辑态；派生栏每次重画会重建面板，需要外置才不丢 */
   displayState?: { editing: boolean }
+}
+
+export function groupOptionsOf(
+  source: Source,
+  view: ViewConfig,
+  deps: Pick<ViewAxesDeps, 'records' | 'fields' | 'cardinalityOf'>,
+) {
+  const choices = groupChoicesOf(deps.records(), {
+    fields: deps.fields(),
+    ...(deps.cardinalityOf ? { cardinalityOf: deps.cardinalityOf } : {}),
+  })
+  return [
+    { id: '', label: t('ui.query.group.none') },
+    ...(view.kind === 'cards' && source.kind === 'children'
+      ? [{ id: STRUCTURE_GROUP, label: t('ui.query.group.structure') }]
+      : []),
+    ...choices.map((c) => ({
+      id: c.key,
+      label: withCoverage(c.label + (c.multi ? t('ui.query.group.multi') : ''), c.count, c.total),
+      ...(c.names !== undefined ? { names: c.names } : {}),
+    })),
+  ]
+}
+
+export function cardGroupDirections(layout: Exclude<CardLayout, 'grid'>) {
+  return [
+    { value: 'vertical', label: t('ui.view.opt.groupVertical'), icon: 'lucide:columns-3', selected: layout === 'columns' },
+    { value: 'horizontal', label: t('ui.view.opt.groupHorizontal'), icon: 'lucide:rows-3', selected: layout === 'rows' },
+  ] as const
 }
 
 export interface ViewAxesInsert {
@@ -416,32 +450,7 @@ export class ViewAxesPanel {
       return
     }
     const body = this.section(t('ui.view.opt.group'), undefined, 'lucide:columns-3')
-    const cards = view.kind === 'cards'
-    const structureOk = cards && source.kind === 'children'
-    const choices = groupChoicesOf(this.deps.records(), {
-      fields: this.deps.fields(),
-      ...(this.deps.cardinalityOf ? { cardinalityOf: this.deps.cardinalityOf } : {}),
-    })
-    const groupOptions = [
-      { id: '', label: t('ui.query.group.none') },
-      ...(structureOk ? [{ id: STRUCTURE_GROUP, label: t('ui.query.group.structure') }] : []),
-      ...choices.map((c) => {
-        /**
-         * **多值键在卡片列里只列不选**：列的拖卡＝「写那格的值」，多值下没有唯一动作
-         * （加一个还是换一个？别的组里那张卡怎么办）。菜单里**留着一个禁用的候选**
-         * 而不是把它藏掉——藏掉时用户只知道「没有这个属性」，禁用的候选把理由说出来。
-         * 列表与表格没有拖卡写值，fan-out 展示无歧义 ⇒ 那里照常可选，只标一句多值。
-         */
-        const multi = c.multi ? (cards ? t('ui.query.group.multiCards') : t('ui.query.group.multi')) : ''
-        const disabled = cards && c.multi
-        return {
-          id: c.key,
-          label: withCoverage(`${c.label}${multi}`, c.count, c.total),
-          ...(c.names !== undefined ? { names: c.names } : {}),
-          ...(disabled ? { disabled: true } : {}),
-        }
-      }),
-    ]
+    const groupOptions = groupOptionsOf(source, view, this.deps)
     const groupCurrent = groupsByStructure(view) ? STRUCTURE_GROUP : (view.groupBy ?? '')
     const groupBtn = dirPickButton({
       className: 'ui-input vopt-group',
@@ -459,8 +468,7 @@ export class ViewAxesPanel {
               groupBy: structure ? '' : picked,
               ...(structure ? { structure: true as const } : {}),
             })
-            this.refresh()
-            focusDirPick(this.root, 'group')
+            focusDirPick(this.refresh(), 'group')
           },
         })
       },
@@ -482,11 +490,10 @@ export class ViewAxesPanel {
       value: { dateBy, ...(cfg?.endBy !== undefined ? { endBy: cfg.endBy } : {}), ...(cfg?.pointBy !== undefined ? { pointBy: cfg.pointBy } : {}), mode: cfg?.mode ?? 'month' },
       fields: this.deps.fields(),
       openDirMenu: this.deps.openDirMenu,
-      apply: (next) => {
-        const focusKey = next.dateBy !== dateBy ? 'cal-start' : next.pointBy !== cfg?.pointBy ? 'cal-point' : 'cal-end'
+      apply: (next, dirpickKey) => {
         this.deps.write.time(next)
-        this.refresh()
-        focusDirPick(this.root, focusKey)
+        const root = this.refresh()
+        if (dirpickKey) focusDirPick(root, dirpickKey)
       },
     })
   }
@@ -538,8 +545,25 @@ export class ViewAxesPanel {
     }
     body.append(seg)
 
-    // 只有网格有「每行几张」；分组列布局一行由列数决定，不显示一个不生效的旋钮
-    if (cardLayoutOf(view) === 'grid') {
+    const layout = cardLayoutOf(view)
+    if (layout !== 'grid') {
+      const group = document.createElement('div')
+      group.className = 'vopt-seg'
+      group.setAttribute('role', 'group')
+      group.setAttribute('aria-label', t('ui.view.opt.groupDirection'))
+      for (const { value, label, icon, selected } of cardGroupDirections(layout)) {
+        const button = this.textIconBtn(label, icon, () => {
+          if (selected) return
+          this.deps.write.cards?.({ groupDirection: value })
+          this.refresh()
+        }, 'vopt-seg-btn', 'cards-group-' + value)
+        button.setAttribute('aria-pressed', String(selected))
+        if (selected) button.dataset.active = '1'
+        group.append(button)
+      }
+      body.append(group)
+    }
+    if (layout !== 'columns') {
       const columns = view.cards?.columns
       const select = pickOne({
         className: 'ui-input vopt-field',
@@ -550,14 +574,28 @@ export class ViewAxesPanel {
         ],
         value: columns !== undefined ? String(columns) : '',
       })
+      select.dataset.focusKey = 'cards-columns'
       select.onchange = () => {
         this.deps.write.cards?.({ columns: select.value === '' ? null : Number(select.value) })
         this.refresh()
       }
       body.append(this.fieldRow('lucide:columns-3', t('ui.view.opt.cardsPerRow'), select))
-    }
 
-    if (preset !== 'gallery') return
+      const masonry = () => this.deps.read().view?.cards?.masonry === true
+      const label = t('ui.view.opt.masonry')
+      const toggle = document.createElement('button')
+      toggle.type = 'button'
+      toggle.className = 'ui-switch'
+      toggle.dataset.focusKey = 'cards-masonry'
+      toggle.setAttribute('role', 'switch')
+      toggle.setAttribute('aria-label', label)
+      toggle.setAttribute('aria-checked', String(view.cards?.masonry === true))
+      toggle.onclick = () => {
+        this.deps.write.cards?.({ masonry: !masonry() })
+        this.deps.refresh(() => toggle.setAttribute('aria-checked', String(masonry())))
+      }
+      body.append(this.fieldRow('lucide:layout-dashboard', label, toggle, 'label'))
+    }
 
     const gallery = view.cards?.gallery
     const coverOn = gallery?.cover !== 'none'
@@ -577,23 +615,25 @@ export class ViewAxesPanel {
     }
     body.append(sourceSeg)
 
-    const titleOn = gallery?.title !== false
-    const titleSeg = document.createElement('div')
-    titleSeg.className = 'vopt-seg'
-    for (const [on, label] of [
-      [true, 'ui.view.opt.galleryTitleShow'],
-      [false, 'ui.view.opt.galleryTitleHide'],
-    ] as const) {
-      const b = this.textIconBtn(t(label), 'lucide:type', () => {
-        if (titleOn === on) return
-        this.deps.write.cards?.({ title: on })
-        this.refresh()
-      }, 'vopt-seg-btn', on ? 'gallery-title-show' : 'gallery-title-hide')
-      b.dataset.galleryTitle = on ? 'show' : 'hide'
-      if (titleOn === on) b.dataset.active = '1'
-      titleSeg.append(b)
+    if (preset === 'gallery') {
+      const titleOn = gallery?.title !== false
+      const titleSeg = document.createElement('div')
+      titleSeg.className = 'vopt-seg'
+      for (const [on, label] of [
+        [true, 'ui.view.opt.galleryTitleShow'],
+        [false, 'ui.view.opt.galleryTitleHide'],
+      ] as const) {
+        const b = this.textIconBtn(t(label), 'lucide:type', () => {
+          if (titleOn === on) return
+          this.deps.write.cards?.({ title: on })
+          this.refresh()
+        }, 'vopt-seg-btn', on ? 'gallery-title-show' : 'gallery-title-hide')
+        b.dataset.galleryTitle = on ? 'show' : 'hide'
+        if (titleOn === on) b.dataset.active = '1'
+        titleSeg.append(b)
+      }
+      body.append(titleSeg)
     }
-    body.append(titleSeg)
 
     if (!coverOn) return
 
@@ -620,8 +660,7 @@ export class ViewAxesPanel {
           ],
           onPick: (id) => {
             this.deps.write.cards?.({ coverProp: id })
-            this.refresh()
-            focusDirPick(this.root, 'cover')
+            focusDirPick(this.refresh(), 'cover')
           },
         })
       },
@@ -633,13 +672,14 @@ export class ViewAxesPanel {
       className: 'ui-input vopt-field',
       ariaLabel: t('ui.view.opt.coverRatio'),
       options: [
+        { value: 'native', label: t('ui.view.opt.ratioNative') },
         { value: '16:9', label: t('ui.view.opt.ratioWide') },
         { value: '4:3', label: t('ui.view.opt.ratioFourThree') },
         { value: '1:1', label: t('ui.view.opt.ratioSquare') },
-        { value: 'native', label: t('ui.view.opt.ratioNative') },
       ],
-      value: gallery?.coverRatio ?? '16:9',
+      value: cardCoverRatioOf(view),
     })
+    ratio.dataset.focusKey = 'cards-cover-ratio'
     ratio.onchange = () => {
       this.deps.write.cards?.({ coverRatio: ratio.value })
       this.refresh()
@@ -647,8 +687,8 @@ export class ViewAxesPanel {
     body.append(this.fieldRow('lucide:ratio', t('ui.view.opt.coverRatio'), ratio))
   }
 
-  private fieldRow(icon: string, label: string, control: HTMLElement): HTMLElement {
-    const row = document.createElement('div')
+  private fieldRow(icon: string, label: string, control: HTMLElement, tag: 'div' | 'label' = 'div'): HTMLElement {
+    const row = document.createElement(tag)
     row.className = 'vopt-row'
     const ico = document.createElement('span')
     ico.className = 'vopt-field-ico'

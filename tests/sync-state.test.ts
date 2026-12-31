@@ -8,6 +8,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import type { LibraryState } from '../src/core/storage/state-subject.ts'
+import { SYNC_SCHEMA_VERSION } from '../src/core/identity/library.ts'
+import { EXTRACT_TODOS_RECIPE_ID } from '../src/core/ai/recipe.ts'
 import { DEFAULT_DOCK } from '../src/core/infra/workspace.ts'
 import type { CellValue, CellVersion, Hlc } from '../src/core/sync/cells.ts'
 import { cellValueHash } from '../src/core/sync/cells.ts'
@@ -36,6 +38,7 @@ const baseState = (): LibraryState => ({
   journalMounts: [{ id: 'j0', kind: 'derived', source: 'refs' }],
   palettePins: ['auto-a'],
   slashPins: [],
+  tagPins: {},
   filterPresets: [{ id: 'f0', name: 'A', where: { tag: 'task' } }],
   savedSearches: [{ id: 's0', query: '&任务&' }],
   keys: { 'auto/one|null': 'mod+u' },
@@ -418,17 +421,37 @@ test('库编排冲突：同一条目并发各写一版 ⇒ 双方都落成冲突
   assert.notEqual(taken.mountGroups['journal:refs'], before)
 })
 
+test('标签主动作按标签独立同步，空映射不发格，解绑只移除指定入口', async () => {
+  const store = new MemStore()
+  const A = memEngine(store, 'dev-a', baseState(), SYNC_SCHEMA_VERSION)
+  const B = memEngine(store, 'dev-b', baseState(), SYNC_SCHEMA_VERSION)
+  assert.ok(!cellsOfLibraryState(A.lib).some((cell) => cell.key.startsWith('l:tagPins:')))
+  A.lib.tagPins = { meeting: { recipeId: EXTRACT_TODOS_RECIPE_ID } }
+  B.lib.tagPins = { project: { automationId: 'auto-a' } }
+  await A.engine.push(A.tick, { blockIds: [], blocks: [] })
+  await B.engine.push(B.tick, { blockIds: [], blocks: [] })
+  await A.engine.pull()
+  await B.engine.pull()
+  assert.deepEqual(A.lib.tagPins, { meeting: { recipeId: EXTRACT_TODOS_RECIPE_ID }, project: { automationId: 'auto-a' } })
+  assert.deepEqual(B.lib.tagPins, A.lib.tagPins)
+  A.lib.tagPins = { project: { automationId: 'auto-a' } }
+  await A.engine.push(A.tick, { blockIds: [], blocks: [] })
+  await B.engine.pull()
+  assert.deepEqual(B.lib.tagPins, A.lib.tagPins)
+})
+
 test('同步协议 schema 闸：旧客户端拒绝比它新的包与快照，不静默丢新域格', async () => {
   const store = new MemStore()
-  const newer = memEngine(store, 'dev-new', baseState(), 28)
-  const older = memEngine(store, 'dev-old', baseState(), 27)
+  const pinned = { ...baseState(), tagPins: { meeting: { recipeId: EXTRACT_TODOS_RECIPE_ID } } }
+  const newer = memEngine(store, 'dev-new', pinned, SYNC_SCHEMA_VERSION)
+  const older = memEngine(store, 'dev-old', baseState(), 35)
   await newer.engine.push(newer.tick, { blockIds: [], blocks: [] })
   await assert.rejects(() => older.engine.pull(), /newer schema/)
 
   const snapStore = new MemStore()
-  const newerSnap = memEngine(snapStore, 'dev-new', baseState(), 28)
+  const newerSnap = memEngine(snapStore, 'dev-new', pinned, SYNC_SCHEMA_VERSION)
   await newerSnap.engine.snapshot()
-  const olderSnap = memEngine(snapStore, 'dev-old', baseState(), 27)
+  const olderSnap = memEngine(snapStore, 'dev-old', baseState(), 35)
   await assert.rejects(() => olderSnap.engine.bootstrap(), /newer schema/)
 })
 

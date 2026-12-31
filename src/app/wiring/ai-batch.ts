@@ -1916,10 +1916,15 @@ export function batchEntry(d: Deps): AssistantEntry {
       for (const message of matching) lateSubagent(message)
     }
 
+    function liveAnswer(owner: LiveWork): () => string {
+      const question = phase.kind === 'generating' ? assistantSteerTurnText(phase.run.question, phase.run.steers) : ''
+      return liveSnapshotText(owner.stream, owner.jsonMode, extractStreamingJsonAnswer, question)
+    }
+
     function liveSnapshot(): AssistantWorkSnapshot | null {
       if (!live) return null
       const stream = live.stream
-      const text = liveSnapshotText(stream, live.jsonMode, extractStreamingJsonAnswer)
+      const text = liveAnswer(live)
       return {
         runId: live.runId,
         get text() { return text() },
@@ -2072,7 +2077,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       cancelLiveCards(owner, reason === 'failed' ? 'cancelled' : 'stopped')
       const finishedAt = Date.now()
       const work = finishLive(owner, undefined, undefined, finishedAt, reason)
-      const partial = owner.jsonMode ? extractStreamingJsonAnswer(owner.stream.text) : owner.stream.text
+      const partial = liveAnswer(owner)()
       turns.push(createAssistantSessionTurnMessage({
         question: meta.question,
         text: partial.trim(),
@@ -2094,8 +2099,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     function captureInterruptedLive(): { partial: string; tools?: AiToolInfo[]; questions?: AiQuestionCard[]; plan?: AiPlan; subagents?: AiSubagentInfo[] } {
       const owner = live
       if (!owner) return { partial: '' }
-      const rawText = owner.stream.text
-      const partial = (owner.jsonMode ? extractStreamingJsonAnswer(rawText) : rawText).trim()
+      const partial = liveAnswer(owner)().trim()
       const tools = owner.stream.tools.length ? owner.stream.tools.map(tool => ({ ...tool })) : undefined
       const plan = normalizeAiPlan(owner.stream.plan)
       const subagents = settleRunningAiSubagents(owner.stream.subagents.map(item => ({ ...item })), 'cancelled', Date.now())
@@ -4025,7 +4029,9 @@ export function batchEntry(d: Deps): AssistantEntry {
             ...(childParentRunId ? { parentRunId: childParentRunId } : {}),
             ...(reply.usage !== undefined ? { usage: reply.usage } : {}),
           })
-          const answer = parseAssistantChat(reply.text, { allowEmpty: hasAssistantProgress(work) })
+          const answer = parseAssistantChat(reply.text, {
+            allowEmpty: hasAssistantProgress(work), question: assistantSteerTurnText(question, steers),
+          })
           clearPendingRun(runId)
           round = {
             question,

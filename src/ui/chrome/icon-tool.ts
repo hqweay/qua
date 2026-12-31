@@ -1,13 +1,21 @@
 /**
  * 结果右上角的一颗图标：没有字，悬停与读屏都念得出它是什么、此刻是什么状态。
  */
+import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 
-export function iconTool(cls: string, onClick: (btn: HTMLButtonElement) => void): HTMLButtonElement {
+export function iconTool(cls: string, onClick?: (btn: HTMLButtonElement) => void): HTMLButtonElement {
   const b = document.createElement('button')
   b.type = 'button'
   b.className = `${cls} qv-tool`
-  b.addEventListener('click', () => onClick(b))
+  if (onClick) b.addEventListener('click', () => onClick(b))
+  return b
+}
+
+export function refreshTool(cls: string, onClick?: (btn: HTMLButtonElement) => void): HTMLButtonElement {
+  const b = iconTool(cls, onClick)
+  paintIconTool(b, { icon: 'lucide:rotate-ccw', tip: t('ui.query.refresh') })
+  b.addEventListener('mousedown', (e) => e.preventDefault())
   return b
 }
 

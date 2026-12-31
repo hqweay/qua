@@ -23,6 +23,7 @@
  */
 import { hasChildrenViewBody, makeDyeResolver, visibleRows, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
 import { EDIT_ISLAND_ATTR, makeBlockEl, quoteCtxOf, type BlockAction } from '../../view/editor/block-dom.ts'
+import type { TagActionControls } from '../../view/editor/field-affordance.ts'
 import { bindRailHot } from '../../view/editor/rail-hot.ts'
 import { projectFilteredRows, type RowFilterInput } from '../../view/editor/row-projection.ts'
 import { drawMathBody } from '../../view/math-body.ts'
@@ -37,6 +38,7 @@ type RowsCap = number | null
 type BodyMount = (block: Block, into: HTMLElement) => (() => void) | void
 
 export interface BlockRowsDeps {
+  tagActions?: TagActionControls
   /** 一行正文的投影（run/marks/引用/行内图）：与正文同一条路 */
   project: (block: Block, into: HTMLElement) => void
   /** 图片块的身体（装配层给：查地址、画 `<img>`、缺字节的占位） */
@@ -151,6 +153,7 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
     const gutter = deps.gutter?.(r.block.id)
     box.appendChild(
       makeBlockEl(r, (tx) => deps.project(r.block, tx), {
+        tagActions: deps.tagActions,
         find: deps.find,
         dyeColor,
         assetBody: deps.assetBody,

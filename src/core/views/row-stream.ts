@@ -7,6 +7,7 @@
  * `RowWindow` 管候选页；两边不再各写一套游标/加载/失败状态。
  */
 import type { ViewRecord } from './records.ts'
+import type { RefKind } from '../relations/relations.ts'
 
 /** 总数只有两种合法状态：已经算准，或明确还在等；不许把候选超集或半截计数当总数。 */
 export type RowCountState = { kind: 'exact'; value: number } | { kind: 'pending' }
@@ -29,6 +30,8 @@ export interface PagedRowStream<T> {
 export interface DerivedRowPage extends RowPage<ViewRecord> {
   /** 本页顶层记录（按流顺序；不含下一页）。 */
   rows: readonly ViewRecord[]
+  /** 与本页同一轮查询已算准的总数；未知时不取当前页长代替。 */
+  total?: number | null
 }
 
 /**
@@ -38,8 +41,11 @@ export interface DerivedRowPage extends RowPage<ViewRecord> {
 export interface DerivedRowStream extends PagedRowStream<ViewRecord> {
   /** 文档序可以按游标早停；排序镜头是集合级操作，由后端一次性给出稳定顺序。 */
   readonly order: 'document' | 'sorted'
+  page(after: string | null, limit: number): Promise<DerivedRowPage>
   /** 计数与取页必须来自同一套 predicate；算不准时诚实返回 `pending`。 */
   count(): Promise<RowCountState>
+  /** 按来源块去重，类型按钮始终读切换类型之前的完整集合。 */
+  refCounts?(): Promise<ReadonlyMap<'all' | RefKind, number> | null>
   /** 按需补一批行的直接子级；返回是否真的装入了新数据。 */
   children(ids: readonly string[]): Promise<boolean>
 }
@@ -88,7 +94,7 @@ export class RowWindow<T> {
   protected revision = 0
   protected generation = 0
   protected disposed = false
-  private readonly listeners = new Set<() => void>()
+  private readonly listeners = new Set<(change: 'rows' | 'count') => void>()
 
   stream: PagedRowStream<T>
   readonly pageSize: number
@@ -100,13 +106,13 @@ export class RowWindow<T> {
     this.keyOf = opts.keyOf ?? ((row) => String(row))
   }
 
-  subscribe(listener: () => void): () => void {
+  subscribe(listener: (change: 'rows' | 'count') => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
 
-  protected emit(): void {
-    for (const listener of this.listeners) listener()
+  protected emit(change: 'rows' | 'count' = 'rows'): void {
+    for (const listener of this.listeners) listener(change)
   }
 
   snapshot(): RowWindowSnapshot<T> {
@@ -137,16 +143,19 @@ export class RowWindow<T> {
   }
 
   /**
-   * 刷新：没有锚点时从第一页重来；有锚点且仍在已装载前缀里时，保留旧行直到新前缀
-   * 重新装到锚点（再续一页），避免深度滚动后一次编辑/同步把位置打回顶部。
+   * 有大纲锚点时重读到锚点再续一页；无锚点时按原前缀长度重读，
+   * 避免卡片视图刷新时多拉一页或深滚后列表缩回首页。
    */
   async refresh(anchorKey?: string | null): Promise<RowWindowSnapshot<T>> {
     if (this.disposed) return this.snapshot()
+    const want = this.rows.length
     if (this.loadedOnce && anchorKey && this.byKey.has(anchorKey)) {
       await this.refill((_n, seen) => seen.has(anchorKey), true)
-      return this.snapshot()
+    } else if (this.loadedOnce && anchorKey == null && want > 0) {
+      await this.refill((n) => n >= want, false)
+    } else {
+      await this.resetAndFetch()
     }
-    await this.resetAndFetch()
     return this.snapshot()
   }
 
@@ -158,11 +167,7 @@ export class RowWindow<T> {
     const old = this.stream
     this.stream = stream
     old.dispose()
-    if (this.disposed) return this.snapshot()
-    const want = this.rows.length
-    if (this.loadedOnce && want > 0) await this.refill((n) => n >= want, false)
-    else await this.resetAndFetch()
-    return this.snapshot()
+    return this.refresh()
   }
 
   /** 强制从第一页重来（查询刷新/条件变化用；不保留旧前缀）。 */
@@ -190,7 +195,7 @@ export class RowWindow<T> {
     this.failed = false
     this.lastError = null
     this.revision = 0
-    await this.fetchPage(null, false)
+    await this.fetchPage(null)
   }
 
   /** 从头装到 `enough` 为止，装好之前旧行不动；`tail` ＝ 够了之后再续一页 */
@@ -202,12 +207,11 @@ export class RowWindow<T> {
     try {
       const collected: T[] = []
       const seen = new Set<string>()
-      let next: string | null = null
-      let revision = this.revision
-      let found = false
+      let page: RowPage<T>
+      let extra = false
       let after: string | null = null
-      for (let pages = 0; pages < 100_000; pages++) {
-        const page = await this.stream.page(after, this.pageSize)
+      for (let pages = 1; ; pages++) {
+        page = await this.stream.page(after, this.pageSize)
         if (this.disposed || gen !== this.generation) return
         for (const row of page.rows) {
           const key = this.keyOf(row)
@@ -215,34 +219,16 @@ export class RowWindow<T> {
           seen.add(key)
           collected.push(row)
         }
-        found = enough(collected.length, seen)
-        next = page.next
-        revision = page.revision
-        if (found || next === null) break
-        after = next
-      }
-      if (tail && found && next !== null) {
-        const more = await this.stream.page(next, this.pageSize)
-        if (this.disposed || gen !== this.generation) return
-        for (const row of more.rows) {
-          const key = this.keyOf(row)
-          if (seen.has(key)) continue
-          seen.add(key)
-          collected.push(row)
+        if (extra || page.next === null || pages >= 100_000) break
+        if (enough(collected.length, seen)) {
+          if (!tail) break
+          extra = true
         }
-        next = more.next
-        revision = more.revision
+        after = page.next
       }
       this.rows = collected
       this.byKey = seen
-      this.nextCursor = next
-      this.complete = next === null
-      this.loadedOnce = true
-      this.failed = false
-      this.lastError = null
-      this.revision = revision
-      if (this.complete) await this.afterPage({ rows: collected, next, revision })
-      this.emit()
+      this.acceptPage(page)
     } catch (e) {
       if (gen === this.generation) {
         this.failed = true
@@ -254,11 +240,10 @@ export class RowWindow<T> {
     }
   }
 
-  protected async fetchPage(after: string | null, emitStart = false): Promise<void> {
+  protected async fetchPage(after: string | null): Promise<void> {
     if (this.disposed) return
     const gen = this.generation
     this.loading = true
-    if (emitStart) this.emit()
     try {
       const page = await this.stream.page(after, this.pageSize)
       if (this.disposed || gen !== this.generation) return
@@ -268,14 +253,7 @@ export class RowWindow<T> {
         this.byKey.add(key)
         this.rows.push(row)
       }
-      this.nextCursor = page.next
-      this.complete = page.next === null
-      this.loadedOnce = true
-      this.failed = false
-      this.lastError = null
-      this.revision = page.revision
-      this.emit()
-      await this.afterPage(page)
+      this.acceptPage(page)
     } catch (e) {
       if (gen === this.generation) {
         this.failed = true
@@ -287,8 +265,15 @@ export class RowWindow<T> {
     }
   }
 
-  /** 子类在一页落定后补自己的事（例如派生窗口到齐后刷新总数）。 */
-  protected async afterPage(_page: RowPage<T>): Promise<void> {}
+  protected acceptPage(page: RowPage<T>): void {
+    this.nextCursor = page.next
+    this.complete = page.next === null
+    this.loadedOnce = true
+    this.failed = false
+    this.lastError = null
+    this.revision = page.revision
+    this.emit()
+  }
 }
 
 /**
@@ -307,23 +292,22 @@ export class DerivedRowWindow extends RowWindow<ViewRecord> {
     return { ...super.snapshot(), count: this.countState }
   }
 
-  override async refresh(anchorKey?: string | null): Promise<DerivedRowWindowSnapshot> {
-    await super.refresh(anchorKey)
-    if (!this.disposed && this.countState.kind === 'pending') void this.fetchCount()
-    return this.snapshot()
+  protected override acceptPage(page: DerivedRowPage): void {
+    if (page.total != null) this.countState = { kind: 'exact', value: page.total }
+    super.acceptPage(page)
   }
 
   /** 取总数；与取页分开，使首屏行可以先生成而不伪造条数。 */
   async fetchCount(): Promise<RowCountState> {
-    if (this.disposed) return this.countState
+    if (this.disposed || this.countState.kind === 'exact') return this.countState
     if (this.countInFlight) return this.countInFlight
     const gen = this.generation
     const run = (async (): Promise<RowCountState> => {
       try {
         const next = await this.stream.count()
-        if (!this.disposed && gen === this.generation) {
+        if (!this.disposed && gen === this.generation && this.countState.kind === 'pending' && next.kind === 'exact') {
           this.countState = next
-          this.emit()
+          this.emit('count')
         }
       } catch {
         // 取数失败保持待定；页面仍可继续用已装载行，下一次通知再重试。
@@ -358,16 +342,5 @@ export class DerivedRowWindow extends RowWindow<ViewRecord> {
     this.countState = { kind: 'pending' }
     this.countInFlight = null
     await super.refill(enough, tail)
-  }
-
-  protected override async afterPage(page: RowPage<ViewRecord>): Promise<void> {
-    if (page.next !== null) return
-    this.refreshCountAfterComplete()
-  }
-
-  private async refreshCountAfterComplete(): Promise<void> {
-    if (this.countInFlight) await this.countInFlight
-    if (this.disposed || this.countState.kind === 'exact') return
-    await this.fetchCount()
   }
 }

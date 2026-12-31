@@ -59,7 +59,7 @@ const listeners = new Set<(hashes: readonly string[]) => void>()
 /** 与**实现**之间的那一条订阅（换库时要退掉，否则旧实现还会往新库的订阅者里打事件）。 */
 let unsubPort: (() => void) | null = null
 
-function assetKeyOf(hash: string): string {
+export function assetKeyOf(hash: string): string {
   return isInternalAssetHash(hash) ? hash.toLowerCase() : hash
 }
 
@@ -408,22 +408,22 @@ export function formatBytesOf(n: number): string {
 
 /** 点一枚资产引用的**默认动作**：它指向链接／图／文件，动作跟着指向走。 */
 export type AssetClickAction =
-  /** 外态 http(s)：这是一条链接，交给系统浏览器 */
+  /** 没有图片语义的 http(s) 链接交给系统浏览器 */
   | { t: 'external'; url: string }
-  /** 内态且索引说是图片：开 lightbox（副标题＝尺寸 · 字节 · hash 短码，帮人确认是哪张图） */
+  /** 库内图片或图片入口的外链 */
   | { t: 'lightbox'; url: string; subtitle: string }
   /** 其余（内态非图／缺失／库打不开）：给详情，那里说清「这是什么、为什么看不了」 */
   | { t: 'details' }
 
-/**
- * 「点一枚资产引用，默认动作是什么」的**唯一答案**（纯判据；执行归调用方）。
- *
- * 为什么按指向分派而不按声明格式：格式（image/file/any）是写入端的意图，
- * 读侧只信索引里的 mime 与值的 scheme——「声明成 image 的外链」仍是一条链接，
- * 浏览器比我们更知道怎么打开它。内态非图（文件）今天没有打开通道，落详情不假装能开。
- */
-export function assetClickActionOf(ref: string): AssetClickAction {
-  if (assetRefKindOf(ref) === 'external') return { t: 'external', url: ref }
+/** 外链没有库内 MIME，只在图片入口预览；地址后缀不能证明它是图。 */
+export function assetClickActionOf(ref: string, target: 'asset' | 'image' = 'asset'): AssetClickAction {
+  const kind = assetRefKindOf(ref)
+  if (kind === null) return { t: 'details' }
+  if (kind === 'external') {
+    return target === 'image'
+      ? { t: 'lightbox', url: ref, subtitle: new URL(ref).host }
+      : { t: 'external', url: ref }
+  }
   const hash = assetKeyOf(ref)
   const view = assetViewOf(hash)
   if (assetViewUsable(view) && isImageMime(view.mime)) {

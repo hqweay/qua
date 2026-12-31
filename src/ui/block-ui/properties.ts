@@ -41,6 +41,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { ChoiceActions } from './choices-editor.ts'
+import type { AssetActivateDeps } from './asset-value.ts'
 import {
   belongsContent,
   displayContent,
@@ -118,8 +119,7 @@ export interface PropertiesDeps {
    * 每一次都要重新猜一遍哪个能点。
    */
   openRef: (to: string, mods: ClickMods) => void
-  /** 值里的资产点一下：默认动作按指向分派（图→lightbox／外链→浏览器／其余→详情） */
-  activateAsset: (ref: string, label: string) => void
+  assetActivation: AssetActivateDeps
   /** 图片属性缩略图右键菜单（面板与行下管理档共用同一处缩略图入口） */
   assetContextMenu?: (blockId: string, propId: string, ref: string, trigger: HTMLElement) => void
   /** 引用目标的图标（页/标签的脸）；没有就不画 */

@@ -25,7 +25,6 @@ import {
 } from '../../core/index.ts'
 import { joinPlates, plateRows } from './row-plate.ts'
 import type { BlockEditor } from './editor.ts'
-import { withEditMotion } from './edit-motion.ts'
 import { enterCodeBody } from './code-body.ts'
 import { offsetIn } from './dom-text.ts'
 import { offsetAtPoint } from './hit-paint.ts'
@@ -863,29 +862,25 @@ export class BlockSelection {
     const targetIds = new Set([...targets.map((b) => b.id), ...rootClears.map((c) => c.id)])
     const visibleBefore = this.ed.rows().filter((r) => !r.hidden)
     const firstVisible = visibleBefore.findIndex((r) => targetIds.has(r.block.id))
-    const flat = flatten(this.ed.doc)
-    const firstFlat = Math.min(...[...targetIds].map((id) => flat.findIndex((x) => x.id === id)))
     // 块选区态模型没有文本光标：撤销时要还回一个可落光标的点（被删范围开头附近的可写行）。
     const beforeAnchor = firstVisible >= 0 ? visibleBefore[firstVisible]?.block.id : undefined
     const undoAnchor = this.ed.writableCaretRowId(beforeAnchor)
     const undoSel: Sel | null = undoAnchor ? { aBlock: undoAnchor, aOff: 0, hBlock: undoAnchor, hOff: 0 } : null
     this.ed.beginUndoEntry(undoSel)
-    withEditMotion(this.ed, () => {
-      // 每棵子树逐块 `block.delete`（级联是落库实现的事，op 序列要说得清删了哪些块）
-      this.ed.write((tx) => {
-        for (const c of rootClears) tx.patch(c.id, (b) => writeBlockContent(b, c.content))
-        for (const b of [...targets].reverse()) tx.remove(b.id)
-      })
-      this.ed.finishUndoEntry('structural')
-      this.blockSel = null
-      this.mouseSel = null
-      this.edgeTextDrag = null
-      this.ed.container.classList.remove('blocksel-drag')
-      this.paintBlockSel()
-      this.ed.renderAll()
-      this.ed.settleCaretAfterDelete(firstVisible >= 0 ? firstVisible : firstFlat >= 0 ? firstFlat : 0)
-      this.ed.emitChange('struct')
+    // 每棵子树逐块 `block.delete`（级联是落库实现的事，op 序列要说得清删了哪些块）
+    this.ed.write((tx) => {
+      for (const c of rootClears) tx.patch(c.id, (b) => writeBlockContent(b, c.content))
+      for (const b of [...targets].reverse()) tx.remove(b.id)
     })
+    this.ed.finishUndoEntry('structural')
+    this.blockSel = null
+    this.mouseSel = null
+    this.edgeTextDrag = null
+    this.ed.container.classList.remove('blocksel-drag')
+    this.paintBlockSel()
+    this.ed.renderAll()
+    this.ed.settleCaretAfterDelete(firstVisible)
+    this.ed.emitChange('struct')
     return true
   }
 

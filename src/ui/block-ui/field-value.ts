@@ -2,8 +2,8 @@
  * **属性值的读投影**：一句 `FieldRow` 在阅读面上长什么样，只在这里回答。
  *
  * 块下属性行与卡片属性行共用这一份：值是什么（文本／chips／进度件／资产缩略图／
- * 文件 chip／缺失 chip）、画几项（前 N 枚＋总数）、点哪儿（引用／外链／资产动作／
- * 开检视卡）都不随表面变；表面只选密度（`line` 单行紧缩、`card` 卡片行）。
+ * 文件 chip／缺失 chip）、点哪儿（引用／外链／资产动作／
+ * 开检视卡）都不随表面变；块下行压缩多值，画廊卡完整换行。
  * 唯一例外是单值引用的点击：块下行在编辑器里，修饰键语义由编辑器事件层接管；
  * 卡片面注入 `openRef` 自己接。属性行本身的名字/图标/行高不归这里。
  */
@@ -147,13 +147,13 @@ function appendValueCount(value: HTMLElement, total: number): void {
 function appendValueChips(value: HTMLElement, row: FieldRow, deps: FieldValueDeps): boolean {
   const items = valueChipItemsOf(row, deps.refLabel)
   if (items.length === 0) return false
-  const shown = visibleWindowIndices(items.length, PROP_VALUE_CHIPS_SHOWN)
+  const shown = visibleWindowIndices(items.length, deps.surface === 'card' ? items.length : PROP_VALUE_CHIPS_SHOWN)
   const box = document.createElement('span')
   box.className = 'blk-prop-chips'
   for (const index of shown) {
     const item = items[index]!
     const chip = document.createElement('span')
-    chip.className = 'blk-prop-chip ui-ellipsis'
+    chip.className = deps.surface === 'card' ? 'blk-prop-chip' : 'blk-prop-chip ui-ellipsis'
     chip.textContent = item.text
     chip.dataset.valueIndex = String(index)
     if (item.refId !== undefined && item.refId !== '') {
@@ -180,7 +180,7 @@ function appendValueChips(value: HTMLElement, row: FieldRow, deps: FieldValueDep
     box.appendChild(chip)
   }
   value.appendChild(box)
-  if (items.length > PROP_VALUE_CHIPS_SHOWN) {
+  if (items.length > shown.length) {
     value.dataset.tip = t('ui.props.valueAllTip', {
       n: items.length,
       list: items.map((item) => item.text).join('、'),
@@ -203,7 +203,7 @@ function appendAssetThumbs(value: HTMLElement, row: FieldRow, deps: FieldValueDe
   value.classList.add('blk-prop-multi')
   const box = document.createElement('span')
   box.className = 'blk-prop-assets'
-  const shown = visibleWindowIndices(refs.length, PROP_VALUE_ASSETS_SHOWN)
+  const shown = visibleWindowIndices(refs.length, deps.surface === 'card' ? refs.length : PROP_VALUE_ASSETS_SHOWN)
   for (const index of shown) {
     const ref = refs[index]!
     const thumb = makeAssetThumb(ref, { size: deps.surface === 'line' ? 'line' : 'card' })
@@ -213,13 +213,13 @@ function appendAssetThumbs(value: HTMLElement, row: FieldRow, deps: FieldValueDe
       e.stopPropagation()
       const focusColumn = () => deps.inspect(deps.blockId, row.propId)
       if (e.altKey) focusColumn()
-      else activateAssetRef(ref, { label: row.label, openUrl: deps.openUrl, onDetails: focusColumn })
+      else activateAssetRef(ref, row, thumb, { openUrl: deps.openUrl, onDetails: focusColumn })
     })
     box.appendChild(thumb)
   }
   value.appendChild(box)
   value.dataset.tip = refs.map((ref) => assetRefSummary(ref)).join('、')
-  if (refs.length > PROP_VALUE_ASSETS_SHOWN) appendValueCount(value, refs.length)
+  if (refs.length > shown.length) appendValueCount(value, refs.length)
   return true
 }
 
@@ -227,7 +227,7 @@ function appendAssetThumbs(value: HTMLElement, row: FieldRow, deps: FieldValueDe
  * **把一条属性值画进 `value`**（块下属性行与卡片属性行唯一的渲染入口）。
  *
  * 顺序是语义优先级：待填 → 进度件 → asset 缩略图／文件 chip → 多值 chips →
- * 单值文本（引用／外链各带自己的落点）。`surface` 只决定资产缩略图密度与
+ * 单值文本（引用／外链各带自己的落点）。`surface` 决定多值密度与
  * 引用点击的归属（见 `FieldValueDeps`），不改任何分支语义。
  * 返回是否画出了可见内容（空文本由卡片跳过整行，块下行仍保留标签）。
  */
