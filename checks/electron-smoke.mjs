@@ -28,7 +28,7 @@ import { stampTimeMs } from '../src/core/views/time-display.ts'
 import { mkPageBlock } from '../src/core/identity/pages.ts'
 import { parseBlockLink } from '../src/core/identity/block-link.ts'
 import { initialSnapshotCheckpoint, manifestName } from '../src/core/sync/snapshot-v2.ts'
-import { refsFromHtml } from '../src/view/editor/clipboard-flavor.ts'
+import { readClipboardPayload, refsFromHtml } from '../src/view/editor/clipboard-flavor.ts'
 import { mkBlock } from '../src/core/model/model.ts'
 import { OCR_REV } from '../src/core/ocr/rev.generated.ts'
 import { mkPropDef } from '../src/core/props/props.ts'
@@ -4779,6 +4779,217 @@ await check('E19d 首次同步中断后重开，桌面只能按对应批次读�
     return '同一临时库跨进程重开，暂存与正式版本互斥，错误和已确认的批号都被拒绝'
   } finally {
     await run.app.close().catch(() => {})
+  }
+})
+
+await check('E19e 跨库粘贴同编号块只落文字，不搬动目标库原件或引用它', async () => {
+  const source = mkBlock('来源库的草稿')
+  const local = { ...mkBlock('目标库的私稿'), id: source.id }
+  const token = '((' + source.id + '))'
+  const literal = mkBlock('条款 ' + token)
+  const sender = await launch('cross-copy')
+  let from, copied
+  try {
+    await blankJournal(sender.page)
+    from = await testClipboard(sender.page)
+    await createPageTab(sender.page, '来源库', [source, literal])
+    const commands = ['core.editor/copy-block-ref', 'core.editor/cut-blocks', 'core.export/markdown-outline', 'core.export/markdown-document']
+    for (const [i, cmd] of commands.entries()) {
+      await sender.page.evaluate(({ id, cmd }) => {
+        const q = window.__qua
+        q.focusBlock(id, 0)
+        if (!q.invoke(cmd, { targetIds: [id] })?.handled) throw new Error('未触发 ' + cmd)
+      }, { id: i < 2 ? source.id : literal.id, cmd })
+      await sender.page.waitForFunction(n => navigator.clipboard.writes.length === n, i + 1)
+    }
+    copied = await sender.page.evaluate(() => navigator.clipboard.writes)
+    for (const [i, item] of copied.slice(0, 2).entries()) {
+      const refs = readClipboardPayload(item.html, from)
+      assert(item.plain === '来源库的草稿' && refs?.ids?.[0] === source.id && Boolean(refs.move) === (i === 1), '来源缺少库身份、引用或剪切意图')
+    }
+    for (const item of copied.slice(2)) {
+      assert(item.plain.includes(token) && readClipboardPayload(item.html, from)?.kind === 'text', '复制为 Markdown 遗失原文或来源')
+    }
+    assert(!sender.errors.length, sender.errors.join(' | '))
+  } finally {
+    await sender.app.close()
+  }
+  const { app, page, errors } = await launch('cross-paste')
+  try {
+    await blankJournal(page)
+    assert(await testClipboard(page) !== from, '必须是两个独立库')
+    const owner = await createPageTab(page, '已有资料', [local])
+    const hosts = [mkBlock('引用'), mkBlock('剪切')]
+    const plain = mkBlock('原文')
+    const dest = await createPageTab(page, '粘贴落点', [...hosts, plain])
+    const result = await page.evaluate(({ copied, hosts, owner, dest, id }) => {
+      const q = window.__qua, store = q.__editor.store
+      const original = () => store.find(owner)?.children.find(b => b.id === id)?.content[0]?.v
+      if (original() !== '目标库的私稿') throw new Error('目标库缺少同编号原件')
+      const rows = hosts.map(({ id }, i) => {
+        q.focusBlock(id, 2)
+        const dt = new DataTransfer()
+        dt.setData('text/plain', copied[i].plain)
+        dt.setData('text/html', copied[i].html)
+        const e = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+        document.querySelector('#editor .blk[data-block-id="' + id + '"] .tx').dispatchEvent(e)
+        if (!e.defaultPrevented) throw new Error('粘贴未被编辑器接收')
+        return store.find(id)?.content.map(r => r.t === 'text' ? r.v : '[' + r.t + ']').join('')
+      })
+      return { rows, original: original(), moved: store.find(dest)?.children.some(b => b.id === id) }
+    }, { copied, hosts, owner, dest, id: source.id })
+    assert(!result.moved && result.original === '目标库的私稿', '错误搬动目标库原件 ' + JSON.stringify(result))
+    assert(result.rows[0] === '引用来源库的草稿' && result.rows[1] === '剪切来源库的草稿', '跨库内容没有按文字粘贴 ' + JSON.stringify(result))
+    await page.evaluate(({ id, item }) => {
+      const q = window.__qua
+      navigator.clipboard.read = async () => [new ClipboardItem({
+        'text/plain': new Blob([item.plain], { type: 'text/plain' }),
+        'text/html': new Blob([item.html], { type: 'text/html' }),
+      })]
+      navigator.clipboard.readText = async () => item.plain
+      q.focusBlock(id, 2)
+      if (!q.invoke('core.editor/paste-plain')?.handled) throw new Error('未触发纯文本粘贴')
+    }, { id: plain.id, item: copied[2] })
+    await page.waitForFunction(({ id, text }) => {
+      const runs = window.__qua.__editor.store.find(id)?.content
+      return runs?.every(r => r.t === 'text') && runs.map(r => r.v).join('') === text
+    }, { id: plain.id, text: '原文' + copied[2].plain }, { timeout: 5000 })
+    assert(!errors.length, errors.join(' | '))
+  } finally {
+    await app.close()
+  }
+})
+
+await check('E19f 缺失附件可从同步提醒查看两处引用，点击未装入的异页位置回到原块', async () => {
+  const hash = 'ab'.repeat(32)
+  const cold = mkBlock('异页正文'), here = mkBlock('当前正文'), plain = mkBlock(hash)
+  cold.content.push({ id: 'first', t: 'asset', asset: hash, label: '甲件.pdf' })
+  here.content.push({ id: 'second', t: 'asset', asset: hash, label: '乙件.pdf' })
+  let run = await launch('asset-location')
+  const userData = run.dir
+  try {
+    await blankJournal(run.page)
+    const from = await createPageTab(run.page, '附件甲页', [cold])
+    const to = await createPageTab(run.page, '附件乙页', [here, plain])
+    await run.page.evaluate(() => window.__qua.invoke('core.tab/close-others'))
+    const win = await run.app.browserWindow(run.page)
+    await Promise.all([run.page.waitForEvent('close', { timeout: 15000 }), win.evaluate(w => w.close())])
+    assert(!run.errors.length, run.errors.join(' | '))
+    await run.app.close().catch(() => {})
+    run = await launch('asset-location-reopen', { userData })
+    const { app, page, errors } = run
+    const folder = mkdtempSync(join(userData, 'empty-remote-'))
+    // 模拟系统钥匙串不可用。临时身份只在本次主进程内使用，刷新渲染器无需再次解锁。
+    await app.evaluate(({ safeStorage }) => {
+      Object.defineProperty(safeStorage, 'encryptString', { value() { throw new Error('no test keychain') } })
+    })
+    await page.evaluate(async path => {
+      const api = window.qua
+      if (!(await api.syncTargetSet('folder', { path })).ok || !(await api.syncAutoSet(false)).ok ||
+          !(await api.syncCreateKey()).ok || !(await api.syncReady()).ok) throw new Error('临时文件夹同步未就绪')
+    }, folder)
+    await page.reload()
+    await page.waitForFunction(() => Boolean(window.__qua))
+    await page.evaluate(id => {
+      const q = window.__qua
+      if (q.snapshot().activeId !== id) q.invoke('core.page/open', { pageId: id })
+    }, to)
+    await page.waitForFunction(({ to, here, plain, hash }) => {
+      const q = window.__qua, store = q?.__editor.store
+      return q?.snapshot().activeId === to && store.find(here)?.content.some(r => r.asset === hash) &&
+        store.find(plain)?.content[0]?.v === hash
+    }, { to, here: here.id, plain: plain.id, hash }, { timeout: 10000 })
+    const unloaded = () => page.evaluate(id => {
+      const store = window.__qua.__editor.store
+      return store.partial && !store.isLoaded(id) && !store.find(id)
+    }, cold.id)
+    assert(from !== to && await unloaded(), '需要尚未装入的异页附件')
+    await page.locator('#topbar-sync[data-tone="idle"]').click({ timeout: 8000 })
+    await page.getByText('立即同步', { exact: true }).click({ timeout: 5000 })
+    const warn = page.locator('.toast-warn').filter({ hasText: '有 1 个附件还没收到' })
+    await warn.getByRole('button', { name: '查看位置', exact: true }).click({ timeout: 20000 })
+    const drawer = page.getByRole('dialog', { name: '附件引用位置' })
+    const buttons = drawer.locator('section button')
+    await buttons.first().waitFor({ timeout: 8000 })
+    const labels = await buttons.allTextContents()
+    assert(labels.length === 2 && labels.some(s => s.includes('附件甲页') && s.includes('甲件.pdf')) &&
+      labels.some(s => s.includes('附件乙页') && s.includes('乙件.pdf')), '附件位置不符 ' + JSON.stringify(labels))
+    assert(await unloaded(), '列出引用位置时提前装入了异页子块')
+    assert((await drawer.locator('summary').innerText()).includes('2 处引用'), '没有说明同一附件有两处引用')
+    await drawer.locator('button.ghost').click()
+    await drawer.waitFor({ state: 'detached', timeout: 5000 })
+    const warning = page.locator('#topbar-sync[data-tone="warning"][aria-label="附件未同步完"]')
+    await warning.click({ timeout: 5000 })
+    const menu = page.getByText('查看未收到的附件（1）', { exact: true })
+    await menu.click({ timeout: 5000 })
+    await buttons.filter({ hasText: '甲件.pdf' }).click()
+    await page.locator('#editor .blk[data-block-id="' + cold.id + '"][data-land]').waitFor({ timeout: 8000 })
+    await drawer.waitFor({ state: 'detached', timeout: 5000 })
+    assert(await page.evaluate(() => window.__qua.snapshot().activeId) === from, '没有回到附件原块的父页')
+    await page.evaluate(ids => {
+      const ed = window.__qua.__editor
+      ed.write(tx => {
+        for (const id of ids) tx.patch(id, b => { b.content = b.content.filter(r => r.t !== 'asset') })
+      })
+    }, [cold.id, here.id])
+    await warning.click({ timeout: 5000 })
+    await page.getByText('立即同步', { exact: true }).click()
+    await page.locator('#topbar-sync[data-tone="ok"][aria-label="已同步"]').click({ timeout: 15000 })
+    await page.getByText('立即同步', { exact: true }).waitFor({ timeout: 5000 })
+    assert(await menu.count() === 0, '最后一处引用已移除，菜单仍报缺件')
+    assert(!errors.length, errors.join(' | '))
+    return '空文件夹同步报缺 1 件，列出两页的 2 处真实引用，纯文本未计入，点击后原块高亮'
+  } finally {
+    await run.app.close().catch(() => {})
+    if (resolve(userData) === join(CACHE, basename(userData))) rmSync(userData, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+await check('E19g 在另一行补入同一原图，原来的缺失提示应立即变回图片', async () => {
+  const { app, page, errors } = await launch('image-repair')
+  try {
+    await blankJournal(page)
+    const source = await page.evaluate(async () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 32
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#3b7880'
+      ctx.fillRect(0, 0, 32, 32)
+      const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0))
+      const hash = (await window.qua.assetPut(bytes.buffer, 'image/png', { w: 32, h: 32 })).meta.hash
+      return { hash, bytes: Array.from(bytes) }
+    })
+    await page.reload()
+    await page.waitForFunction(() => Boolean(window.__qua))
+    const { hash } = source
+    const gone = await page.evaluate(hash => window.qua.assetDelete([hash]), hash)
+    assert(gone.status === 'ok' && gone.deleted.includes(hash), '不能构造临时缺失样本 ' + JSON.stringify(gone))
+    const before = mkBlock('旧图'), into = mkBlock('补图')
+    before.content.push({ t: 'asset', id: 'missing', asset: hash, label: '旧图.png' })
+    await createPageTab(page, '原件补回', [before, into])
+    const atom = id => page.locator('#editor .blk[data-block-id="' + id + '"] .atom[data-asset-hash="' + hash + '"]')
+    await atom(before.id).locator('.asset-missing').waitFor({ timeout: 5000 })
+    await page.evaluate(({ id, bytes }) => {
+      window.__qua.focusBlock(id, 2)
+      const dt = new DataTransfer()
+      dt.items.add(new File([Uint8Array.from(bytes)], '补图.png', { type: 'image/png' }))
+      const event = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+      document.querySelector('#editor .blk[data-block-id="' + id + '"] .tx').dispatchEvent(event)
+      if (!event.defaultPrevented) throw new Error('图片未交给编辑器')
+    }, { id: into.id, bytes: source.bytes })
+    const decoded = async id => {
+      const img = atom(id).locator('img')
+      await img.waitFor({ timeout: 6000 })
+      return img.evaluate(async el => { await el.decode(); return el.naturalWidth })
+    }
+    assert(await decoded(into.id) === 32, '补入的图片没有解码')
+    assert(await decoded(before.id) === 32, '另一行的旧图仍是缺失状态')
+    await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+    await atom(into.id).waitFor({ state: 'detached', timeout: 5000 })
+    assert(await decoded(before.id) === 32, '撤销新行图片不应再次丢失原件')
+    assert(!errors.length, errors.join(' | '))
+  } finally {
+    await app.close()
   }
 })
 
