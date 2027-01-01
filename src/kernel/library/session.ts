@@ -35,6 +35,7 @@ import {
   LIBRARY_KIND,
   MANIFEST_FILE,
   META_KEYS,
+  isLibraryId,
   parseManifest,
   serializeManifest,
   type LibraryEntry,
@@ -226,6 +227,14 @@ function makeSession(id: string, dir: string, db: Db): RepoSession {
   }
 }
 
+export function libraryIdentityConflict(dir: string, manifestId: string, metaId?: string): OpenFailure | undefined {
+  const name = basename(dir)
+  const dirId = isLibraryId(name) ? name : undefined
+  if ((metaId !== undefined && metaId !== manifestId) || (dirId !== undefined && dirId !== manifestId)) {
+    return { reason: 'identity-conflict', dir, manifestId, dirId, metaId }
+  }
+}
+
 /**
  * 打开一个库目录。
  *
@@ -247,12 +256,8 @@ export function openSession(dir: string, opts: { expectId?: string } = {}): Open
   }
 
   const manifest: LibraryManifest = parsed.manifest
-  const dirName = basename(dir)
-  const dirId = /^[0-9a-f]{32}$/.test(dirName) ? dirName : undefined
-
-  if (opts.expectId && opts.expectId !== manifest.id) {
-    return { status: 'failed', failure: { reason: 'identity-conflict', dir, manifestId: manifest.id, dirId, metaId: opts.expectId } }
-  }
+  const conflict = libraryIdentityConflict(dir, manifest.id, opts.expectId || undefined)
+  if (conflict) return { status: 'failed', failure: conflict }
 
   const opened = openLibraryDb(join(dir, DB_FILE))
   if (opened.status === 'too-new') return { status: 'failed', failure: { reason: 'too-new', dir, version: opened.version } }
@@ -265,13 +270,10 @@ export function openSession(dir: string, opts: { expectId?: string } = {}): Open
 
   // 身份三方对照：manifest（权威）vs DB meta vs 目录名
   const metaId = readMeta(db, META_KEYS.libraryId)
-  if (metaId !== undefined && metaId !== manifest.id) {
+  const metaConflict = libraryIdentityConflict(dir, manifest.id, metaId)
+  if (metaConflict) {
     db.close()
-    return { status: 'failed', failure: { reason: 'identity-conflict', dir, manifestId: manifest.id, dirId, metaId } }
-  }
-  if (dirId !== undefined && dirId !== manifest.id) {
-    db.close()
-    return { status: 'failed', failure: { reason: 'identity-conflict', dir, manifestId: manifest.id, dirId, metaId } }
+    return { status: 'failed', failure: metaConflict }
   }
 
   // 首次打开（或旧库还没写过）：把身份补进 `meta`

@@ -254,11 +254,12 @@ export class KernelHost {
   async start(init: HostInit): Promise<{ hello: KernelHelloResult; restoreErrors: string[] }> {
     this.init = init
     const restoreErrors: string[] = []
+    const identity = { expectId: init.id }
     for (const file of init.restore ?? []) {
-      const r = restoreFromBackup(init.dir, file)
+      const r = restoreFromBackup(init.dir, file, identity)
       if (r.status !== 'ok') restoreErrors.push(JSON.stringify(r))
     }
-    const opened = openSession(init.dir, { expectId: init.id })
+    const opened = openSession(init.dir, identity)
     if (opened.status === 'failed') {
       const f: OpenFailure = opened.failure
       throw new HostError('no-library', `open failed: ${JSON.stringify(f)}`)

@@ -31,6 +31,10 @@ export interface Migration {
   up: (db: Db) => void
 }
 
+export function contentTableBeforeMigration(version: number): string {
+  return version === 1 ? 'workspace' : DB_TABLES.block
+}
+
 /**
  * 迁移表。
  *
@@ -46,7 +50,7 @@ export const MIGRATIONS: Migration[] = [
   {
     to: 2,
     up: (db) => {
-      db.exec(`drop table if exists workspace`)
+      db.exec(`drop table if exists ${contentTableBeforeMigration(1)}`)
       db.exec(CONTENT_DDL)
     },
   },

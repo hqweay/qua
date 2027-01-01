@@ -15,9 +15,12 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import fs, {
+  existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync,
+} from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { BACKUPS_DIR, DB_FILE, DB_SCHEMA_VERSION, META_KEYS } from '../src/core/identity/library.ts'
 import { openSession } from '../src/kernel/library/session.ts'
@@ -180,6 +183,287 @@ test('restoreFromBackup：快照文件不存在 ⇒ 失败，且主库**一个�
   assert.equal(r.status === 'failed' && r.reason, 'no-such-backup')
   assert.equal(markerOf(dir), 'keep', '主库内容不许变')
   assert.equal(statSync(join(dir, DB_FILE)).size, sizeBefore, '主库大小也不许变')
+})
+
+function restoreFixture() {
+  const { dir } = makeLibrary(tmpRoot(), 'a'.repeat(32), 'history')
+  const live = join(dir, DB_FILE)
+  const db = new DatabaseSync(live)
+  try {
+    const snap = snapshotLibrary(db, dir, 'manual')
+    db.exec("update settings set value = 'current' where key = 'marker'")
+    return { dir, live, snap }
+  } finally {
+    db.close()
+  }
+}
+
+for (const [name, damage] of [
+  ['旧版迁移失败', 'drop table BlockFTSMap; pragma user_version = 39'],
+  ['版本正确但缺表', 'drop table settings'],
+  ['表名齐全但缺列', 'alter table settings rename column value to obsolete'],
+  ['meta 缺少补身份所需的主键', 'drop table meta; create table meta(key text, value text not null)'],
+  ['快照来自另一个库', `update meta set value = '${'b'.repeat(32)}' where key = '${META_KEYS.libraryId}'`],
+  ['零字节文件', 0],
+  ['只剩首页的截断文件', 4096],
+] as const) {
+  test(`restoreFromBackup：${name}时拒绝替换，原库及快照字节不变，不留临时文件`, () => {
+    const { dir, live, snap } = restoreFixture()
+    if (typeof damage === 'string') {
+      const bad = new DatabaseSync(snap)
+      bad.exec(damage)
+      bad.close()
+    } else {
+      truncateSync(snap, damage)
+    }
+    const current = readFileSync(live)
+    const source = readFileSync(snap)
+    const files = readdirSync(dir, { recursive: true }).sort()
+    const result = restoreFromBackup(dir, snap)
+    assert.equal(result.status, 'failed')
+    assert.ok(readFileSync(live).equals(current), '失败时主库必须逐字节保持原样')
+    assert.ok(readFileSync(snap).equals(source), '迁移不能改写原快照')
+    assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), files)
+    assert.equal(markerOf(dir), 'current')
+  })
+}
+
+for (const version of [1, 7]) {
+  test(`restoreFromBackup：无关 SQLite 文件不能借 v${version} 迁移被重建成空库`, () => {
+    const { dir, live, snap } = restoreFixture()
+    truncateSync(snap, 0)
+    const fake = new DatabaseSync(snap)
+    fake.exec(`create table unrelated(x); pragma user_version = ${version}`)
+    fake.close()
+    const current = readFileSync(live)
+    assert.equal(restoreFromBackup(dir, snap).status, 'failed')
+    assert.ok(readFileSync(live).equals(current))
+  })
+}
+
+const historicalKeys = `
+  create table settings(key text primary key, value text not null);
+  create table meta(key text primary key, value text not null);
+`
+
+for (const version of [1, 2, 7]) {
+  test(`restoreFromBackup：v${version} 只有键值表时拒绝，有对应的空内容表时允许迁移`, () => {
+    const { dir, live, snap } = restoreFixture()
+    truncateSync(snap, 0)
+    const fake = new DatabaseSync(snap)
+    fake.exec(`${historicalKeys} create table unrelated(x); pragma user_version = ${version}`)
+    fake.close()
+    const current = readFileSync(live)
+    assert.equal(restoreFromBackup(dir, snap).status, 'failed')
+    assert.ok(readFileSync(live).equals(current))
+    const empty = new DatabaseSync(snap)
+    empty.exec(version === 1
+      ? 'create table workspace(id integer primary key, json text not null, saved_at integer not null)'
+      : 'create table Block(id text primary key, content text not null, left text)')
+    empty.close()
+    assert.equal(restoreFromBackup(dir, snap).status, 'ok')
+  })
+}
+
+test('restoreFromBackup：v1 真实库缺少身份行时仍能迁移，开库后补齐', () => {
+  const { dir, snap } = restoreFixture()
+  truncateSync(snap, 0)
+  const old = new DatabaseSync(snap)
+  old.exec(`
+    create table workspace(id integer primary key check (id = 1), json text not null, saved_at integer not null);
+    insert into workspace values (1, '{"blocks":[]}', 1);
+    ${historicalKeys}
+    insert into settings values ('marker', 'v1');
+    pragma user_version = 1;
+  `)
+  old.close()
+  assert.equal(restoreFromBackup(dir, snap).status, 'ok')
+  const opened = openSession(dir)
+  assert.equal(opened.status, 'ok')
+  assert.equal(readMeta(opened.session.db, META_KEYS.libraryId), 'a'.repeat(32))
+  opened.session.close()
+  assert.equal(markerOf(dir), 'v1')
+})
+
+for (const [why, damage] of [
+  ['已有内容却没有版本', 'pragma user_version = 0'],
+  ['现库和清单身份冲突', `update meta set value = '${'b'.repeat(32)}' where key = '${META_KEYS.libraryId}'`],
+  ['旧版回退快照无法迁移', 'drop table BlockFTSMap; pragma user_version = 39'],
+  ['当前版回退快照缺少主键', 'drop table meta; create table meta(key text, value text)'],
+] as const) {
+  test(`restoreFromBackup：${why}时不替换唯一的原库`, () => {
+    const { dir, live, snap } = restoreFixture()
+    const db = new DatabaseSync(live)
+    db.exec(damage)
+    db.close()
+    const current = readFileSync(live)
+    const files = readdirSync(dir, { recursive: true }).sort()
+    assert.equal(restoreFromBackup(dir, snap).status, 'failed')
+    assert.ok(readFileSync(live).equals(current))
+    assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), files)
+  })
+}
+
+test('restoreFromBackup：库目录被换成其他库的 id 时，在覆盖前拒绝', () => {
+  const { dir, snap } = restoreFixture()
+  const other = join(dirname(dir), 'b'.repeat(32))
+  fs.renameSync(dir, other)
+  const result = restoreFromBackup(other, join(other, BACKUPS_DIR, basename(snap)))
+  assert.equal(result.status, 'failed')
+  assert.equal(markerOf(other), 'current')
+  const named = join(dirname(dir), 'notes')
+  fs.renameSync(other, named)
+  assert.equal(restoreFromBackup(named, join(named, BACKUPS_DIR, basename(snap))).status, 'ok')
+  assert.equal(markerOf(named), 'history', '普通外部目录名不参与身份对照')
+})
+
+test('KernelHost：注册表身份不匹配，启动恢复不得先覆盖主库再拒绝开库', async () => {
+  const { KernelHost } = await import('../src/kernel/host.ts')
+  const { dir, snap } = restoreFixture()
+  const host = new KernelHost()
+  await assert.rejects(host.start({ dir, id: 'b'.repeat(32), restore: [snap] }), /identity-conflict/)
+  assert.equal(markerOf(dir), 'current')
+})
+
+test('restoreFromBackup：旧版只在副本迁移，恢复后能打开，且回退快照可以再次恢复', () => {
+  const { dir, live, snap } = restoreFixture()
+  const current = new DatabaseSync(live)
+  current.exec('drop table BlockCand; pragma user_version = 39')
+  current.close()
+  const old = new DatabaseSync(snap)
+  old.exec(`
+    drop table BlockCand;
+    pragma user_version = 39;
+    delete from meta where key = '${META_KEYS.libraryId}';
+    alter table settings rename to old_settings;
+    create table settings(value text not null, legacy text, key text primary key);
+    insert into settings(key, value) select key, value from old_settings;
+    drop table old_settings;
+  `)
+  old.close()
+  const source = readFileSync(snap)
+  const files = readdirSync(dir).sort()
+  const result = restoreFromBackup(dir, snap)
+  assert.equal(result.status, 'ok')
+  assert.ok(readFileSync(snap).equals(source))
+  assert.deepEqual(readdirSync(dir).sort(), files)
+  assert.deepEqual(listBackups(dir).map((b) => b.label).sort(), ['before-restore', 'manual'])
+  const reopened = openSession(dir)
+  assert.equal(reopened.status, 'ok')
+  assert.equal(reopened.session.db.prepare('pragma user_version').get()?.user_version, DB_SCHEMA_VERSION)
+  assert.equal(readMeta(reopened.session.db, META_KEYS.libraryId), 'a'.repeat(32))
+  reopened.session.close()
+  assert.equal(markerOf(dir), 'history')
+  const rollback = new DatabaseSync(result.beforeRestore, { readOnly: true })
+  assert.equal(rollback.prepare('pragma user_version').get()?.user_version, 39)
+  rollback.close()
+  assert.equal(restoreFromBackup(dir, result.beforeRestore).status, 'ok')
+  assert.equal(markerOf(dir), 'current')
+})
+
+test('restoreFromBackup：同毫秒回退快照撞名时不覆盖，不在原库上执行升级', (t) => {
+  const { dir, live, snap } = restoreFixture()
+  const db = new DatabaseSync(live)
+  db.exec('drop table BlockCand; pragma user_version = 39')
+  t.mock.method(Date, 'now', () => 12345)
+  const prior = snapshotLibrary(db, dir, 'before-restore')
+  db.close()
+  const current = readFileSync(live)
+  const priorBytes = readFileSync(prior)
+  const files = readdirSync(dir, { recursive: true }).sort()
+  assert.equal(restoreFromBackup(dir, snap).status, 'failed')
+  assert.ok(readFileSync(live).equals(current))
+  assert.ok(readFileSync(prior).equals(priorBytes))
+  assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), files)
+})
+
+test('restoreFromBackup：最终重命名失败时保留原库和回退快照，移除临时副本', (t) => {
+  const { dir, live, snap } = restoreFixture()
+  const current = readFileSync(live)
+  const files = readdirSync(dir).sort()
+  const rename = t.mock.method(fs, 'renameSync', () => { throw new Error('rename denied') })
+  syncBuiltinESMExports()
+  try {
+    const result = restoreFromBackup(dir, snap)
+    assert.equal(rename.mock.callCount(), 1)
+    assert.equal(result.status, 'failed')
+  } finally {
+    rename.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.ok(readFileSync(live).equals(current))
+  assert.deepEqual(readdirSync(dir).sort(), files)
+  assert.deepEqual(listBackups(dir).map((b) => b.label).sort(), ['before-restore', 'manual'])
+  assert.equal(markerOf(dir), 'current')
+})
+
+test('restoreFromBackup：遗留 WAL 中的提交也能从 before-restore 找回', () => {
+  const { dir, live, snap } = restoreFixture()
+  const db = new DatabaseSync(live)
+  db.exec("pragma wal_autocheckpoint = 0; update settings set value = 'in-wal' where key = 'marker'")
+  const main = readFileSync(live)
+  const wal = readFileSync(`${live}-wal`)
+  db.close()
+  // 还原一次进程退出时未做 checkpoint 的文件组合。
+  writeFileSync(live, main)
+  writeFileSync(`${live}-wal`, wal)
+  const result = restoreFromBackup(dir, snap)
+  assert.equal(result.status, 'ok')
+  assert.equal(markerOf(dir), 'history')
+  assert.equal(restoreFromBackup(dir, result.beforeRestore).status, 'ok')
+  assert.equal(markerOf(dir), 'in-wal')
+})
+
+test('restoreFromBackup：读取快照时包含已提交到 WAL 的内容', () => {
+  const { dir, snap } = restoreFixture()
+  const db = new DatabaseSync(snap)
+  try {
+    db.exec("pragma journal_mode = wal; pragma wal_autocheckpoint = 0; update settings set value = 'latest' where key = 'marker'")
+    assert.ok(statSync(`${snap}-wal`).size > 0)
+    assert.equal(restoreFromBackup(dir, snap).status, 'ok')
+    assert.equal(markerOf(dir), 'latest')
+  } finally {
+    db.close()
+  }
+})
+
+test('restoreFromBackup：仍有连接持有主库 WAL 时不替换，原连接可以继续保存', () => {
+  const { dir, live, snap } = restoreFixture()
+  const db = new DatabaseSync(live)
+  try {
+    db.exec("update settings set value = 'active' where key = 'marker'")
+    assert.equal(restoreFromBackup(dir, snap).status, 'failed')
+    assert.ok(existsSync(`${live}-wal`))
+    assert.equal(markerOf(dir), 'active')
+    db.exec("update settings set value = 'next' where key = 'marker'")
+  } finally {
+    db.close()
+  }
+  assert.equal(markerOf(dir), 'next')
+})
+
+test('restoreFromBackup：主库只有零字节占位文件时能恢复，不发布无效回退快照', () => {
+  const { dir, live, snap } = restoreFixture()
+  truncateSync(live, 0)
+  assert.deepEqual(restoreFromBackup(dir, snap), { status: 'ok', restored: snap, beforeRestore: '' })
+  assert.equal(markerOf(dir), 'history')
+  assert.equal(listBackups(dir).length, 1)
+})
+
+test('restoreFromBackup：主库尚不存在时保留孤立 WAL，无伴生文件才能直接恢复', () => {
+  const { dir, live, snap } = restoreFixture()
+  rmSync(live)
+  const wal = `${live}-wal`
+  writeFileSync(wal, 'pending')
+  assert.equal(restoreFromBackup(dir, snap).status, 'failed')
+  assert.equal(existsSync(live), false)
+  assert.equal(readFileSync(wal, 'utf8'), 'pending')
+  rmSync(wal)
+  const empty = new DatabaseSync(snap)
+  empty.exec('delete from settings')
+  empty.close()
+  assert.deepEqual(restoreFromBackup(dir, snap), { status: 'ok', restored: snap, beforeRestore: '' })
+  assert.equal(markerOf(dir), undefined, '没有内容的合法空库可以恢复')
 })
 
 /* ------------------------------------------------------------ 快照列表 */

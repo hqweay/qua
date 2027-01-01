@@ -1,40 +1,22 @@
 /**
- * 快照的**恢复**：把 `backups/*.db` 放回库。
- *
- * ## 为什么这个文件曾经是空的（而备份不是）
- *
- * `snapshotLibrary` 早就在了（`sqlite.ts`，`VACUUM INTO`），迁移前与显式清库前
- * 各调一次。但全仓没有一条路径把快照**放回去**——`grep -rni restore` 命中的
- * 全是窗口 `restore()`／焦点归还／DOM 文本。于是「备份」只是目录里几个 `.db` 文件：
- * 出事时用户打不开它们，也**没有任何入口**让应用去打开它们。
- *
- * ## 为什么恢复只在**启动时**做
- *
- * 一个打开的库 ＝ 一条活连接 ＋ 一份内存模型 ＋ 若干窗口订阅它。在活着的会话上
- * 把 `qua.db` 换掉，等于**换引擎的同时换轮胎**：
- *   · 连接还握着旧文件的 inode（换掉路径不换句柄），写进去的是已经被替换的那份；
- *   · 内存模型还是旧内容，下一次 `save` 会把旧内容**写回**新文件；
- *   · WAL 里可能还有未 checkpoint 的页，混进新库。
- * 三者都不报错。⇒ 恢复的入口是「带 `--restore-backup=` 启动」，
- * 那时还没有连接、没有模型、没有窗口。
- *
- * ## 恢复本身也要有回退面
- *
- * 恢复是**破坏性**动作（当前内容会被覆盖）。所以它做的第一件事是把当前态拍成
- * `before-restore` 快照——否则「恢复错了」这件事没有第二次机会。
- *
- * ## 不许被快照改掉的东西
- *
- * 快照是**同一个库的历史**，不是另一个库的拷贝。所以恢复后 `library.json` 与
- * `meta.library_id` 必须仍是这个库的：
- *   · `library.json` 根本不参与替换（它住在库目录，不在 `qua.db` 里）；
- *   · `meta.library_id` 在替换后显式重写一次——一份从「同库但身份行丢了」的
- *     旧快照里恢复出来的库，不该因此变成「身份不一致、拒绝打开」。
+ * 恢复只在启动、打开会话之前执行。活连接与内存模型会继续写旧文件，
+ * 旧 WAL 也不能让新库接管。库身份由 library.json 决定，缺失的 meta 由 openSession 补全。
  */
-import { copyFileSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { BACKUPS_DIR, DB_FILE, DB_SCHEMA_VERSION, judgeDbVersion } from '../../core/identity/library.ts'
+import {
+  BACKUPS_DIR,
+  DB_FILE,
+  DB_TABLES,
+  MANIFEST_FILE,
+  META_KEYS,
+  judgeDbVersion,
+  parseManifest,
+} from '../../core/identity/library.ts'
+import { readMeta } from './meta.ts'
+import { contentTableBeforeMigration } from './migrations.ts'
+import { libraryIdentityConflict } from './session.ts'
 import { openLibraryDb, readUserVersion, snapshotLibrary } from './sqlite.ts'
 
 export interface BackupEntry {
@@ -84,92 +66,138 @@ export function listBackups(libraryDir: string): BackupEntry[] {
   return out.sort((a, b) => b.at - a.at)
 }
 
-/**
- * 把一份快照放回库。
- *
- * **调用前提：这个库没有活着的会话**（见文件头「为什么恢复只在启动时做」）。
- * 调用方（`electron/main.ts` 的启动路径）在 `bootLibraries()` 之前调它。
- *
- * 步骤与顺序都是判据的一部分：
- *   1. 快照在不在；
- *   2. 快照的版本能不能读（偏大拒绝——用旧版打开新库会让它按旧口径解释）；
- *   3. **先拍当前态**（恢复也要回退面）；
- *   4. 关掉任何可能存在的伴生文件，再整份替换 `qua.db`；
- *   5. 重写 `meta.library_id`（同库历史不许改身份）；
- *   6. 跑一次 `openLibraryDb` 的迁移判定——快照可能比这版应用旧。
- */
-export function restoreFromBackup(libraryDir: string, backupFile: string): RestoreResult {
+function checkpoint(db: DatabaseSync): void {
+  if (db.prepare('pragma wal_checkpoint(truncate)').get()?.busy !== 0) throw new Error('database is busy')
+}
+
+function requireStandalone(file: string): void {
+  // 即使 checkpoint 成功，另一个连接也可能仍持有 WAL。不能替它删伴生文件。
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    if (existsSync(file + suffix)) throw new Error(`database still has ${suffix}: ${file}`)
+  }
+}
+
+type RestoreTarget = { dir: string; id: string }
+
+function checkBackup(db: DatabaseSync, target: RestoreTarget, tables = Object.values(DB_TABLES)): void {
+  if (db.prepare('pragma quick_check(1)').get()?.quick_check !== 'ok') throw new Error('backup integrity check failed')
+  // quick_check 不验证应用依赖的主键。按建库 DDL 检查，允许迁移保留额外列或不同列序。
+  const fresh = openLibraryDb(':memory:')
+  if (!('db' in fresh)) throw new Error(`cannot read current schema: ${fresh.status}`)
+  try {
+    const columns = "select c.name, c.pk from sqlite_schema t, pragma_table_info(t.name) c where t.type = 'table' and t.name = ?"
+    const expected = fresh.db.prepare(columns)
+    const actual = db.prepare(columns)
+    for (const table of tables) {
+      const found = new Map(actual.all(table).map((row) => [row.name, row.pk]))
+      for (const { name, pk } of expected.all(table)) {
+        if (found.get(name) !== pk) throw new Error(`backup schema mismatch: ${table}.${name}`)
+        found.delete(name)
+      }
+      if ([...found.values()].some(Boolean)) throw new Error(`backup primary key mismatch: ${table}`)
+    }
+  } finally {
+    fresh.db.close()
+  }
+  if (libraryIdentityConflict(target.dir, target.id, readMeta(db, META_KEYS.libraryId))) {
+    throw new Error('backup library identity mismatch')
+  }
+}
+
+function prepareBackup(
+  target: RestoreTarget,
+  backupFile: string,
+  temp: string,
+): string | Extract<RestoreResult, { status: 'failed' }> {
+  const source = new DatabaseSync(backupFile, { readOnly: true })
+  let candidate: string
+  try {
+    const version = readUserVersion(source)
+    const verdict = judgeDbVersion(version)
+    if (verdict.status === 'too-new') return { status: 'failed', reason: 'too-new', version }
+    // 新库可以从零建表；恢复时把空文件当成新库会清掉用户的内容。
+    if (verdict.status === 'fresh' || verdict.status === 'corrupt') return { status: 'failed', reason: 'corrupt', version }
+    // 早期迁移会重建内容表。旧表列随版本变化，不能按当前列校验，也不能要求已有内容。
+    if (verdict.status === 'migrate') {
+      const table = contentTableBeforeMigration(version)
+      if (!source.prepare("select 1 from sqlite_schema where type = 'table' and name = ?").get(table)) {
+        throw new Error(`backup missing content table: ${table}`)
+      }
+      checkBackup(source, target, [DB_TABLES.settings, DB_TABLES.meta])
+    }
+    candidate = snapshotLibrary(source, temp, 'restore')
+  } finally {
+    source.close()
+  }
+
+  const opened = openLibraryDb(candidate)
+  if (opened.status === 'migrate-failed') throw opened.error
+  if (opened.status === 'too-new' || opened.status === 'corrupt') {
+    return { status: 'failed', reason: opened.status, version: opened.version }
+  }
+  const db = opened.db
+  try {
+    if (opened.status === 'created') throw new Error('empty backup')
+    checkBackup(db, target)
+    checkpoint(db)
+  } finally {
+    db.close()
+  }
+  requireStandalone(candidate)
+  return candidate
+}
+
+function snapshotCurrent(target: RestoreTarget, live: string, temp: string): string {
+  const current = statSync(live, { throwIfNoEntry: false })
+  if (!current || (current.isFile() && current.size === 0)) return ''
+  // openLibraryDb 会升级旧库。回退快照应保留恢复开始时的版本与内容。
+  const db = new DatabaseSync(live)
+  try {
+    const verdict = judgeDbVersion(readUserVersion(db))
+    if (verdict.status === 'ok') {
+      checkBackup(db, target)
+    } else if (verdict.status === 'migrate') {
+      const trial = prepareBackup(target, live, join(temp, 'rollback'))
+      if (typeof trial !== 'string') throw new Error(`cannot restore current database: ${trial.reason}`)
+    } else {
+      throw new Error(`live db unreadable: ${verdict.status}`)
+    }
+    const beforeRestore = snapshotLibrary(db, target.dir, 'before-restore')
+    checkpoint(db)
+    return beforeRestore
+  } finally {
+    db.close()
+  }
+}
+
+export function restoreFromBackup(libraryDir: string, backupFile: string, opts: { expectId?: string } = {}): RestoreResult {
   if (!existsSync(backupFile)) return { status: 'failed', reason: 'no-such-backup', file: backupFile }
 
-  // ② 版本判据：先只读问一句，别等替换完才发现读不了
-  const version = (() => {
-    let db: DatabaseSync | undefined
-    try {
-      db = new DatabaseSync(backupFile, { readOnly: true })
-      return readUserVersion(db)
-    } catch {
-      return null
-    } finally {
-      try {
-        db?.close()
-      } catch {
-        /* 关不掉不影响判定 */
-      }
-    }
-  })()
-  if (version === null) return { status: 'failed', reason: 'io', detail: 'cannot read backup' }
-  const verdict = judgeDbVersion(version, DB_SCHEMA_VERSION)
-  if (verdict.status === 'too-new') return { status: 'failed', reason: 'too-new', version }
-  if (verdict.status === 'corrupt') return { status: 'failed', reason: 'corrupt', version }
-
-  const live = join(libraryDir, DB_FILE)
-
-  // ③ 先拍当前态。当前库不存在（第一次恢复）时跳过——没有可拍的东西。
-  let beforeRestore = ''
-  if (existsSync(live)) {
-    let db: DatabaseSync | undefined
-    try {
-      const opened = openLibraryDb(live)
-      if (opened.status !== 'ok' && opened.status !== 'created' && opened.status !== 'migrated') {
-        return { status: 'failed', reason: 'io', detail: `live db unreadable: ${opened.status}` }
-      }
-      db = opened.db
-      beforeRestore = snapshotLibrary(db, libraryDir, 'before-restore')
-    } catch (e) {
-      // **拍不出回退面就不动手**：恢复是破坏性的，没有回退面的恢复是赌博。
-      return { status: 'failed', reason: 'io', detail: `snapshot before restore failed: ${String(e)}` }
-    } finally {
-      try {
-        db?.close()
-      } catch {
-        /* 同上 */
-      }
-    }
-  }
-
-  // ④ 整份替换。WAL/SHM 必须一起清：它们是**旧文件**的伴生页，混进新库就是坏库。
+  let temp: string | undefined
   try {
-    for (const suffix of ['-wal', '-shm']) {
-      const side = `${live}${suffix}`
-      if (existsSync(side)) rmSync(side, { force: true })
+    const manifest = parseManifest(readFileSync(join(libraryDir, MANIFEST_FILE), 'utf8'))
+    if (manifest.status !== 'ok' || libraryIdentityConflict(libraryDir, manifest.manifest.id, opts.expectId || undefined)) {
+      throw new Error('library identity mismatch')
     }
-    copyFileSync(backupFile, live)
+    const target = { dir: libraryDir, id: manifest.manifest.id }
+    // 临时目录与主库同卷，迁移产生的快照也在其中。只有 rename 会替换主库。
+    temp = mkdtempSync(join(libraryDir, '.restore-'))
+    const candidate = prepareBackup(target, backupFile, temp)
+    if (typeof candidate !== 'string') return candidate
+    const live = join(libraryDir, DB_FILE)
+    const beforeRestore = snapshotCurrent(target, live, temp)
+    requireStandalone(live)
+    renameSync(candidate, live)
+    return { status: 'ok', restored: backupFile, beforeRestore }
   } catch (e) {
     return { status: 'failed', reason: 'io', detail: String(e) }
+  } finally {
+    if (temp) {
+      try {
+        rmSync(temp, { recursive: true, force: true })
+      } catch (e) {
+        console.warn('[library] restore cleanup failed', e)
+      }
+    }
   }
-
-  // ⑤ 身份归这个库（快照是同一个库的历史）。⑥ 顺手跑迁移判定。
-  try {
-    const opened = openLibraryDb(live)
-    if (opened.status === 'too-new') return { status: 'failed', reason: 'too-new', version: opened.version }
-    if (opened.status === 'corrupt') return { status: 'failed', reason: 'corrupt', version: opened.version }
-    if (opened.status === 'migrate-failed') return { status: 'failed', reason: 'io', detail: String(opened.error) }
-    // 快照里若没有身份行（更早的形状），不在这里编一个 id 出来：`openSession` 会拿
-    // `library.json` 的 id（权威）补进去。这里只负责「能打开」。
-    opened.db.close()
-  } catch (e) {
-    return { status: 'failed', reason: 'io', detail: String(e) }
-  }
-
-  return { status: 'ok', restored: backupFile, beforeRestore }
 }
