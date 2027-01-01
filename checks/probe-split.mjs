@@ -271,16 +271,33 @@ later('自己让半屏、命令选页、删除', async (h) => {
     // 删掉露在副面板里的页 ⇒ 这一屏收掉
     const side = p.find((x) => x.pane === 'side')
     const name = side.title.includes('A 页') ? 'A 页' : 'B 页'
-    await h.invoke('core.block/delete', { blockId: ids[name] })
-    await h.settle()
+    const id = ids[name]
+    const until = async (step, ready) => {
+      try { await h.page.waitForFunction(ready, { id, name }) }
+      catch (cause) {
+        const recent = await h.page.evaluate(() => window.__qua.commandLog().slice(-4))
+        throw new Error(`${step}（${name}，${id}），页签 ${await h.tabs()}，最近命令 ${recent}`, { cause })
+      }
+    }
+    await h.invoke('core.block/delete', { blockId: id })
+    await until('删除确认未就绪', () => document.activeElement?.classList.contains('confirm-ok'))
     await h.page.keyboard.press('Enter')
-    await h.settle(500)
+    await until('确认后副屏页未删除', ({ id, name }) => {
+      const b = window.__qua.__editor.store.find(id)
+      return (!b || b.props?._deletedAt) && document.querySelectorAll('.split-pane').length === 1 &&
+        ![...document.querySelectorAll('.center-tab-title')].some(el => el.textContent === name)
+    })
     p = await h.panes()
     check(p.length === 1 && !(await h.tabs()).includes(name), `删掉副面板里的页应连页签一起收掉：${JSON.stringify(p)} ${await h.tabs()}`)
     await h.page.keyboard.press(key('mod+z'))
-    await h.settle()
+    await until('撤销未恢复原页与页名', ({ id, name }) => {
+      const b = window.__qua.__editor.store.find(id)
+      return b?.props?._aliases?.[0] === name && !b.props._deletedAt
+    })
     await h.page.keyboard.press(key('mod+Shift+T'))
-    await h.settle(500)
+    await until('最近关闭未打开原页', ({ id, name }) =>
+      window.__qua.__editor.doc.roots[0]?.id === id &&
+      document.querySelector('.center-tab[data-active="1"] .center-tab-title')?.textContent === name)
     check((await h.tabs()).includes(name), `撤销删除后可从最近关闭找回，名字不变：${await h.tabs()}`)
   })
 
