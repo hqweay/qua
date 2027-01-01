@@ -741,6 +741,8 @@ export interface ViewEvents {
    * 「粘贴为…」用它把「刚才复制的是哪一块」找回来（自定义剪贴板 MIME 在 Chromium 不可靠）。
    */
   onCopy?: (ids: readonly string[], text: string) => void
+  clipboardLibraryId?: () => string | null
+  observeClipboard?: EditorBridge['observeClipboard']
   /**
    * 剪贴板本身是一枚链接、落成显示文字仍为地址本身的 link 原子（run id）。
    * 装配层据此异步自动取网页标题；正文里的 URL、HTML/Markdown 自带链接文字不触发。
@@ -6064,11 +6066,13 @@ export class BlockEditor {
        *    不退回「把图片当文本贴」——那是另一种静默失败。
        */
       onCopy: (ids, text) => this.events.onCopy?.(ids, text),
+      clipboardLibraryId: () => this.events.clipboardLibraryId?.() ?? null,
+      observeClipboard: (...args) => this.events.observeClipboard?.(...args),
       pasteTag: (payload, ids) => this.events.pasteTag?.(payload, ids),
       tagLabel: (id) => this.events.tagLabel?.(id) ?? id,
       copySelectionText: () => this.copySelectionText(),
       deleteSelectionForCut: () => this.deleteSelectionForCut(),
-      pasteInlineRuns: (target, lines) => this.clip.pasteInlineRuns(target, lines),
+      pasteInlineRuns: (...args) => this.clip.pasteInlineRuns(...args),
       annoHitAt: (x, y) => this.annoHitAt(x, y),
       onAnnoMenu: (hit, rect) => this.events.annoMenu?.(hit, rect),
       onPasteImage: async (files, point, opts) => {

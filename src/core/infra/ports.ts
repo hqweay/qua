@@ -1,6 +1,6 @@
 import type { AutomationStep } from '../automation/automation.ts'
 import type { TagPin } from '../storage/prefs.ts'
-import type { ClipboardTagPayload } from './clipboard-payload.ts'
+import type { ClipboardPayload, ClipboardRefs, ClipboardTagPayload, ClipboardText } from './clipboard-payload.ts'
 /**
  * 端口声明（**只有类型，零运行时代码**）。
  *
@@ -461,14 +461,13 @@ export interface App {
   showEmbedPicker(at: string): void
   /** 选一种看法来插（`core.view/insert` 不带 `kind` 时）：只列 children 源兼容的非缺省看法 */
   showViewPicker(at: string): void
-  /** 字面文本供纯文本、Markdown 与文本动作使用；读失败抛错，引用意图只由 readFlavors 返回。 */
+  /** 只供不把文字解析成库内对象的动作使用。 */
   readText(): Promise<string>
   /**
-   * 写剪贴板的多味载体：`text` 给外部应用，`html` 尾部的注释载荷给本应用
-   * （引用/剪切意图）。写入成功才按 `clip` 替换会话记录。
+   * 正文给外部应用；剪贴板装配统一附上库身份并在写入成功后替换会话记录。
    */
   copyFlavors(
-    f: { text: string; html?: string; clip?: { ids: readonly string[]; move?: boolean; anchor?: string } },
+    f: { text: string; payload: ClipboardPayload },
     label?: string,
   ): Promise<void>
   /**
@@ -489,7 +488,7 @@ export interface App {
    * 读剪贴板的引用味、正文味与 HTML 原文（块选区态的粘贴用：那边没有光标，走命令路径）。
    * 解析链与 paste 事件同序：文件 → HTML 注释载荷 → 结构化 HTML →（没有就）纯文本。
    */
-  readFlavors(): Promise<{ refs: { ids: string[]; move?: boolean; anchor?: string } | null; text: string; html: string; fromMd: boolean; uriList: string; files: File[] }>
+  readFlavors(mode?: 'text'): Promise<ClipboardText & { refs: ClipboardRefs | null; html: string; uriList: string; files: File[] }>
   /**
    * 把一份标签引用挂到目标块：一批＝一步撤销；目标已有值不覆盖。
    * `payload` 由 paste 事件／拖拽落点现给；没给就从剪贴板读（批量菜单那条路）。

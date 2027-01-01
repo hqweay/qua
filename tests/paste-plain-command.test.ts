@@ -2,11 +2,15 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { STRUCT_HANDLERS } from '../src/app/handlers/block.ts'
 import type { App } from '../src/core/infra/ports.ts'
+import type { PasteTarget } from '../src/view/editor/clipboard-ops.ts'
 
 test('以纯文本粘贴把原文交给当前光标块与区间落点', async () => {
   const pasted: unknown[][] = []
   const app = {
-    readText: async () => '# 原文\n- **保留标记**',
+    readFlavors: async (mode: string) => {
+      assert.equal(mode, 'text')
+      return { text: '# 原文\n- **保留标记**' }
+    },
     ed: {
       bsel: { hasBlockSelection: () => false },
       clip: {
@@ -44,7 +48,7 @@ test('延迟读文期间切换编辑器时不把原命令写进新编辑器', as
       pasteAt: (...args: unknown[]) => bWrites.push(args),
     },
   }
-  const app = { readText: () => readText, ed: a, toast: () => undefined } as unknown as App
+  const app = { readFlavors: async () => ({ text: await readText }), ed: a, toast: () => undefined } as unknown as App
   assert.equal(STRUCT_HANDLERS['core.editor/paste-plain']!({}, app), true)
   app.ed = b as unknown as App['ed']
   resolve('late text')
@@ -59,7 +63,7 @@ test('延迟读文期间同编辑器移动选区时仍传入启动时的目标�
   const readText = new Promise<string>((done) => { resolve = done })
   const initialTarget = { blockId: 'a-row', offset: 2, cut: { from: 2, to: 4 } }
   const movedTarget = { blockId: 'b-row', offset: 8, cut: null }
-  let currentTarget = initialTarget
+  let currentTarget: Pick<PasteTarget, 'blockId' | 'offset' | 'cut'> = initialTarget
   const pasted: unknown[][] = []
   let targetReads = 0
   const ed = {
@@ -69,7 +73,7 @@ test('延迟读文期间同编辑器移动选区时仍传入启动时的目标�
       pasteAt: (...args: unknown[]) => pasted.push(args),
     },
   }
-  const app = { readText: () => readText, ed, toast: () => undefined } as unknown as App
+  const app = { readFlavors: async () => ({ text: await readText }), ed, toast: () => undefined } as unknown as App
   assert.equal(STRUCT_HANDLERS['core.editor/paste-plain']!({}, app), true)
   currentTarget = movedTarget
   resolve('late text')
@@ -93,7 +97,7 @@ test('延迟读文期间块选区改变时拒绝粘贴', async () => {
     },
     clip: { pasteIntoSelection: () => { pasteCalls++; return 'ok' } },
   }
-  const app = { readText: () => readText, ed, toast: () => undefined } as unknown as App
+  const app = { readFlavors: async () => ({ text: await readText }), ed, toast: () => undefined } as unknown as App
   assert.equal(STRUCT_HANDLERS['core.editor/paste-plain']!({}, app), true)
   selected = ['row-b']
   resolve('late text')
@@ -114,7 +118,7 @@ test('延迟读文期间同一编辑器换页后即使选区未变也拒绝粘�
       pasteAt: () => { pasteCalls++ },
     },
   }
-  const app = { readText: () => readText, ed, toast: () => undefined } as unknown as App
+  const app = { readFlavors: async () => ({ text: await readText }), ed, toast: () => undefined } as unknown as App
   assert.equal(STRUCT_HANDLERS['core.editor/paste-plain']!({}, app), true)
   ed.viewEpoch++
   resolve('late text')

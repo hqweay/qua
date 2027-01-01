@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock, plainText, type Block, type Sel } from '../src/core/index.ts'
 import { buildCopyHtml } from '../src/view/editor/clipboard-flavor.ts'
+import { logicalLibraryId } from '../src/core/identity/library.ts'
 import type { BlockEditor } from '../src/view/editor/editor.ts'
 import { bindEditorEvents, type EditorBridge } from '../src/view/editor/editor-events.ts'
 import type { PasteLinkCandidate } from '../src/view/editor/clipboard-link.ts'
@@ -54,6 +55,14 @@ function fakePasteBinding(overrides: Partial<EditorBridge> = {}) {
     ...overrides,
   } as unknown as EditorBridge
   const unbind = bindEditorEvents(bridge)
+  const dispatchCopy = () => {
+    const event = new Event('copy', { cancelable: true })
+    const data = new Map<string, string>()
+    Object.defineProperty(event, 'clipboardData', { value: { setData: (key: string, value: string) => data.set(key, value) } })
+    container.dispatchEvent(event)
+    assert.equal(event.defaultPrevented, true)
+    return { text: data.get('text/plain')!, html: data.get('text/html')! }
+  }
   const dispatchPaste = (text = 'https://example.com/', html = ''): void => {
     const event = new Event('paste', { cancelable: true })
     Object.defineProperties(event, {
@@ -73,6 +82,7 @@ function fakePasteBinding(overrides: Partial<EditorBridge> = {}) {
     }
   }
   return {
+    dispatchCopy,
     dispatchPaste,
     pasted,
     resolve: (link: PasteLinkCandidate) => resolve(link),
@@ -81,6 +91,37 @@ function fakePasteBinding(overrides: Partial<EditorBridge> = {}) {
     restore,
   }
 }
+
+test('原生复制的行内引用仅在原逻辑库保留，异库划选、整块和延迟剪切都按字面落地', () => {
+  const source = logicalLibraryId()
+  let current: string | null = source
+  const id = mkBlock().id, text = '正文 ((' + id + '))'
+  const lines = [[{ t: 'ref' as const, id: mkBlock().id, to: id }]]
+  const pasted: unknown[] = []
+  const observations: unknown[] = []
+  const h = fakePasteBinding({
+    clipboardLibraryId: () => current,
+    observeClipboard: (_text, _html, payload) => observations.push(payload),
+    copySelectionText: () => ({ ids: [id], text, lines }),
+    pasteInlineRuns: (_target, data) => { pasted.push(data); return 'pasted' },
+    pasteRefsAt: (_target, refs) => { pasted.push(refs); return 'moved' },
+  })
+  try {
+    const copied = h.dispatchCopy()
+    assert.equal(copied.text, text)
+    h.dispatchPaste(text, copied.html)
+    assert.deepEqual(pasted.pop(), lines)
+    for (current of [logicalLibraryId(), null]) {
+      for (const html of [copied.html, buildCopyHtml(text, { ids: [id] }, source), buildCopyHtml(text, { ids: [id], move: true }, source)]) {
+        h.dispatchPaste(text, html)
+        assert.equal(observations.pop(), 'literal')
+        assert.deepEqual(pasted.pop(), [mkBlock(text).content])
+      }
+    }
+  } finally {
+    h.restore()
+  }
+})
 
 test('跨块文字选区同时把原文和提纲交给同一次替换，不在选区后另插树', () => {
   const text = '项目调研\n  访谈用户\n  整理纪要\n    归纳结论\n执行落地'
@@ -103,6 +144,7 @@ test('跨块文字选区同时把原文和提纲交给同一次替换，不在�
 })
 
 test('cut with all sources gone replaces the selected text once before reporting the fallback', () => {
+  const library = logicalLibraryId()
   const row = mkBlock('aXXb')
   const roots = [row]
   const calls: string[] = []
@@ -127,13 +169,14 @@ test('cut with all sources gone replaces the selected text once before reporting
   }
   const ops = new ClipboardOps(editor as unknown as BlockEditor)
   const h = fakePasteBinding({
+    clipboardLibraryId: () => library,
     pasteTarget: () => ops.pasteTarget(),
     pasteRefsAt: (target, refs) => ops.pasteRefsAt(target, refs),
     pasteInlineRuns: (target, lines) => ops.pasteInlineRuns(target, lines),
     clipboardNotice: (kind) => calls.push(`${kind}:${plainText(row.content)}`),
   })
   try {
-    const html = buildCopyHtml('**saved**', { ids: ['gone'], move: true })
+    const html = buildCopyHtml('**saved**', { ids: ['gone'], move: true }, library)
     h.dispatchPaste('**saved**', html)
     assert.equal(plainText(row.content), 'a**saved**b')
     assert.deepEqual(calls, ['begin', 'finish', 'move-source-gone:a**saved**b'])

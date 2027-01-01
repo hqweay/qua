@@ -7,7 +7,6 @@
 import { blockTypeOf, declaredFieldIds, displayNameOf, hasList, hasValue, listsOf, styleBlockReason, docModeOf, canSetBlockStyle, isColorSlot, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
-import { buildCopyHtml } from '../../view/editor/clipboard-flavor.ts'
 import { docModeActionAvailability, docModeUnavailableText } from '../retrieval/menu-shape.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
 import { curBlock, idsOfThisCall, S, targetIdsOf } from './shared.ts'
@@ -38,7 +37,7 @@ const copyTagRef = (app: App, blockId: string, tagId: string, withValues: boolea
   }
   const text = displayNameOf(tag)
   app.copyFlavors(
-    { text, html: buildCopyHtml(text, payload) },
+    { text, payload },
     t(withValues ? 'ui.toast.tagValuesCopied' : 'ui.toast.tagCopied'),
   )
   return true

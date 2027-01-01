@@ -87,8 +87,10 @@ export function samePasteTarget(a: PasteTarget | null, b: PasteTarget | null): b
     sameSelection(a.selection, b.selection) && a.selectionFingerprint === b.selectionFingerprint
 }
 
-export function moveFallbackLines(text: string): InlineRun[][] {
-  return text.split(/\r\n?|\n/).filter((line) => line.trim() !== '').map((line) => textRuns(line))
+export function literalClipboardLines(text: string, mode: 'literal' | 'move-source-gone'): InlineRun[][] {
+  if (!text) return []
+  const lines = text.split(/\r\n?|\n/)
+  return (mode === 'literal' ? lines : lines.filter(line => line.trim() !== '')).map(line => textRuns(line))
 }
 
 export class ClipboardOps {
@@ -154,7 +156,7 @@ export class ClipboardOps {
     return s !== null && this.ed.collapseSelection('insertFromPaste', { standalone: true }, runs, s) !== null
   }
 
-  private pasteLinesOverCrossSelection(lines: readonly (readonly InlineRun[])[], selection: Sel, outline?: PasteCandidates['outline']): boolean {
+  private pasteLinesOverCrossSelection(lines: readonly (readonly InlineRun[])[], selection: Sel, outline?: PasteCandidates['outline'], mode?: 'literal'): boolean {
     if (lines.every((line) => line.every((r) => r.t === 'text' && r.v === ''))) return false
     if (lines.length === 1) return this.replaceCrossSelection(lines[0] ?? [], selection)
     this.ed.beginUndoGroup()
@@ -168,7 +170,7 @@ export class ClipboardOps {
       const loc = caret && locate(this.ed.doc, id)
       if (!loc || !caret) throw new Error('cross-block paste head disappeared')
       if (outline && isBlankPlaceholder(loc.block) && this.pasteParsed(outline.blocks, outline.unsupported, { targetId: id }).applied) return true
-      this.pasteRunLinesAt(loc, caret.aOff, caret.aOff, lines)
+      this.pasteRunLinesAt(loc, caret.aOff, caret.aOff, lines, mode)
       return true
     } finally {
       // 内层 finish 只退嵌套深度，只有收组时才能阻止这次粘贴与紧邻的键入合并。
@@ -182,7 +184,7 @@ export class ClipboardOps {
     offset: number,
     text: string,
     cut?: { from: number; to: number } | null,
-    opts?: { inlineMarkdown?: boolean; outline?: PasteCandidates['outline']; expectedTarget?: PasteTarget },
+    opts?: { inlineMarkdown?: boolean; outline?: PasteCandidates['outline']; expectedTarget?: PasteTarget; force?: 'literal' },
   ): void {
     const expected = opts?.expectedTarget
     if (
@@ -191,6 +193,10 @@ export class ClipboardOps {
         expected.cut?.from !== cut?.from || expected.cut?.to !== cut?.to ||
         !this.pasteTargetMatches(expected))
     ) return
+    if (expected && opts?.force === 'literal') {
+      this.pasteInlineRuns(expected, literalClipboardLines(text, 'literal'), 'literal')
+      return
+    }
     const loc = locate(this.ed.doc, id)
     if (!loc) return
     // 只读行不落内容：调用方可能绕过 `pasteTarget` 直接调这里（命令／测试），判据同一份
@@ -247,6 +253,7 @@ export class ClipboardOps {
   pasteInlineRuns(
     target: PasteRunTarget,
     lines: readonly (readonly InlineRun[])[],
+    mode?: 'literal',
   ): 'pasted' | 'gone' | 'refused' {
     const loc = locate(this.ed.doc, target.blockId)
     if (!loc) return 'gone'
@@ -254,10 +261,10 @@ export class ClipboardOps {
     const fresh = freshInlineLines(lines)
     if (fresh.every((line) => line.length === 0)) return 'pasted'
     const selection = this.crossSelection(target.selection)
-    if (selection) return this.pasteLinesOverCrossSelection(fresh, selection) ? 'pasted' : 'refused'
+    if (selection) return this.pasteLinesOverCrossSelection(fresh, selection, undefined, mode) ? 'pasted' : 'refused'
     const at = target.cut ? Math.min(target.cut.from, target.cut.to) : target.offset
     const cutTo = target.cut ? Math.max(target.cut.from, target.cut.to) : target.offset
-    this.pasteRunLinesAt(loc, at, cutTo, fresh)
+    this.pasteRunLinesAt(loc, at, cutTo, fresh, mode)
     return 'pasted'
   }
 
@@ -267,12 +274,13 @@ export class ClipboardOps {
     at: number,
     cutTo: number,
     lines: readonly (readonly InlineRun[])[],
+    mode?: 'literal',
   ): void {
     if (lines.length === 0) return
     const id = loc.block.id
     const firstLine = [...(lines[0] ?? [])]
-    // 空行只是分隔、不落块（与 Markdown／结构化 HTML 同口径）：原子行不算空。
-    const rest = lines.slice(1).filter((line) => line.some((r) => r.t !== 'text' || r.v.trim() !== ''))
+    // 异库投影里的空行可能属于代码正文，不能像普通粘贴一样当分隔符丢弃。
+    const rest = lines.slice(1).filter(line => mode === 'literal' || line.some(r => r.t !== 'text' || r.v.trim() !== ''))
     this.ed.beginUndoEntry()
     try {
       if (rest.length === 0) {
@@ -375,11 +383,11 @@ export class ClipboardOps {
    * 空块接管第一块，块选区态插在选区后面；只读行与查询抬头拒绝。
    * 整次动作只开一个撤销条目——结构插入与首块改写同笔。
    */
-  pasteMarkdown(markdown: string, expected?: PasteTarget): { applied: boolean; unsupported: string[]; refused: boolean } {
+  pasteMarkdown(markdown: string, expected?: PasteTarget, source?: 'literal'): { applied: boolean; unsupported: string[]; refused: boolean } {
     if (expected && !this.pasteTargetMatches(expected)) return { applied: false, unsupported: [], refused: false }
     const cand = clipboardCandidates({ refs: null, text: markdown }, 'markdown')
     if (!cand.markdown) return { applied: false, unsupported: [], refused: false }
-    return this.pasteParsed(cand.markdown.blocks, cand.markdown.unsupported, { targetId: expected?.blockId })
+    return this.pasteParsed(cand.markdown.blocks, cand.markdown.unsupported, { targetId: expected?.blockId, source })
   }
 
   /** Structured paste 的唯一写入路径：落点、空行让位、一笔撤销与只读拒绝都在这里判。 */
@@ -387,7 +395,7 @@ export class ClipboardOps {
     blocks: readonly ParsedBlock[],
     unsupported: string[],
     /** `appendTo`：没有光标可参照时接在这一页末尾（末行可能是查询这类不收同级粘贴的块，不能拿它当落点） */
-    opts?: { targetId?: string; appendTo?: string },
+    opts?: { targetId?: string; appendTo?: string; source?: 'literal' },
   ): { applied: boolean; unsupported: string[]; refused: boolean } {
     if (blocks.length === 0) return { applied: false, unsupported, refused: false }
     if (this.ed.structuralScope === 'roots') return { applied: false, unsupported, refused: true }
@@ -417,7 +425,7 @@ export class ClipboardOps {
         const forest = blocksOfParsed(
           blocks,
           {
-            find: (id) => this.ed.store.find(id),
+            find: (id) => opts?.source === 'literal' ? undefined : this.ed.store.find(id),
             annoQuote: (id) => this.ed.store.index.annos.get(id)?.anno.quote?.exact,
           },
           { paragraphStyle: this.ed.presentation === 'document' ? 'preserve' : 'outline' },
@@ -695,11 +703,12 @@ export class ClipboardOps {
     refs: ClipboardRefs | null,
     text: string,
     html = '',
-    opts?: { force?: 'markdown' | 'plain'; uriList?: string },
+    opts?: { force?: 'markdown' | 'plain' | 'literal'; uriList?: string },
   ): 'moved' | 'pasted' | 'gone' | 'refused' {
     const selIds = this.ed.bsel.selectedRootIds()
     const lastId = selIds[selIds.length - 1]
     if (!lastId) return 'refused'
+    if (opts?.force === 'literal') return this.insertBlocksAfter(lastId, literalClipboardLines(text, 'literal').map(line => mkBlock(line)))
     if (!opts?.force && html) {
       const inline = inlinePayloadFromHtml(html)
       if (inline) {
@@ -715,7 +724,7 @@ export class ClipboardOps {
     if (cand.refs?.move) {
       const r = this.moveClipboardRun(cand.refs.ids, lastId, 'after')
       if (r !== 'gone') return r
-      const blocks = moveFallbackLines(text).map((line) => mkBlock(line))
+      const blocks = literalClipboardLines(text, 'move-source-gone').map(line => mkBlock(line))
       return this.insertBlocksAfter(lastId, blocks) === 'pasted' ? 'gone' : 'refused'
     } else if (cand.refs) {
       return this.insertBlocksAfter(lastId, this.refRunsTo(cand.refs).map((run) => mkBlock([run])))

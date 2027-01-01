@@ -6266,6 +6266,7 @@ const pasteTagPayload = (payload: ClipboardTagPayload, targetIds: readonly strin
 }
 
 const clipboard = setupClipboard({
+  ...(LIBRARY_BRIDGE ? { logicalLibraryId: () => syncStatusCache.joinPending ? null : syncStatusCache.logicalId } : {}),
   toast: (text, kind) => app.toast(text, kind),
   getEd: () => ed,
   loadSubtreesForExport,
@@ -8377,19 +8378,23 @@ const app: App = {
     )
   },
   copyMarkdown: (id, format) => {
+    const owner = libraryKey()
+    const library = clipboard.clipboardLibraryId()
     void loadSubtreesForExport([id])
       .then(async ([root]) => {
+        if (owner !== libraryKey()) return
         if (!root) {
           app.toast(t('err.exportNoPage'), 'warn')
           return
         }
         const logicalLibraryId = await currentLogicalLibraryId()
+        if (owner !== libraryKey() || library !== clipboard.clipboardLibraryId()) return
         const md = renderMarkdown(format, root, { find: (x) => kb.get(x), logicalLibraryId })
         if (md.trim() === '') {
           app.toast(t('err.exportEmpty'), 'warn')
           return
         }
-        app.copy(md, t('ui.toast.markdownCopied'))
+        app.copyFlavors({ text: md, payload: { kind: 'text' } }, t('ui.toast.markdownCopied'))
       })
       .catch((err: unknown) => {
         console.warn('[export] markdown failed:', err instanceof Error ? err.message : String(err))
@@ -8434,7 +8439,9 @@ const app: App = {
    * 没有库身份就给一句实话，不造一个打不开的地址。
    */
   copyBlockUrl: (blockIds) => {
+    const owner = libraryKey()
     void currentLogicalLibraryId().then((logicalLibraryId) => {
+      if (owner !== libraryKey()) return
       if (!logicalLibraryId) {
         app.toast(t('ui.toast.noLogicalLibrary'), 'warn')
         return

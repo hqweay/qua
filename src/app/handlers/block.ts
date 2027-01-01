@@ -26,7 +26,7 @@ import {
 import { CODE_TYPE } from '../../core/index.ts'
 import { MISSING_ASSET_HASH, SEED_ASSET_HASH } from '../../core/fixtures/assets.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
-import { buildCopyHtml, tagPayloadFromHtml } from '../../view/editor/clipboard-flavor.ts'
+import { tagPayloadFromHtml } from '../../view/editor/clipboard-flavor.ts'
 import { copySourceIdOf } from '../../view/editor/copy-text.ts'
 import { openCodeEdit } from '../../view/editor/code-body.ts'
 import { openAskRow } from '../../view/editor/code-projections/ask-row.ts'
@@ -53,7 +53,7 @@ function pendingPaste(app: App) {
 
 function pasteText(app: App, format: 'markdown' | 'plain'): boolean {
   const current = pendingPaste(app)
-  void app.readText().then((text) => {
+  void app.readFlavors('text').then(({ text, force }) => {
     const destination = current()
     if (!destination) return
     if (text.trim() === '') {
@@ -67,12 +67,12 @@ function pasteText(app: App, format: 'markdown' | 'plain'): boolean {
       return
     }
     if (format === 'markdown') {
-      const r = clip.pasteMarkdown(text, target)
+      const r = clip.pasteMarkdown(text, target, force === 'literal' ? force : undefined)
       if (r.refused) app.toast(t('err.markdownRefused'), 'warn')
       else if (r.unsupported.length > 0) app.toast(t('ui.toast.markdownPartial'), 'info')
     } else if (target) {
-      clip.pasteAt(target.blockId, target.offset, text, target.cut, { expectedTarget: target })
-    } else if (clip.pasteIntoSelection(null, text, '', { force: 'plain' }) === 'gone') {
+      clip.pasteAt(target.blockId, target.offset, text, target.cut, { expectedTarget: target, ...(force === 'literal' ? { force } : {}) })
+    } else if (clip.pasteIntoSelection(null, text, '', { force: force === 'literal' ? force : 'plain' }) === 'gone') {
       app.toast(t('ui.toast.moveSourceGone'), 'warn')
     }
   }).catch(() => app.toast(t('err.clipboardReadFailed'), 'warn'))
@@ -476,9 +476,8 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/copy-ref-anchor': (_a, app) => {
     const snap = app.ed.clip.anchorSnapshot()
     if (!snap) return false
-    const html = buildCopyHtml(snap.text, { ids: [snap.id], anchor: snap.text })
     app.copyFlavors(
-      { text: snap.text, html, clip: { ids: [snap.id], anchor: snap.text } },
+      { text: snap.text, payload: { ids: [snap.id], anchor: snap.text } },
       t('ui.toast.refCopied'),
     )
     return true
@@ -506,7 +505,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     if (!app.ed.bsel.hasBlockSelection()) return false
     const current = pendingPaste(app)
     const tagTargets = app.ed.selectionTargetIds()
-    void app.readFlavors().then(({ refs, text, html, fromMd, uriList, files }) => {
+    void app.readFlavors().then(({ refs, text, html, force, uriList, files }) => {
       const destination = current()
       if (destination?.kind !== 'blocks') return
       // 标签逐行生效。即使最上层根没变，选中的子行也可能已改变。
@@ -521,7 +520,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
         void app.insertDroppedFiles(files, undefined, { afterBlock: last })
         return
       }
-      const r = destination.ed.clip.pasteIntoSelection(refs, text, html, fromMd ? { force: 'markdown', uriList } : { uriList })
+      const r = destination.ed.clip.pasteIntoSelection(refs, text, html, { force, uriList })
       if (r === 'gone') app.toast(t('ui.toast.moveSourceGone'), 'warn')
     }).catch(() => app.toast(t('err.clipboardReadFailed'), 'warn'))
     return true
@@ -829,7 +828,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     if (text === '') return false
     const anchor = (hit.run.anchor ?? '').trim()
     const ref = { ids: [hit.run.to], ...(anchor === '' ? {} : { anchor }) }
-    app.copyFlavors({ text, html: buildCopyHtml(text, ref), clip: ref }, t('ui.toast.refCopied'))
+    app.copyFlavors({ text, payload: ref }, t('ui.toast.refCopied'))
     return true
   },
   /** 应用子块：把目标子块复制到宿主下（`text` 快照递归 / `ref` 直接子块引用） */

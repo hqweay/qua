@@ -110,7 +110,7 @@ export interface EditorEventsDeps {
   kb: MemoryKb
   kbGet: (id: string) => Block | undefined
   assets: ReturnType<typeof import('../../app/wiring/assets.ts').setupAssets>
-  clipboard: Pick<ReturnType<typeof import('./clipboard.ts').setupClipboard>, 'remember' | 'resolvePastedLink'>
+  clipboard: Pick<ReturnType<typeof import('./clipboard.ts').setupClipboard>, 'remember' | 'resolvePastedLink' | 'clipboardLibraryId' | 'observeClipboard'>
   getPopovers: () => ReturnType<typeof import('../../app/wiring/atom-popovers.ts').setupAtomPopovers>
   refPeek: ReturnType<typeof import('../../ui/block-refs/popover.ts').createRefPeek>
   openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | (() => DOMRect | null) | null, title?: string, instanceOnly?: boolean) => void
@@ -1243,6 +1243,8 @@ function viewEvents(
     },
     /** 右键被备注的文本：打开（浮窗）／侧栏／删除——「对这一处做什么」 */
     annoMenu: (hit, rect) => getPopovers().handleAnnoMenu(hit, rect),
+    clipboardLibraryId: clipboard.clipboardLibraryId,
+    observeClipboard: clipboard.observeClipboard,
     onCopy: (ids, text) => {
       clipboard.remember({ ids, text })
     },

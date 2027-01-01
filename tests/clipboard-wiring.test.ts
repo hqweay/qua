@@ -4,13 +4,15 @@ import { setImmediate as settle } from 'node:timers/promises'
 import { STRUCT_HANDLERS } from '../src/app/handlers/block.ts'
 import { setupClipboard, type ClipboardDeps } from '../src/app/wiring/clipboard.ts'
 import { t } from '../src/core/infra/msg.ts'
+import { logicalLibraryId } from '../src/core/identity/library.ts'
 import type { App } from '../src/core/infra/ports.ts'
 import { mkBlock, type Block } from '../src/core/model/model.ts'
 import { buildCopyHtml, mdFromHtml, refsFromHtml } from '../src/view/editor/clipboard-flavor.ts'
 
 const text = '相同的正文'
 const cut = { ids: ['source'], move: true }
-const flavors = { text, html: buildCopyHtml(text, cut), clip: cut }
+const library = logicalLibraryId()
+const flavors = { text, payload: cut }
 const warning = [t('err.clipboardFailed'), 'warn']
 const denied = async (): Promise<never> => { throw new Error('denied') }
 
@@ -40,6 +42,7 @@ function fixture(ctx: TestContext, api?: object, opts?: { reduce?: boolean; load
     })
   }
   const clipboard = setupClipboard({
+    logicalLibraryId: () => library,
     toast: (...args) => void notices.push(args),
     getEd: () => ed as unknown as ReturnType<ClipboardDeps['getEd']>,
     find,
@@ -85,7 +88,7 @@ test('正文、普通文本和图片成功写入都淘汰同文的旧剪切记�
   const { clipboard } = fixture(ctx, { readText: async () => text, writeText: async () => {}, write: async () => {} })
   for (const write of [
     () => clipboard.copy(text),
-    () => clipboard.copyFlavors({ text, html: buildCopyHtml(text, { kind: 'blocks-md', md: '- ' + text }) }),
+    () => clipboard.copyFlavors({ text, payload: { kind: 'blocks-md', md: '- ' + text } }),
     () => clipboard.writeImage(new Blob([], { type: 'image/png' })),
   ]) {
     await clipboard.copyFlavors(flavors)
@@ -104,7 +107,7 @@ test('多格式写被拒或同步抛错时回退纯文本，成功后保留本�
   const clip = { ids: ['target'], anchor: text }
   for (const write of [denied, () => { throw new Error('format') }]) {
     api.write = write
-    await clipboard.copyFlavors({ text, html: buildCopyHtml(text, clip), clip }, 'ok')
+    await clipboard.copyFlavors({ text, payload: clip }, 'ok')
     assert.deepEqual((await clipboard.readFlavors()).refs, clip)
   }
   assert.deepEqual(writes, [text, text])
@@ -213,7 +216,7 @@ test('格式列表为空仍可读正文，但已经确认没有原 HTML，不恢
 
 test('系统剪贴板的 HTML 被外部同文覆盖时不搬旧块，不能读取格式时才复用本次富文本记录', async (ctx) => {
   const plain = new Blob([text], { type: 'text/plain' })
-  const formatted = new Item({ 'text/plain': plain, 'text/html': new Blob([flavors.html]) })
+  const formatted = new Item({ 'text/plain': plain, 'text/html': new Blob([buildCopyHtml(text, cut, library)]) })
   const api = { write: async () => {}, read: async () => [formatted], readText: async () => text }
   const { clipboard } = fixture(ctx, api)
   await clipboard.copyFlavors(flavors)
@@ -233,11 +236,11 @@ test('确实降级成纯文本时，能读取格式的同会话粘贴仍认已�
   await clipboard.copyFlavors(flavors)
   assert.deepEqual((await clipboard.readFlavors()).refs, cut)
   const md = '- ' + text
-  api.read = async () => [new Item({ 'text/plain': plain, 'text/html': new Blob([buildCopyHtml(text, { kind: 'blocks-md', md })]) })]
+  api.read = async () => [new Item({ 'text/plain': plain, 'text/html': new Blob([buildCopyHtml(text, { kind: 'blocks-md', md }, library)]) })]
   const result = await clipboard.readFlavors()
   assert.equal(result.refs, null)
   assert.equal(result.text, md)
-  assert.equal(result.fromMd, true)
+  assert.equal(result.force, 'markdown')
 })
 
 test('原生文字选区有浏览器生成的 HTML 时仍能粘贴为块引用', async (ctx) => {

@@ -74,8 +74,8 @@ export const EMBED_HANDLERS: Record<string, Handler> = {
      */
     void app
       .readFlavors()
-      .then(({ refs, text }) => {
-        const id = refs?.ids[0] ?? refTokensIn(text)[0]?.id
+      .then(({ refs, text, force }) => {
+        const id = refs?.ids[0] ?? (force === 'literal' ? undefined : refTokensIn(text)[0]?.id)
         if (!id) {
           app.toast(t('ui.embed.noTarget'), 'warn')
           return

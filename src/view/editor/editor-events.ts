@@ -17,7 +17,8 @@ import { bindDropTarget, draggedTagHostId, dropHint, dropZone, hasInternalPayloa
 import { clipboardAssetFiles } from '../clipboard-files.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
 import { ROW_FLOW_CLASS, rowTxEl } from './row-dom.ts'
-import { buildCopyHtml, inlinePayloadFromHtml, mdFromHtml, refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
+import { buildCopyHtml, readClipboardPayload, type ClipboardObserver } from './clipboard-flavor.ts'
+import { isBlocksPayload } from '../../core/infra/clipboard-payload.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ClipboardRefs, ClipboardTagPayload } from './clipboard-flavor.ts'
 import { clipboardTextFallback, type PasteLinkCandidate } from './clipboard-link.ts'
@@ -25,7 +26,7 @@ import type { TriggerChar } from '../../core/infra/trigger.ts'
 import type { Run, RunWithId } from '../../core/model/runs.ts'
 import { textRuns } from '../../core/model/runs.ts'
 import type { Sel } from '../../core/model/selection.ts'
-import { moveFallbackLines, samePasteTarget, type ClipboardOps, type PasteTarget } from './clipboard-ops.ts'
+import { literalClipboardLines, samePasteTarget, type ClipboardOps, type PasteTarget } from './clipboard-ops.ts'
 import type { VisibleRow } from '../../core/model/tree.ts'
 import type { ShellCol } from '../../core/query/feed.ts'
 import type { FoldSnapshot } from '../../core/views/fold-sync.ts'
@@ -310,6 +311,8 @@ export interface EditorBridge {
   caretRect?: () => { x: number; y: number; width: number; height: number } | null
   /** 复制事件报告「复制了哪几块、那段文本是什么」（给同会话的「粘贴为…」用） */
   onCopy?: (ids: readonly string[], text: string) => void
+  clipboardLibraryId?: () => string | null
+  observeClipboard?: ClipboardObserver
   /** 标签引用落地：一段来自 paste 事件，一段来自拖拽落点，共用同一写入口 */
   pasteTag?: (payload: ClipboardTagPayload, targetIds: readonly string[]) => void
   /** 拖拽提示的标签名；未接退回 id */
@@ -322,10 +325,7 @@ export interface EditorBridge {
   /** 划选 ⌘X：剪贴板已写入后从模型删掉选区（跨块/同块同一条删除口径，一笔可撤销） */
   deleteSelectionForCut: () => boolean
   /** 粘贴一份行内切片载荷：落光标／替换块内选区，或按块选区落成新块 */
-  pasteInlineRuns: (
-    target: PasteTarget,
-    lines: readonly (readonly Run[])[],
-  ) => 'pasted' | 'gone' | 'refused'
+  pasteInlineRuns: ClipboardOps['pasteInlineRuns']
   /**
    * 粘贴一份带引用味的载荷（`text/html` 注释里解析出来的）：剪切味＝移动到落点后，
    * 引用味＝落点处插引用原子。剪切味返回 `gone` 时由调用方用剪贴板正文降级。
@@ -338,7 +338,7 @@ export interface EditorBridge {
    * 块选区态的粘贴：没有光标，粘贴的东西作为新块落在选区后面。
    * 与 ⌘V 的命令路径（块选区态的键位命令）共用编辑器里同一份实现。
    */
-  pasteIntoSelection: (refs: ClipboardRefs | null, text: string, html?: string, opts?: { force?: 'markdown' | 'plain' }) => 'moved' | 'pasted' | 'gone' | 'refused'
+  pasteIntoSelection: ClipboardOps['pasteIntoSelection']
   /** 剪切味的源块已都不在（粘贴端已按正文降级）：装配层给一句实话 */
   clipboardNotice?: (kind: 'move-source-gone') => void
   /** 拖入文件被拒（v1 不做拖拽入图）：装配层给一句明确文案 */
@@ -1213,7 +1213,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   const writeSelectionClipboard = (e: ClipboardEvent, picked: { ids: string[]; text: string; lines: Run[][] }): boolean => {
     if (!e.clipboardData) return false
     e.clipboardData.setData('text/plain', picked.text)
-    e.clipboardData.setData('text/html', buildCopyHtml(picked.text, { kind: 'inline', lines: picked.lines }))
+    e.clipboardData.setData('text/html', buildCopyHtml(picked.text, { kind: 'inline', lines: picked.lines }, br.clipboardLibraryId?.() ?? null))
     e.preventDefault()
     return true
   }
@@ -1251,8 +1251,12 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 标签引用先分流：它是「把这枚标签挂到块上」，不是往正文里贴一段字。
      * 目标集与所有块命令同一份判据（块选区 → 跨块文字覆盖）→ 都没有才落到光标块。
      */
-    const tag = tagPayloadFromHtml(e.clipboardData?.getData('text/html') ?? '')
-    if (tag) {
+    const rawHtml = e.clipboardData?.getData('text/html') ?? ''
+    const text = e.clipboardData?.getData('text/plain') ?? ''
+    const payload = readClipboardPayload(rawHtml, br.clipboardLibraryId?.() ?? null)
+    br.observeClipboard?.(text, rawHtml, payload)
+    const html = payload !== 'literal' && payload?.kind === 'text' ? '' : rawHtml
+    if (payload !== 'literal' && payload?.kind === 'tag') {
       if (tagPasteInTextTarget(e)) return
       e.preventDefault()
       br.syncSel()
@@ -1261,7 +1265,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
         const t = br.pasteTarget()
         return t ? [t.blockId] : []
       })()
-      br.pasteTag?.(tag, ids)
+      br.pasteTag?.(payload, ids)
       return
     }
     e.preventDefault()
@@ -1288,31 +1292,30 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       void br.onPasteImage(files, point, { anchor })
       return
     }
-    const text = e.clipboardData?.getData('text/plain') ?? ''
-    const html = e.clipboardData?.getData('text/html') ?? ''
     const uriList = e.clipboardData?.getData('text/uri-list') ?? ''
     /**
      * 划选行内切片（标签/引用/混排）：内部粘贴保留 run 身份；外部只看到
      * text/plain 投影，损坏或缺失载荷照旧落到下面的路由/纯文本降级。
      */
-    const inline = inlinePayloadFromHtml(html)
-    if (inline) {
+    if (payload === 'literal' || payload?.kind === 'inline') {
       br.syncSel()
       if (br.hasBlockSelection()) {
-        br.pasteIntoSelection(null, text, html)
+        if (payload === 'literal') br.pasteIntoSelection(null, text, '', { force: 'literal' })
+        else br.pasteIntoSelection(null, text, html)
         return
       }
       const target = br.pasteTarget()
       if (!target) return
-      br.pasteInlineRuns(target, inline.lines)
+      if (payload === 'literal') br.pasteInlineRuns(target, literalClipboardLines(text, payload), payload)
+      else br.pasteInlineRuns(target, payload.lines)
       return
     }
     /**
      * 先认引用味（text/html 尾部的载荷注释）：本应用复制的块带身份来——
      * 剪切味贴成移动、引用味贴成引用；外部应用复制的没有注释，落回下面的结构/纯文本。
      */
-    const refs = refsFromHtml(html)
-    if (refs) {
+    if (isBlocksPayload(payload)) {
+      const refs = payload
       br.syncSel()
       if (br.hasBlockSelection()) {
         if (br.pasteIntoSelection(refs, text, html) === 'gone') br.clipboardNotice?.('move-source-gone')
@@ -1321,7 +1324,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       const target = br.pasteTarget()
       if (!target) return
       if (br.pasteRefsAt(target, refs) === 'gone' && refs.move) {
-        const lines = moveFallbackLines(text)
+        const lines = literalClipboardLines(text, 'move-source-gone')
         if (lines.length && br.pasteInlineRuns(target, lines) === 'pasted') br.clipboardNotice?.('move-source-gone')
       }
       return
@@ -1337,9 +1340,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 「复制块正文」的 Markdown 源载荷：`text/plain` 已是纯文本，别让它那份行 div
      * 先被结构化 HTML 候选截走——源在注释里，按强信号 Markdown 结构化贴回。
      */
-    const mdSource = mdFromHtml(html)
-    if (mdSource) {
-      const candMd = clipboardCandidates({ refs: null, text: mdSource, html: '' }, 'markdown')
+    if (payload?.kind === 'blocks-md') {
+      const candMd = clipboardCandidates({ refs: null, text: payload.md, html: '' }, 'markdown')
       if (candMd.markdown && br.pasteParsedBlocks?.(candMd.markdown.blocks, candMd.markdown.unsupported, target.blockId)) return
     }
     // 路由与块选区态共用一份候选表（clipboard-route）：结构化 HTML ＞ 单链接剪贴板 ＞ 强信号 Markdown ＞ 行内 ＞ 字面

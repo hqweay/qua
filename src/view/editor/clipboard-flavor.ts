@@ -20,10 +20,12 @@ import {
   type ClipboardRefs,
   type ClipboardTagPayload,
 } from '../../core/infra/clipboard-payload.ts'
+import { isLogicalLibraryId } from '../../core/identity/library.ts'
 import { clozeOf, cloneRunsNewIds, isRun, normMarks, normalizeRuns, type AssetRun, type LinkRun, type MathRun, type RefRun, type Run, withCloze } from '../../core/model/runs.ts'
 
 export type { ClipboardInlinePayload, ClipboardPayload, ClipboardRefs, ClipboardTagPayload }
 export { isTagPayload }
+export type ClipboardObserver = (text: string, html: string | undefined, payload: ClipboardPayload | 'literal' | null) => void
 
 const MARK = 'qua:refs:'
 const MAX_INLINE_LINES = 1000
@@ -106,8 +108,8 @@ function inlineLinesOf(raw: unknown): Run[][] | null {
  * 编码成注释。载荷经 `encodeURIComponent`——它不产 `-`，注释结构不会被
  * 正文内容撞破（锚文本是用户输入，可能含任何字符）。
  */
-export function payloadToComment(payload: ClipboardPayload): string {
-  return `<!--${MARK}${encodeURIComponent(JSON.stringify(payload))}-->`
+export function payloadToComment(payload: ClipboardPayload, logicalLibraryId?: string | null): string {
+  return `<!--${MARK}${encodeURIComponent(JSON.stringify({ ...payload, logicalLibraryId }))}-->`
 }
 
 /**
@@ -117,7 +119,9 @@ export function payloadToComment(payload: ClipboardPayload): string {
  * 块载荷保持旧行为（`kind` 缺省，ids 非空）。值形状不在剪贴板上判——
  * 写入时走既有的 `setPropValue` 闸，粘贴端不在这里复制第二套校验。
  */
-export function readClipboardPayload(html: string | null | undefined): ClipboardPayload | null {
+export function readClipboardPayload(html: string | null | undefined): ClipboardPayload | null
+export function readClipboardPayload(html: string | null | undefined, library: string | null): ClipboardPayload | 'literal' | null
+export function readClipboardPayload(html: string | null | undefined, library?: string | null): ClipboardPayload | 'literal' | null {
   if (!html) return null
   const at = html.indexOf(`<!--${MARK}`)
   if (at < 0) return null
@@ -127,7 +131,11 @@ export function readClipboardPayload(html: string | null | undefined): Clipboard
   try {
     const raw: unknown = JSON.parse(decodeURIComponent(html.slice(start, end)))
     if (typeof raw !== 'object' || raw === null) return null
+    // 只有传输入口能决定来源；下游的格式读口只解包已通过校验的 HTML。
+    // 异库和旧载荷必须按字面落地，普通文本路径还会把 ((id)) 重新解释成本库引用。
+    if (library !== undefined && (!isLogicalLibraryId(library) || !('logicalLibraryId' in raw) || raw.logicalLibraryId !== library)) return 'literal'
     const kind = 'kind' in raw ? raw.kind : undefined
+    if (kind === 'text') return { kind }
     // Markdown 源载荷没有 ids：先分流，否则空 ids 守卫会把它当损坏载荷拒掉
     if (kind === 'blocks-md') {
       const md = 'md' in raw ? raw.md : undefined
@@ -199,10 +207,10 @@ const escapeHtml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g,
  * 复制端要写的完整 `text/html`：正文按行分 `<div>`（外部应用贴出的是普通富文本），
  * 尾部追加载荷注释。
  */
-export function buildCopyHtml(text: string, payload: ClipboardPayload): string {
+export function buildCopyHtml(text: string, payload: ClipboardPayload, logicalLibraryId?: string | null): string {
   const body = text
     .split('\n')
     .map((line) => `<div>${line === '' ? '<br>' : escapeHtml(line)}</div>`)
     .join('')
-  return body + payloadToComment(payload)
+  return body + payloadToComment(payload, logicalLibraryId)
 }
