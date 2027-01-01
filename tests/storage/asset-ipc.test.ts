@@ -4,7 +4,7 @@
  * 判据：
  *   ① `index` 读不出来是错误（reject）——「不知道有哪些资产」和「没有资产」不是一件事；
  *      压成一个的话，整库 `unavailable` 会退化成每张图各说一次「缺失」；
- *   ② `put` 先问**索引**：已在库里的字节不再经 IPC 搬第二遍（这条搬的是整份字节）；
+ *   ② 数据库快照可能只有索引，重新导入原件必须把字节交给内核核验；
  *   ③ 两侧各自算 hash，不一致必须 reject——此时 run 会指向不存在的地址，
  *      静默过去就是坏引用；
  *   ④ 地址是**拼出来的**（`qua-asset://<hash>`），不走 IPC：桌面版没有对象 URL 生命周期；
@@ -77,18 +77,18 @@ test('put：真字节过桥——hash 对上、字节与 mime 原样到达、met
   )
 })
 
-test('put：索引里已有这份字节 ⇒ 不再过桥（去重靠索引，不靠一次往返）', async () => {
-  const { bridge, puts } = fakeBridge()
-  const store = createIpcAssetStore(bridge)
-  // 先装一次索引：库里已经有这份种子字节
-  await store.put(new Blob([seedAssetBytes()], { type: 'image/png' }))
-  assert.equal(puts.length, 1)
-
-  const again = createIpcAssetStore(bridge)
-  await again.index()
-  const second = await again.put(new Blob([seedAssetBytes()], { type: 'image/png' }))
-  assert.equal(second.hash, SEED_ASSET_HASH)
-  assert.equal(puts.length, 1, '第二次入库不应再搬整份字节')
+test('put：索引仍在时重导原件，文件已丢失或同长度损坏都要把原件交给内核', async () => {
+  const { bridge, files } = fakeBridge()
+  const original = new Blob([seedAssetBytes()], { type: 'image/png' })
+  const first = await createIpcAssetStore(bridge).put(original)
+  const reopened = createIpcAssetStore(bridge)
+  assert.deepEqual(await reopened.index(), [first])
+  files.delete(first.hash)
+  assert.deepEqual(await reopened.put(original), first)
+  assert.deepEqual(files.get(first.hash), await original.arrayBuffer())
+  files.set(first.hash, new ArrayBuffer(original.size))
+  assert.deepEqual(await reopened.put(original), first)
+  assert.deepEqual(files.get(first.hash), await original.arrayBuffer())
 })
 
 test('put：主进程算出的 hash 与渲染层不一致 ⇒ reject（不产坏引用）', async () => {
@@ -131,7 +131,7 @@ test('库打不开（no-library）⇒ index/put reject——这是 unavailable �
   await assert.rejects(store.put(new Blob([seedAssetBytes()], { type: 'image/png' })))
 })
 
-test('delete：按 hash 过桥，成功项清掉 known 缓存，失败项原样返回', async () => {
+test('delete：按 hash 去重过桥，成功项可重新入库，失败项原样返回', async () => {
   const { bridge, puts } = fakeBridge()
   const calls: string[][] = []
   const bad = '0'.repeat(64)
@@ -149,6 +149,7 @@ test('delete：按 hash 过桥，成功项清掉 known 缓存，失败项原样�
   const store = createIpcAssetStore(delBridge)
   await store.put(new Blob([seedAssetBytes()], { type: 'image/png' }))
   assert.equal(puts.length, 1)
+  assert.ok(store.delete, '桌面资产端口必须提供删除能力')
   const res = await store.delete([SEED_ASSET_HASH, bad, SEED_ASSET_HASH])
   assert.deepEqual(calls, [[SEED_ASSET_HASH, bad]], '去重后把整批交给桥')
   assert.deepEqual(res, {
@@ -156,5 +157,5 @@ test('delete：按 hash 过桥，成功项清掉 known 缓存，失败项原样�
     failed: [{ hash: bad, error: 'disk' }],
   })
   await store.put(new Blob([seedAssetBytes()], { type: 'image/png' }))
-  assert.equal(puts.length, 2, '成功删除的 hash 不再留在 known 里，重新入库要再问一次桥')
+  assert.equal(puts.length, 2, '成功删除的 hash 重新入库要再问一次桥')
 })

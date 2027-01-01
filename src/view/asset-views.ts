@@ -133,24 +133,29 @@ export async function loadAssetIndex(): Promise<void> {
   }
 }
 
-/** 入库成功后立刻登记：新插的 run 要能当场画出图，不用等下一次启动。 */
-export function primeAsset(meta: AssetMeta): void {
-  const hash = assetKeyOf(meta.hash)
+function registerAsset(meta: AssetMeta, hash: string): void {
   rows.set(hash, hash === meta.hash ? meta : { ...meta, hash })
   gone.delete(hash)
   pending.delete(hash)
 }
 
-/**
- * **一批字节刚从别的进程写进库**（同步下载）：登记后逐个通知引用它们的面重画。
- *
- * 与 `primeAsset` 分开：本机贴图那条路紧接着会走命令路径写 run（那条路自己重画），
- * 而同步下载在渲染层没有任何写路径——不通知，引用了这些 hash 的块会一直按
- * `missing` 画到用户刷新整个页面。
- */
+/** 本机插入命令只画新引用，旧的缺失或在途占位需要单独唤醒。 */
+export function primeAsset(meta: AssetMeta, isReferenced?: (hash: string) => boolean): void {
+  const hash = assetKeyOf(meta.hash)
+  const repaint = gone.has(hash) || pending.has(hash) || (!rows.has(hash) && isReferenced?.(hash))
+  registerAsset(meta, hash)
+  if (repaint) notify([hash])
+}
+
+/** 同步下载没有本机插入命令，整批登记完再统一通知。 */
 export function primeFetchedAssets(metas: readonly AssetMeta[]): void {
-  for (const meta of metas) primeAsset(meta)
-  notify([...new Set(metas.map((meta) => assetKeyOf(meta.hash)))])
+  const keys = new Set<string>()
+  for (const meta of metas) {
+    const hash = assetKeyOf(meta.hash)
+    registerAsset(meta, hash)
+    keys.add(hash)
+  }
+  notify([...keys])
 }
 
 /** 这份 hash 的元信息（详情浮层用）；没有就是 `null`。 */

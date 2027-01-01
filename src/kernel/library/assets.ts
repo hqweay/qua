@@ -21,18 +21,11 @@
  * - **后缀只写不读**：Finder 能预览、能双击、能拖给别的 app。类型只有一处真相 ——
  *   入库时从字节嗅出来的 `mime`（见 `core/assets.ts` 的 `extOf`）。
  *
- * ## 三条不变量
+ * ## 入库顺序
  *
- *   ① **字节只增（正常入库路径）**：先写文件（临时名 + rename），**再**写行。
- *   ② **行必有文件**：崩溃只可能落在两者之间 ⇒ 只会多出孤儿文件。
- *   ③ **文件可不必然有行**：用户往 `assets/` 里丢东西、回滚一次 DB，都只影响孤儿数量。
- *
- * ②＋③ 推出一个很硬的性质：**DB 回滚不会产生坏引用**（文件只增 ⇒ 任何一行指向的文件
- * 一定还在）。每种失败都退化成无害的那一侧。
- *
- * 唯一的例外是显式的无引用清理（`deleteUnused`）：它先删字节、再删行，好让字节删除
- * 失败时行还在、下次能按同一批 hash 重试。这份行本来就无引用，崩溃在两步之间最多留
- * 一条指向缺失字节的未引用行（显示 missing，不伤任何活引用），再清一次即可。
+ *   ① 先验证或原子发布文件，再写索引。中途失败最多留下孤儿文件。
+ *   ② 数据库快照不含文件，清理或外部改动后，已有索引和文件名都不能证明字节完整。
+ *   ③ 重导入校验现有文件，正确则不重写，缺失或损坏才修复。读失败时保留原件。
  *
  * ## `reindex()` 是「外人给的字节」的唯一入口
  *
@@ -45,13 +38,14 @@
  * ⚠️ 这个文件在主进程里跑（`node:fs`）；渲染层拿到的仍然是 `AssetStorePort` 的形状，
  * 经 IPC 转发 —— 换实现不改调用方。
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   closeSync,
   copyFileSync,
   createReadStream,
   createWriteStream,
   existsSync,
+  fstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -187,6 +181,50 @@ function hex(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
+function fileDigest(path: string): { hash: string; size: number } {
+  const fd = openSync(path, 'r')
+  try {
+    const before = fstatSync(fd)
+    if (!before.isFile()) throw new Error('asset: expected a regular file')
+    const hasher = createHash('sha256')
+    const buf = Buffer.alloc(64 * 1024)
+    let size = 0
+    let n: number
+    while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) {
+      hasher.update(buf.subarray(0, n))
+      size += n
+    }
+    const after = fstatSync(fd)
+    if (size !== before.size || size !== after.size || before.mtimeMs !== after.mtimeMs) {
+      throw new Error('asset: file changed during verification')
+    }
+    return { hash: hasher.digest('hex'), size }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function publishFile(dest: string, hash: string, source: Uint8Array | string): void {
+  if (typeof source === 'string') {
+    try {
+      renameSync(source, dest)
+      return
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+    }
+  }
+  // 直接跨卷复制到目标会在复制失败时截断旧文件。
+  const tmp = `${dest}.tmp-${randomUUID()}`
+  try {
+    if (typeof source === 'string') copyFileSync(source, tmp)
+    else writeFileSync(tmp, source)
+    if (fileDigest(tmp).hash !== hash) throw new Error('asset: staged file hash mismatch')
+    renameSync(tmp, dest)
+  } finally {
+    rmSync(tmp, { force: true })
+  }
+}
+
 interface AssetRow {
   hash: string
   mime: string
@@ -284,32 +322,25 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
     return rows.length > 0 ? rowToMeta(rows[0]) : undefined
   }
 
+  const save = (source: Uint8Array | string, meta: Omit<AssetMeta, 'createdAt'>): AssetMeta => {
+    const { hash } = meta
+    const dest = fileOf(hash, metas.get(hash)?.mime ?? meta.mime)
+    const existing = statSync(dest, { throwIfNoEntry: false })
+    if (!existing || fileDigest(dest).hash !== hash) {
+      if (existing && !(existing.mode & 0o222)) throw new Error('asset: destination is read-only')
+      mkdirSync(join(assetsDir, bucketOf(hash)), { recursive: true })
+      publishFile(dest, hash, source)
+    }
+    const row = { ...meta, createdAt: Date.now() }
+    upsert(row)
+    const kept = readMeta(hash) ?? row
+    metas.set(hash, kept)
+    return kept
+  }
+
   return {
     async put(bytes, mime, dims = {}) {
-      const hash = hex(bytes)
-      const meta: AssetMeta = {
-        hash,
-        mime,
-        size: bytes.byteLength,
-        ...(dims.w !== undefined ? { w: dims.w } : {}),
-        ...(dims.h !== undefined ? { h: dims.h } : {}),
-        createdAt: Date.now(),
-      }
-
-      // ① 字节先落（幂等：同一份字节第二次入库不重写）
-      const dest = fileOf(hash, mime)
-      mkdirSync(join(assetsDir, bucketOf(hash)), { recursive: true })
-      if (!existsSync(dest)) {
-        const tmp = `${dest}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
-        writeFileSync(tmp, bytes)
-        renameSync(tmp, dest)
-      }
-
-      // ② 行才说话（已有同 hash 的行 ⇒ 保留它的 `added_at`：入库时刻是第一次）
-      upsert(meta)
-      const kept = readMeta(hash) ?? meta
-      metas.set(hash, kept)
-      return kept
+      return save(bytes, { ...dims, hash: hex(bytes), mime, size: bytes.byteLength })
     },
 
     async putFromPath(path) {
@@ -333,7 +364,7 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
       // 流式拷贝到临时名并增量算 hash：hash 在 EOF 才知道，所以 dest 名最后定。
       // 临时文件落在 assetsDir 根（rename 同卷原子），桶目录名要等 hash 算完才存在。
       mkdirSync(assetsDir, { recursive: true })
-      const tmp = join(assetsDir, `.putpath-${process.pid}-${Math.random().toString(36).slice(2, 8)}.tmp`)
+      const tmp = join(assetsDir, `.putpath-${randomUUID()}.tmp`)
       const hasher = createHash('sha256')
       try {
         await pipeline(
@@ -346,31 +377,10 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
           }),
           createWriteStream(tmp),
         )
-      } catch (e) {
+        return save(tmp, { ...dims, hash: hasher.digest('hex'), mime, size: statSync(tmp).size })
+      } finally {
         rmSync(tmp, { force: true })
-        throw e
       }
-      const hash = hasher.digest('hex')
-      // ① 字节先落（幂等：同一份字节第二次入库删临时文件，不重写）
-      mkdirSync(join(assetsDir, bucketOf(hash)), { recursive: true })
-      const dest = pathOf(hash, mime)
-      if (existsSync(dest)) {
-        rmSync(tmp, { force: true })
-      } else {
-        renameSync(tmp, dest)
-      }
-      // ② 行才说话（与 put 同一条 upsert 口径）
-      const meta: AssetMeta = {
-        hash,
-        mime,
-        size: st.size,
-        ...(dims ? { w: dims.w, h: dims.h } : {}),
-        createdAt: Date.now(),
-      }
-      upsert(meta)
-      const kept = readMeta(hash) ?? meta
-      metas.set(hash, kept)
-      return kept
     },
 
     rows() {
@@ -398,101 +408,37 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
     },
 
     putByHash(hash, bytes, mime, dims = {}) {
-      /**
-       * **先校验字节与 hash 相符**：内容寻址的全部意义就在这里。
-       * 收一份「名字说是 X、内容是 Y」的字节等于接受一次静默污染，
-       * 而它会一直显示成 X（直到有人打开它）。
-       */
       const actual = hex(bytes)
       if (actual !== hash) throw new Error(`asset: hash mismatch (want ${hash}, got ${actual})`)
-      const dest = fileOf(hash, mime)
-      mkdirSync(join(assetsDir, bucketOf(hash)), { recursive: true })
-      if (!existsSync(dest)) {
-        const tmp = `${dest}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
-        writeFileSync(tmp, bytes)
-        renameSync(tmp, dest)
-      }
-      /**
-       * 行补上。**已有行也走 upsert**：冲突分支只做 `w = coalesce(w, excluded.w)`，
-       * 正好把「旧行缺的尺寸」补回来而不覆盖第一次入库的值。
-       */
-      upsert({
-        hash,
-        mime,
-        size: bytes.byteLength,
-        ...(dims.w !== undefined ? { w: dims.w } : {}),
-        ...(dims.h !== undefined ? { h: dims.h } : {}),
-        createdAt: Date.now(),
-      })
-      const kept = readMeta(hash) ?? metas.get(hash)!
-      metas.set(hash, kept)
-      return kept
+      return save(bytes, { ...dims, hash, mime, size: bytes.byteLength })
     },
 
     putByHashFile(hash, tmpPath, mime, dims = {}) {
-      // 同步落库是无 await 的同步面（与 putByHash 同级）：校验用同步流式读（64KB 块），内存有界。
-      // 临时文件无论成败都消费掉：rename 进桶 / 已有删掉 / 对不上删掉，不留残件。
-      let size = 0
-      const hasher = createHash('sha256')
-      const buf = Buffer.alloc(64 * 1024)
-      const fd = openSync(tmpPath, 'r')
       try {
-        let n: number
-        while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) {
-          hasher.update(buf.subarray(0, n))
-          size += n
-        }
-      } finally {
-        closeSync(fd)
-      }
-      const actual = hasher.digest('hex')
-      if (actual !== hash) {
-        rmSync(tmpPath, { force: true })
-        throw new Error(`asset: hash mismatch (want ${hash}, got ${actual})`)
-      }
-      // 尺寸缺格才读头：manifest 没带尺寸的旧资产靠这里补（与下载侧口径同源）
-      let filled = dims
-      if (dims.w === undefined || dims.h === undefined) {
-        try {
-          const headLen = Math.min(size, 256 * 1024)
-          const head = Buffer.alloc(headLen)
-          const hfd = openSync(tmpPath, 'r')
+        const { hash: actual, size } = fileDigest(tmpPath)
+        if (actual !== hash) throw new Error(`asset: hash mismatch (want ${hash}, got ${actual})`)
+        // 尺寸缺格才读头：manifest 没带尺寸的旧资产靠这里补（与下载侧口径同源）
+        let filled = dims
+        if (dims.w === undefined || dims.h === undefined) {
           try {
-            readSync(hfd, head, 0, headLen, 0)
-          } finally {
-            closeSync(hfd)
+            const headLen = Math.min(size, 256 * 1024)
+            const head = Buffer.alloc(headLen)
+            const hfd = openSync(tmpPath, 'r')
+            try {
+              readSync(hfd, head, 0, headLen, 0)
+            } finally {
+              closeSync(hfd)
+            }
+            const sniffedDims = sniffImageDims(head)
+            if (sniffedDims) filled = { w: dims.w ?? sniffedDims.w, h: dims.h ?? sniffedDims.h }
+          } catch {
+            // 读头失败不阻塞落库：尺寸是布局提示
           }
-          const sniffedDims = sniffImageDims(head)
-          if (sniffedDims) filled = { w: dims.w ?? sniffedDims.w, h: dims.h ?? sniffedDims.h }
-        } catch {
-          // 读头失败不阻塞落库：尺寸是布局提示
         }
-      }
-      mkdirSync(join(assetsDir, bucketOf(hash)), { recursive: true })
-      const dest = pathOf(hash, mime)
-      if (existsSync(dest)) {
+        return save(tmpPath, { ...filled, hash, mime, size })
+      } finally {
         rmSync(tmpPath, { force: true })
-      } else {
-        try {
-          renameSync(tmpPath, dest)
-        } catch (e) {
-          // 跨设备（临时目录在别的卷）⇒ 拷贝后删源；copyFileSync 走系统拷贝，不整份进内存
-          if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
-          copyFileSync(tmpPath, dest)
-          rmSync(tmpPath, { force: true })
-        }
       }
-      upsert({
-        hash,
-        mime,
-        size,
-        ...(filled.w !== undefined ? { w: filled.w } : {}),
-        ...(filled.h !== undefined ? { h: filled.h } : {}),
-        createdAt: Date.now(),
-      })
-      const kept = readMeta(hash) ?? metas.get(hash)!
-      metas.set(hash, kept)
-      return kept
     },
 
     readStream(hash) {

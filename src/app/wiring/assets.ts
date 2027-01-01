@@ -31,7 +31,7 @@ import { bookTitleOfBlob, titleFromFileName } from '../../core/infra/book-title.
 import { t } from '../../core/infra/msg.ts'
 import { compressImageToAvif } from '../assets/avif.ts'
 import type { App } from '../../core/infra/ports.ts'
-import { ASSET_TYPE, blockRefsAsset, blockTypeOf, flatten, isAssetRefValue, plainText, remoteUrlOf, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource, type BlockSource } from '../../core/index.ts'
+import { ASSET_TYPE, assetReferrerIds, blockRefsAsset, blockTypeOf, flatten, isAssetRefValue, plainText, remoteUrlOf, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource, type BlockSource } from '../../core/index.ts'
 import type { AssetStorePort } from '../../core/storage/asset-port.ts'
 import {
   assetMetaOf,
@@ -136,6 +136,7 @@ export type AssetIngestResult = { ok: true; meta: AssetMeta } | { ok: false; fai
 export function setupAssets(deps: AssetsDeps) {
   const { assetStore, blocks } = deps
   const compressImage = deps.compressImage ?? compressImageToAvif
+  const isReferenced = (hash: string): boolean => assetReferrerIds(blocks.index, hash).length > 0
 
   /**
    * 字节入库后的到达事件（视图索引登记 + OCR 通知 + 导入同步）：编辑器导入（`putAssetBlob`）
@@ -143,7 +144,7 @@ export function setupAssets(deps: AssetsDeps) {
    */
   function registerImportedAsset(meta: AssetMeta): void {
     // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图／书卡
-    primeAsset(meta)
+    primeAsset(meta, isReferenced)
     /**
      * **到达事件①（OCR）**：字节落库这一刻通知调度器。只对合格图片（准入判据在
      * 装配层，与缺口游标的 SQL 同源）；入库失败的路不走到这里。
@@ -509,7 +510,7 @@ export function setupAssets(deps: AssetsDeps) {
     if (!ref) return false
     const meta = await deps.copyIntoLibraryRef(ref)
     if (!meta) return false
-    primeAsset(meta)
+    primeAsset(meta, isReferenced)
     deps.onAssetImported?.()
     const name = ref.path.split('/').pop() ?? ''
     const title = mediaTitleFor(meta.mime, name, meta.title)
@@ -747,7 +748,7 @@ export function setupAssets(deps: AssetsDeps) {
     if (!copyRef) return unsupportedHere()
     const meta = await copyRefIntoLibrary(source.ref, copyRef)
     if (!meta) return false
-    primeAsset(meta)
+    primeAsset(meta, isReferenced)
     clearSourceMissing(source)
     const ok = deps.replaceAssetSource(blockId, { kind: 'owned', hash: meta.hash })
     if (ok) deps.onAssetImported?.()
@@ -771,7 +772,7 @@ export function setupAssets(deps: AssetsDeps) {
     }
     const meta = await copyRefIntoLibrary(picked.ref, copyRef)
     if (!meta) return false
-    primeAsset(meta)
+    primeAsset(meta, isReferenced)
     clearSourceMissing(source)
     const ok = deps.replaceAssetSource(blockId, { kind: 'owned', hash: meta.hash })
     if (ok) deps.onAssetImported?.()

@@ -7,11 +7,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { BlockStore } from '../src/core/model/store.ts'
-import { REF_PROP, mkBlock, type AssetRef, type AssetSource } from '../src/core/model/model.ts'
+import { REF_PROP, mkBlock, type AssetRef, type AssetSource, type BlockSource } from '../src/core/model/model.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
 import { ASSET_TYPE } from '../src/core/model/types.ts'
 import { setupAssets, type AssetsDeps } from '../src/app/wiring/assets.ts'
-import { useAssetStore } from '../src/view/asset-views.ts'
+import { assetViewOf, loadAssetIndex, markAssetMissing, useAssetStore } from '../src/view/asset-views.ts'
 import type { AssetMeta } from '../src/core/infra/assets.ts'
 import type { AssetStorePort } from '../src/core/storage/asset-port.ts'
 import type { BlockEditor } from '../src/view/editor/editor.ts'
@@ -48,7 +48,7 @@ function fakeAssetStore(): AssetStorePort {
 
 function setup(over: Partial<AssetsDeps> = {}) {
   const events: string[] = []
-  const placed: { blockId: string; source: AssetSource; title?: string }[] = []
+  const placed: { blockId: string; source: BlockSource; title?: string }[] = []
   const replaced: { blockId: string; source: AssetSource }[] = []
   const externalRef: AssetRef = {
     root: 'a1b2c3d4',
@@ -84,6 +84,7 @@ function setup(over: Partial<AssetsDeps> = {}) {
       return true
     },
     insertAssetBlockAfter: () => 'b2',
+    fillMediaDraft: () => assert.fail('普通导入不应写入媒体草稿'),
     pickExternalRef: async () => ({ ref: externalRef, name: 'photo.png' }),
     registerExternalPath: async () => {
       events.push('external-register')
@@ -100,6 +101,62 @@ function setup(over: Partial<AssetsDeps> = {}) {
   useAssetStore(deps.assetStore)
   return { assets: setupAssets(deps), events, placed, replaced, externalRef }
 }
+
+for (const initial of ['无索引行', '已有行但取图失败', '索引刷新先到'] as const) {
+  test(`异处补入同一张图（${initial}），旧行和旧图块各重画一次，正常重导不重画`, async () => {
+    const bytes = png(41)
+    const meta = metaFor(bytes)
+    const inline = mkBlock([{ t: 'asset', id: 'run', asset: meta.hash.toUpperCase() }])
+    const body = mkBlock('body', { props: { _type: ASSET_TYPE, _asset: meta.hash } })
+    const rows = [inline, body, mkBlock('unrelated')]
+    normalizeOrds(rows)
+    const painted: string[] = []
+    const port = fakeAssetStore()
+    const { assets } = setup({
+      blocks: new BlockStore(rows),
+      assetStore: port,
+      repaintBlock: id => painted.push(`${id}:${assetViewOf(meta.hash).state}`),
+    })
+    if (initial === '已有行但取图失败') {
+      port.index = async () => [meta]
+      await loadAssetIndex()
+      markAssetMissing(meta.hash)
+      painted.length = 0
+    }
+    assert.equal(assetViewOf(meta.hash).state, 'missing')
+    port.index = async () => [meta]
+    if (initial === '索引刷新先到') await loadAssetIndex()
+    const blob = new Blob([bytes], { type: 'image/png' })
+    assert.equal((await assets.ingestAssetBlob(blob)).ok, true)
+    assert.equal((await assets.ingestAssetBlob(blob)).ok, true)
+    await loadAssetIndex()
+    assert.deepEqual(painted.sort(), [`${inline.id}:ready`, `${body.id}:ready`].sort())
+  })
+}
+
+test('本机无旧引用的新图与正常重导不触发整库重画，反向索引预热后不再读取正文', t => {
+  for (const count of [100, 10000]) {
+    const rows = Array.from({ length: count }, () => mkBlock('plain'))
+    const blocks = new BlockStore(rows)
+    let reads = 0, draws = 0
+    const { assets } = setup({ blocks, scheduleDrawer: () => { draws++ } })
+    assert.equal(blocks.index.assetRefs, null)
+    for (const row of rows) {
+      const content = row.content
+      Object.defineProperty(row, 'content', { get() { reads++; return content } })
+    }
+    const first = metaFor(png(71))
+    assets.registerImportedAsset(first)
+    const cold = reads
+    assert.ok(cold <= count, '仅首次允许反向索引冷建')
+    reads = 0
+    assets.registerImportedAsset(first)
+    assets.registerImportedAsset(metaFor(png(72)))
+    assert.equal(reads, 0)
+    assert.equal(draws, 0)
+    t.diagnostic(`${count} blocks: cold=${cold} warm=${reads} repaint=${draws}`)
+  }
+})
 
 test('拖入/粘贴带路径的文件默认直接拷贝入库 owned，不再弹拷贝/链接选择器', async () => {
   const { assets, events, placed } = setup()

@@ -38,15 +38,10 @@ function envelope(r: unknown): Envelope {
 }
 
 export function createIpcAssetStore(bridge: AssetBridge, urlOf: (hash: string) => string = assetUrl): AssetStorePort {
-  /** 这一侧也留一份元信息：`put` 之前先问它，已经有的字节不必再过一次 IPC。 */
-  const known = new Map<string, AssetMeta>()
-
   return {
     async put(blob: Blob): Promise<AssetMeta> {
       const p = await prepareAssetBlob(blob)
-      const existing = known.get(p.hash)
-      if (existing) return existing
-
+      // 数据库快照只恢复索引，重导原件必须让内核核对磁盘字节。
       const r = envelope(
         await bridge.assetPut(
           p.buffer,
@@ -65,7 +60,6 @@ export function createIpcAssetStore(bridge: AssetBridge, urlOf: (hash: string) =
       if (meta.hash !== p.hash) {
         throw new Error(`asset hash mismatch: renderer=${p.hash} main=${meta.hash}`)
       }
-      known.set(meta.hash, meta)
       return meta
     },
 
@@ -75,7 +69,6 @@ export function createIpcAssetStore(bridge: AssetBridge, urlOf: (hash: string) =
       if (r.status !== 'ok') throw new Error(`asset put failed: ${String(r.status ?? 'unknown')}`)
       const meta = assetMetaFrom(r.meta)
       if (!meta) throw new Error('asset put reply has no meta')
-      known.set(meta.hash, meta)
       return meta
     },
 
@@ -90,8 +83,6 @@ export function createIpcAssetStore(bridge: AssetBridge, urlOf: (hash: string) =
         // 坏行**不 reject 整库**：只是一份资产显示 missing，其余照常
         if (meta) rows.push(meta)
       }
-      known.clear()
-      for (const m of rows) known.set(m.hash, m)
       return rows
     },
 
@@ -120,7 +111,6 @@ export function createIpcAssetStore(bridge: AssetBridge, urlOf: (hash: string) =
               : []
           })
         : []
-      for (const h of deleted) known.delete(h)
       return { deleted, failed }
     },
   }

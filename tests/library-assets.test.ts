@@ -4,8 +4,7 @@
  * 判据（新的四条不变量一一对应）：
  *   ① **一图一行一文件**：字节在 `assets/<hh>/<hash>.<ext>`，元信息在 `qua.db` 的
  *      `assets` 表里 —— 目录里**没有** `.json` 侧车（那是第二个 store，与正文没有事务关系）；
- *   ② **字节只增、行才说话**：`put` 先写文件再写行 ⇒ 崩溃只会多出孤儿文件，
- *      任何一行指向的文件一定还在（DB 回滚不会产生坏引用）；
+ *   ② 先发布字节再写行，重新导入会修复快照恢复后缺失或损坏的文件；
  *   ③ **后缀只写不读**：它是 `mime` 的投影，给 Finder／外部工具看；类型只从行里来；
  *   ④ **`reindex()` 是「外人给的字节」的唯一入口**：导入／修复／旧库迁移同一个动作 ——
  *      它会补后缀、会校验「名字与内容一致」（内容寻址的意义就在这里），
@@ -15,7 +14,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import fs, {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync,
+} from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createFolderAssetStore } from '../src/kernel/library/assets.ts'
@@ -74,6 +76,148 @@ test('put：内容寻址 —— 同一份字节两次入库只有一行、一个
   assert.equal(store.rows().length, 1, '一行')
   assert.deepEqual(readdirSync(join(lib.assets, a.hash.slice(0, 2))), [`${a.hash}.png`], '一个文件，没有侧车')
   lib.close()
+})
+
+for (const method of ['put', 'putByHash', 'putFromPath', 'putByHashFile'] as const) {
+  test(`${method}：正常文件保留时间，重新导入修复缺失、截断和同长度损坏，保留首次元信息`, async (t) => {
+    const lib = tmpLibrary()
+    t.after(lib.close)
+    const original = new Uint8Array(140_003)
+    original.set(pngHead())
+    original[130_000] = 1
+    const mime = 'image/png'
+    const first = await createFolderAssetStore(lib.db, lib.assets).put(original, mime, { w: 100, h: 90 })
+    const store = createFolderAssetStore(lib.db, lib.assets)
+    const { hash } = first
+    const target = store.locate(hash)!.path
+    const source = join(lib.assets, '..', 'source.png')
+    const tmp = join(lib.assets, '..', 'download.tmp')
+    writeFileSync(source, original)
+    const reimport = async () => {
+      switch (method) {
+        case 'put': return store.put(original, mime)
+        case 'putByHash': return store.putByHash(hash, original, mime)
+        case 'putFromPath': return store.putFromPath(source)
+        case 'putByHashFile':
+          writeFileSync(tmp, original)
+          return store.putByHashFile(hash, tmp, mime)
+      }
+    }
+    utimesSync(target, 100, 100)
+    const mtime = statSync(target).mtimeMs
+    assert.deepEqual(await reimport(), first)
+    assert.equal(statSync(target).mtimeMs, mtime)
+    const altered = original.slice()
+    altered[130_000] ^= 1
+    for (const damage of [null, original.subarray(0, 33), altered]) {
+      if (damage) writeFileSync(target, damage)
+      else rmSync(target)
+      assert.deepEqual(await reimport(), first)
+      assert.ok(Buffer.from(store.read(hash)!).equals(original), `原件未修复，旧文件长度 ${damage?.length ?? 0}`)
+      assert.deepEqual(store.rows(), [first])
+      assert.equal(existsSync(tmp), false)
+      assert.deepEqual(readdirSync(lib.assets), [hash.slice(0, 2)])
+      assert.deepEqual(readdirSync(join(lib.assets, hash.slice(0, 2))), [`${hash}.png`])
+    }
+  })
+}
+
+test('原件校验失败、文件只读或校验短读时拒绝替换，旧文件和索引不动', async (t) => {
+  const lib = tmpLibrary()
+  t.after(lib.close)
+  const store = createFolderAssetStore(lib.db, lib.assets)
+  const original = bytes('original')
+  const broken = bytes('damaged!')
+  const meta = await store.put(original, 'text/plain')
+  const dest = store.locate(meta.hash)!.path
+  const tmp = join(lib.assets, '..', 'bad-download.tmp')
+  writeFileSync(tmp, broken)
+  assert.throws(() => store.putByHash(meta.hash, broken, meta.mime), /hash mismatch/)
+  assert.throws(() => store.putByHashFile(meta.hash, tmp, meta.mime), /hash mismatch/)
+  assert.equal(existsSync(tmp), false)
+  assert.deepEqual(store.read(meta.hash), original)
+  const read = t.mock.method(fs, 'readSync', () => 0)
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(store.put(original, meta.mime), /short read|changed/i)
+  } finally {
+    read.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.deepEqual(store.read(meta.hash), original)
+  writeFileSync(dest, broken)
+  chmodSync(dest, 0o444)
+  try {
+    await assert.rejects(store.put(original, meta.mime))
+  } finally {
+    chmodSync(dest, 0o644)
+  }
+  assert.deepEqual(store.read(meta.hash), broken)
+  assert.deepEqual(store.rows(), [meta])
+})
+
+test('重命名被占用时不破坏旧文件，路径与字节两类临时文件都清掉', async (t) => {
+  const lib = tmpLibrary()
+  t.after(lib.close)
+  const store = createFolderAssetStore(lib.db, lib.assets)
+  const original = pngHead()
+  const broken = bytes('damaged')
+  const meta = await store.put(original, 'image/png')
+  const dest = store.locate(meta.hash)!.path
+  const tmp = join(lib.assets, '..', 'download.tmp')
+  writeFileSync(dest, broken)
+  writeFileSync(tmp, original)
+  const rename = t.mock.method(fs, 'renameSync', () => { throw new Error('destination busy') })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(store.put(original, meta.mime), /destination busy/)
+    await assert.rejects(store.putFromPath(tmp), /destination busy/)
+    assert.throws(() => store.putByHashFile(meta.hash, tmp, meta.mime), /destination busy/)
+  } finally {
+    rename.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(existsSync(tmp), false)
+  assert.deepEqual(store.read(meta.hash), broken)
+  assert.deepEqual(store.rows(), [meta])
+  assert.deepEqual(readdirSync(lib.assets), [meta.hash.slice(0, 2)])
+  assert.deepEqual(readdirSync(join(lib.assets, meta.hash.slice(0, 2))), [`${meta.hash}.png`])
+})
+
+test('下载跨卷时先在目标卷校验副本，复制不完整保留旧文件，再试可修复', async (t) => {
+  const lib = tmpLibrary()
+  t.after(lib.close)
+  const store = createFolderAssetStore(lib.db, lib.assets)
+  const original = pngHead()
+  const broken = bytes('broken')
+  const meta = await store.put(original, 'image/png', { w: 96, h: 60 })
+  const dest = store.locate(meta.hash)!.path
+  const tmp = join(lib.assets, '..', 'download.tmp')
+  writeFileSync(dest, broken)
+  writeFileSync(tmp, original)
+  const move = fs.renameSync
+  const rename = t.mock.method(fs, 'renameSync', (from: string, to: string) => {
+    if (from === tmp) throw Object.assign(new Error('cross-device'), { code: 'EXDEV' })
+    move(from, to)
+  })
+  const copy = t.mock.method(fs, 'copyFileSync', (_from: string, to: string) => writeFileSync(to, original.slice(0, 2)))
+  syncBuiltinESMExports()
+  try {
+    assert.throws(() => store.putByHashFile(meta.hash, tmp, meta.mime), /hash mismatch/)
+    assert.deepEqual(store.read(meta.hash), broken)
+    assert.equal(existsSync(tmp), false)
+    copy.mock.restore()
+    syncBuiltinESMExports()
+    writeFileSync(tmp, original)
+    assert.deepEqual(store.putByHashFile(meta.hash, tmp, meta.mime), meta)
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+  assert.ok(rename.mock.callCount() >= 2)
+  assert.equal(existsSync(tmp), false)
+  assert.deepEqual(store.read(meta.hash), original)
+  assert.deepEqual(readdirSync(join(lib.assets, meta.hash.slice(0, 2))), [`${meta.hash}.png`])
 })
 
 test('put：按 hash 前两位分桶，文件名是 `<hash>.<ext>`（Finder 能预览）', async () => {

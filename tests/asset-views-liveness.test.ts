@@ -21,7 +21,8 @@ import {
   settlePendingAssets,
   useAssetStore,
 } from '../src/view/asset-views.ts'
-import type { AssetMeta, AssetStorePort } from '../src/core/index.ts'
+import type { AssetMeta } from '../src/core/infra/assets.ts'
+import type { AssetStorePort } from '../src/core/storage/asset-port.ts'
 
 const HASH = 'c'.repeat(64)
 const HASH2 = 'd'.repeat(64)
@@ -40,6 +41,30 @@ function fakePort(): AssetStorePort {
 const meta: AssetMeta = { hash: HASH, mime: 'image/png', size: 128, createdAt: 1 }
 const meta2: AssetMeta = { hash: HASH2, mime: 'image/png', size: 256, createdAt: 2 }
 
+test('本机补回已报错或在途的原件时先恢复再通知，重复导入和同值索引刷新不再通知', async () => {
+  const port = fakePort()
+  useAssetStore(port)
+  const changes: string[][] = []
+  const off = onAssetsChange((keys) => changes.push(keys.map(key => `${key}:${assetViewOf(key).state}`)))
+  try {
+    primeAsset(meta)
+    assert.deepEqual(changes, [], '普通新图由插入命令自己画')
+    markAssetMissing(HASH.toUpperCase())
+    markAssetsPending([HASH2])
+    changes.length = 0
+    primeAsset({ ...meta, hash: HASH.toUpperCase() })
+    primeAsset(meta2)
+    primeAsset(meta)
+    settlePendingAssets([HASH2])
+    port.index = async () => [meta, meta2]
+    await loadAssetIndex()
+    assert.deepEqual(changes, [[`${HASH}:ready`], [`${HASH2}:ready`]])
+  } finally {
+    off()
+    useAssetStore(null)
+  }
+})
+
 test('同步下载的资产：登记进索引并通知引用者重画（否则停在 missing 到刷新）', () => {
   useAssetStore(fakePort())
   const changed: (readonly string[])[] = []
@@ -47,7 +72,10 @@ test('同步下载的资产：登记进索引并通知引用者重画（否则�
   try {
     assert.equal(assetViewOf(HASH).state, 'missing', '装载快照里没有这份字节')
 
-    primeFetchedAssets([meta, meta2])
+    markAssetMissing(HASH)
+    markAssetsPending([HASH2])
+    changed.length = 0
+    primeFetchedAssets([meta, meta2, { ...meta, hash: HASH.toUpperCase() }])
 
     assert.deepEqual(changed, [[HASH, HASH2]], '一批字节只通知一次：订阅者按整组扫描，不逐份重扫森林')
     const view = assetViewOf(HASH)
