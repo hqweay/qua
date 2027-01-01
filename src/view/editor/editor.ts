@@ -973,14 +973,10 @@ export interface ViewEvents {
   coverClear?: (blockId: string) => void
 }
 
-/**
- * 一次编辑期开始前的快照（**只记正文**）。
- *
- * 地址不在这里：正文是描述，写它不改地址；地址只有「显式改名」一条写路径。
- * 旧实现连 `_alias` 一起记、在提交时改地址，于是每敲一次字都可能重命名一次。
- */
 interface EditBase {
   id: string
+  /** 只有本编辑期已确认的输入才在离行时补时间。撤销或重载清掉编辑期，归属一起失效。 */
+  edit?: { owner: string | UndoCapture; modified: number }
 }
 
 /**
@@ -1187,30 +1183,7 @@ export class BlockEditor {
       this.viewListeners.delete(fn)
     }
   }
-  /**
-   * **进入这次编辑时**那一行是什么（正文 ＋ 地址）。
-   *
-   * 为什么要有它：校验放在编辑边界，而离开那一刻正文已经被敲进去了 —— 要回滚就得知道
-   * 「改名前」是什么。记在**第一次把 DOM 同步进模型之前**（`syncFromDom` 的第一笔），
-   * 而不是聚焦那一刻：聚焦之后、第一次敲键之前，别处命令也可能合法地改过这一块，
-   * 那不属于「这次编辑」，不该被回滚带走。
-   */
   private editBase: EditBase | null = null
-  /**
-   * 这个编辑期里**有没有内容落进过模型**（见 `stampEdited`）。
-   *
-   * 为什么不在边界上「比内容」：编辑期的起点在**第一次落字之前**，落字那一刻
-   * `syncFromDom` 会 `beginEdit` 重开一个编辑期 —— 等边界到来时「起点」早就等于
-   * 此刻了，比较永远相等。真正要记的是「这段时间里写没写过」这一位。
-   */
-  /**
-   * 这个编辑期里**被写过**的块：到边界时给它们记一次修改时间。
-   *
-   * ⚠️ 为什么是「按块 id 的集合」而不是一个布尔：编辑期会在**每一笔输入**上重开
-   *    （`syncFromDom` → `beginEdit` → `rebase`），一个布尔标记会被那次重开清掉，
-   *    于是边界永远看不到「写过」。块的粒度不受编辑期怎么切的影响。
-   */
-  private edited = new Set<string>()
   /**
    * 组合期写进模型、但当拍按规则不能重画的行。组合结束那一拍若 runs 已与模型相同，
    * 按这里补一次内容形状重画：不逐项列举空内容派生的 DOM 属性
@@ -1375,7 +1348,6 @@ export class BlockEditor {
             : { mode: 'entry', kind: 'other', ...(this.sel ? { sel: this.sel } : {}) }
           : undefined
         const r = o.write(task, source ?? this, {
-          ...opts,
           ...(undo ? { undo } : {}),
           /**
            * 事务出口的捕获并进**当前动作**的袋子：一次结构动作可能拆成几笔写，
@@ -1384,6 +1356,7 @@ export class BlockEditor {
           capture: (u) => {
             this.entryCap = this.entryCap ? mergeCapture(this.entryCap, u) : u
           },
+          ...opts,
         })
         // 模型写了 ⇒ 备注标记可能要跟上（内容变了锚跟着动、锚本身被增删）
         this.scheduleAnnoPaint()
@@ -4517,23 +4490,27 @@ export class BlockEditor {
     // 组合期不提交：IME 的预编辑还不是这次编辑的结束
     if (this.probe.isComposing) return { ok: true }
     this.rebase(b)
-    this.stampEdited(b)
+    const edit = base.edit
+    if (edit && edit.modified === b.modified) {
+      const at = Date.now()
+      const { owner } = edit
+      const stamp = (tx: Tx) => tx.patch(id, (x) => (x.modified = at))
+      // 仍在这次输入自己的分组内就随原袋提交；已收口的动作只补原条目的重做时间。
+      if (owner === this.remoteAction || owner === this.entryCap) this.write(stamp)
+      else this.write(stamp, this, {
+        ...(typeof owner === 'string' ? { undo: { mode: 'finish-edit', action: owner, block: id } as const } : {}),
+        capture: (u) => {
+          if (typeof owner !== 'string') this.undo.finishEdit(id, owner, u)
+        },
+      })
+    }
     return { ok: true }
   }
 
-  /**
-   * 记下「这一块刚被显式改过」：内容没变就什么都不做。
-   *
-   * 判据是**整块内容**：`syncFromDom` 已经逐笔把字写进模型，边界的职责只剩「宣布到这里
-   * 算一次改动」；拿「这次有没有写」当判据会把「只移动了光标」也算成改动。
-   */
-  private stampEdited(b: Block): void {
-    // 判据是「这次编辑期里**真的写进过模型**」：`syncFromDom` 把新内容落进模型、
-    // 又确实变了时才在这里记下这一块。
-    if (!this.edited.has(b.id)) return
-    this.edited.delete(b.id)
-    const at = Date.now()
-    this.write((tx) => tx.patch(b.id, (x) => (x.modified = at)))
+  private rememberEdit(id: string): void {
+    const cells = this.entryCap?.after.find((s) => s.id === id)?.cells
+    const owner = this.remoteAction ?? this.entryCap
+    if (cells && owner) this.editBase = { id, edit: { owner, modified: cells.modified } }
   }
 
   /** 换一个编辑期：先把上一块交出去（换块就是上一次编辑的结束），再记下这一块此刻的样子 */
@@ -4723,14 +4700,15 @@ export class BlockEditor {
     if (sameRuns(next, block.content)) {
       // 组合期写过的行在结束这一拍补一次内容形状重画（占位／提示／空锚都是内容派生的 DOM 形状）
       if (reRender && this.contentRepaintPending.delete(id)) {
+        // 终文可能和最后一拍预编辑相同；取消时已回到分组前的正文，保留此前输入的归属。
+        const before = this.entryCap?.before.find((s) => s.id === id)?.cells
+        if (before && !sameRuns(before.content, next)) this.rememberEdit(id)
         const caret = this.sel ? this.sel.aOff : null
         this.renderBlock(id, true)
         if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(block.content)))
       }
       return
     }
-    // 这一块真的落过字 ⇒ 到边界时记一次「块被改过」（时刻只在边界写，见 `stampEdited`）
-    this.edited.add(id)
     const prevLen = plainLen(block.content)
     const kind = plainLen(next) < prevLen ? 'delete' : 'insert'
     const at = Date.now()
@@ -4747,6 +4725,7 @@ export class BlockEditor {
     this.write((tx) => {
       tx.patch(id, (b) => writeBlockContent(b, next))
     })
+    if (!this.probe.isComposing) this.rememberEdit(id)
     const caret = this.sel ? this.sel.aOff : null
     this.finishUndoEntry(kind, at)
     // 普通打字/退格不传 reRender，但「普通引用 ↔ 引用块」身份翻转时必须重画该行，
@@ -5573,12 +5552,7 @@ export class BlockEditor {
     const nextContent = hit.block.content.map((r) => (r.t === 'math' && r.id === runId ? patched : r))
     this.beginUndoEntry()
     this.commitContent(hit.block.id, nextContent, 'other')
-    /**
-     * **程序化改原子不是「在行里打字」**：关浮层时 `commitEdit` 会把这次编辑期收口，
-     * 若 `edited` 里还留着这一块，就会再写一条「只改 modified」的空条目——⌘Z
-     * 先撤到它，看起来像公式没撤销。原子写入自己已经是完整的一笔；边界不再补账。
-     */
-    this.edited.delete(hit.block.id)
+    if (this.editBase?.id === hit.block.id) this.rebase(hit.block)
     return true
   }
 

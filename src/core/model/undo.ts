@@ -6,6 +6,7 @@
  * 现取一份「现在」的快照 —— 那正是旧实现每次 ⌘Z 都要付的第二笔整库序列化。
  */
 import type { Sel } from './selection.ts'
+import { sameRuns } from './runs.ts'
 import type { UndoCapture } from '../kb/scoped.ts'
 import { mergeCapture, mergeStates } from '../kb/scoped.ts'
 
@@ -36,6 +37,8 @@ export interface DeviceUndoStep {
 export interface UndoEntry extends UndoCapture {
   sel: Sel | null
   kind: UndoKind
+  /** 连续击键合并后，只有最后一笔的收尾可以更新这条记录。 */
+  action?: string
   at: number
   /**
    * **撤销那一刻**的选区（不是「改动之后」）：重做回到这里。
@@ -112,7 +115,7 @@ export class UndoStack {
     sel: Sel | null,
     kind: UndoKind,
     at: number,
-    opts: { standalone?: boolean } = {},
+    opts: { standalone?: boolean; action?: string } = {},
   ): boolean {
     if (capture === null) return false
     const last = this.past[this.past.length - 1]
@@ -121,17 +124,18 @@ export class UndoStack {
       last !== undefined &&
       last.standalone !== true &&
       last.kind === kind &&
-      (kind === 'insert' || kind === 'delete' || kind === 'mark') &&
+      (kind === 'mark' || ((kind === 'insert' || kind === 'delete') && last.after[0]?.id === capture.after[0]?.id)) &&
       at >= last.at &&
       at - last.at <= this.mergeWindowMs
     this.future = []
     if (mergeable && last) {
       last.before = mergeStates(last.before, capture.before, 'first')
       last.after = mergeStates(last.after, capture.after, 'last')
+      last.action = opts.action
       last.at = at
       return false
     }
-    this.past.push({ ...capture, sel, kind, at, ...(opts.standalone === true ? { standalone: true } : {}) })
+    this.past.push({ ...capture, sel, kind, at, ...opts })
     if (this.past.length > 500) this.past.shift()
     return true
   }
@@ -158,7 +162,21 @@ export class UndoStack {
     const bag = this.actions.get(action)
     if (!bag) return false
     this.actions.delete(action)
-    return this.record(bag.capture, bag.sel, kind, at, { standalone: opts.standalone !== false })
+    return this.record(bag.capture, bag.sel, kind, at, { standalone: opts.standalone !== false, action })
+  }
+
+  /** 离开编辑行才写时间。仅给原动作补重做后态，不新增历史，也不清 redo。 */
+  finishEdit(id: string, owner: string | UndoCapture, stamp: UndoCapture): void {
+    const last = this.peekUndo()
+    const cells = last?.after.find((s) => s.id === id)?.cells
+    if (!last || !cells) return
+    // 宿主按动作名，本地按最后一次写入的格（连续击键合并会重建 after 数组）。
+    if (typeof owner === 'string' ? last.action !== owner : owner.after.find((s) => s.id === id)?.cells !== cells) return
+    const before = stamp.before.find((s) => s.id === id)?.cells
+    const after = stamp.after.find((s) => s.id === id)?.cells
+    if (!before || !after || cells.modified !== before.modified || !sameRuns(cells.content, before.content)) return
+    cells.modified = after.modified
+    last.standalone = true
   }
 
   /** 放弃一个尚未收口的动作袋（候选取消 / 预编辑回滚）：不落条目、不碰 redo。 */

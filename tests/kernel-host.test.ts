@@ -410,6 +410,41 @@ test('宿主契约：撤销/重做由宿主账本执行并广播 op；动作袋�
   assert.ok(redo.result.ops.length > 0)
 })
 
+test('编辑收尾只更新原动作的重做时间，写盘和跨窗广播照常，主动改时间仍独占一步', async (t) => {
+  const { seed, ask, events } = await fixture(t)
+  const typed = { ...seed, content: mkBlock('seed한').content }
+  const stamped = { ...typed, modified: seed.modified + 100 }
+  const deliberate = { ...stamped, modified: seed.modified + 200 }
+  const read = async () => {
+    const row = (await ask('win-b', { op: 'call', method: 'blocks', args: [[seed.id]] })).result.rows.blocks[0]
+    return { content: JSON.parse(row.content), modified: row.modified }
+  }
+  const tx = async (before: typeof seed, after: typeof seed, undo: unknown) => {
+    const res = await ask('win-a', { op: 'tx', ops: diff([before], [after]), meta: { origin: 'user', undo } })
+    assert.ok(res.ok)
+    return res.result.recorded
+  }
+  const step = async (op: 'undo' | 'redo', expected: typeof seed) => {
+    const res = await ask('win-a', { op })
+    assert.ok(res.ok)
+    assert.deepEqual(await read(), { content: expected.content, modified: expected.modified })
+    return res.result.ops
+  }
+  const action = 'commit-ko'
+  await tx(seed, typed, { mode: 'action', action })
+  await ask('win-a', { op: 'undo/action-finish', action, kind: 'other', standalone: false })
+  const boundary = await tx(typed, stamped, { mode: 'finish-edit', action, block: seed.id })
+  assert.deepEqual(await read(), { content: typed.content, modified: stamped.modified })
+  assert.deepEqual(events.b!.filter((e) => e.event === 'change').at(-1).body.ops, diff([typed], [stamped]))
+  await tx(stamped, deliberate, { mode: 'entry', kind: 'other' })
+  await step('undo', stamped)
+  await step('undo', seed)
+  const redone = await step('redo', stamped)
+  assert.deepEqual(redone[0].value, { content: typed.content, modified: stamped.modified })
+  await step('redo', deliberate)
+  assert.equal(boundary, false)
+})
+
 test('机器 API 占用旧别名时拒绝 UI undo，释放后可重试且落盘不丢 owner', async (t) => {
   const a = mkBlock('A', { props: { _aliases: ['old'] } })
   a.id = 'alias-owner-a'

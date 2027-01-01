@@ -11,6 +11,7 @@ import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { mkBlock, writeBlockContent, type Block } from '../src/core/model/model.ts'
 import { plainText, textRuns } from '../src/core/model/runs.ts'
+import { dropMove, dropRefused } from '../src/core/model/tree.ts'
 import { forestFingerprint } from '../src/core/kb/diff.ts'
 
 function fixture() {
@@ -88,6 +89,77 @@ test('撤销合并窗口：只合并非负且不超过 1200ms 的间隔', () => 
   }
   assert.equal(depthAt(3_200), 1, '窗口右边界包含 1200ms')
   assert.equal(depthAt(3_201), 2, '窗口之外独占一步')
+})
+
+test('编辑收尾不截断重做，不用同一块的上一笔主动时间或别的动作接收迟到的时间', () => {
+  const { a, store, kb } = fixture()
+  const manual = a.modified + 1
+  edit(kb, store, 'other', (tx) => tx.patch(a.id, (x) => (x.modified = manual)))
+  const typed = kb.tx((tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('甲x'))))
+  store.absorbAction('type', typed.undo, null)
+  store.finishAction('type', 'insert')
+  store.undo('me', null)
+  const late = kb.tx((tx) => tx.patch(a.id, (x) => (x.modified = manual + 1)))
+  store.undoStack.finishEdit(a.id, 'type', late.undo)
+  assert.equal(store.undoStack.depth(), 1)
+  assert.equal(store.undoStack.redoDepth(), 1)
+  assert.equal(store.undoStack.peekUndo()!.after[0]!.cells!.modified, manual)
+  store.redo('me', null)
+  assert.equal(plainText(a.content), '甲x')
+  assert.equal(a.modified, manual)
+})
+
+test('编辑收尾只归最后一次击键，连续打字合并，换行打字各自可撤销', () => {
+  const { a, b, store, kb } = fixture()
+  for (const [action, text, at] of [['k1', '甲x', 1000], ['k2', '甲xy', 1100]] as const) {
+    const r = kb.tx((tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns(text))))
+    store.absorbAction(action, r.undo, null)
+    store.undoStack.finishAction(action, 'insert', at, { standalone: false })
+  }
+  const original = a.modified
+  const stamp = kb.tx((tx) => tx.patch(a.id, (x) => (x.modified = original + 1)))
+  store.undoStack.finishEdit(a.id, 'k1', stamp.undo)
+  assert.equal(store.undoStack.peekUndo()!.after[0]!.cells!.modified, original, '先前击键的迟到收尾不可接管最新一笔')
+  store.undoStack.finishEdit(a.id, 'k2', stamp.undo)
+  assert.equal(store.undoStack.depth(), 1)
+  edit(kb, store, 'insert', (tx) => tx.patch(b.id, (x) => writeBlockContent(x, textRuns('乙z'))), 1150)
+  assert.equal(store.undoStack.depth(), 2)
+  store.undo('me', null)
+  assert.equal(plainText(b.content), '乙')
+  assert.equal(plainText(a.content), '甲xy')
+  assert.equal(a.modified, original + 1)
+  store.undo('me', null)
+  assert.equal(plainText(a.content), '甲')
+  assert.equal(a.modified, original)
+  store.redo('me', null)
+  assert.equal(plainText(a.content), '甲xy')
+  assert.equal(a.modified, original + 1)
+})
+
+test('编辑收尾在时间戳未变时也不能合并两行打字', () => {
+  const { a, b, store, kb } = fixture()
+  edit(kb, store, 'insert', (tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('甲x'))), 1100)
+  edit(kb, store, 'insert', (tx) => tx.patch(b.id, (x) => writeBlockContent(x, textRuns('乙y'))), 1101)
+  assert.equal(store.undoStack.depth(), 2)
+  store.undo('me', null)
+  assert.equal(plainText(a.content), '甲x')
+  assert.equal(plainText(b.content), '乙')
+})
+
+test('编辑收尾本地捕获同样保持原来的时间、正文和修改后的重做时间', () => {
+  const { a, store, kb } = fixture()
+  const original = a.modified
+  const typed = kb.tx((tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('甲x'))))
+  store.record(typed.undo, null, 'insert', 1)
+  const stamp = kb.tx((tx) => tx.patch(a.id, (x) => (x.modified = original + 1)))
+  store.undoStack.finishEdit(a.id, typed.undo, stamp.undo)
+  assert.equal(store.undoStack.depth(), 1)
+  store.undo('me', null)
+  assert.equal(a.modified, original)
+  assert.equal(plainText(a.content), '甲')
+  store.redo('me', null)
+  assert.equal(a.modified, original + 1)
+  assert.equal(plainText(a.content), '甲x')
 })
 
 test('空捕获不清 redo：零写动作不切断重做，真写才切断', () => {
@@ -170,6 +242,39 @@ test('移动：撤销回到原父/原前兄弟，重做回到新位', () => {
   assert.equal(forestFingerprint(store.blocks), fp0)
   store.redo('me', null)
   assert.equal(forestFingerprint(store.blocks), fp1)
+})
+
+test('带引用的子树先同级重排再跨根，拖入后代被拒后撤销一次只退跨根移动', () => {
+  const target = mkBlock('落点')
+  const sibling = mkBlock('同级')
+  const leaf = mkBlock('孙项')
+  const moving = mkBlock([{ id: 'link', t: 'ref', to: target.id }])
+  moving.children = [{ ...mkBlock('子项'), children: [leaf] }]
+  const left = { ...mkBlock('左'), children: [moving, sibling] }
+  const right = { ...mkBlock('右'), children: [target] }
+  const store = new BlockStore([left, right])
+  const kb = new MemoryKb(store)
+  const drag = (to: Block, zone: 'after' | 'inside'): boolean => {
+    const doc = { roots: store.blocks }
+    const plan = dropMove(doc, moving.id, to.id, zone)
+    assert.equal(dropRefused(doc, moving.id, to.id, zone), !plan)
+    if (!plan) return false
+    edit(kb, store, 'structural', (tx) => tx.move(moving.id, plan.parentId, plan.index))
+    return true
+  }
+  const links = () => kb.backrefBlocksOf(target.id).map((r) => [r.blockId, r.rootId])
+  assert.ok(drag(sibling, 'after'))
+  assert.deepEqual(left.children.map((b) => b.id), [sibling.id, moving.id])
+  const first = forestFingerprint(store.blocks)
+  assert.ok(drag(target, 'inside'))
+  assert.equal(kb.parentOf(moving.id)?.id, target.id)
+  assert.deepEqual(links(), [[moving.id, right.id]])
+  const second = forestFingerprint(store.blocks)
+  assert.equal(drag(leaf, 'inside'), false)
+  assert.equal(forestFingerprint(store.blocks), second)
+  store.undo('me', null)
+  assert.equal(forestFingerprint(store.blocks), first)
+  assert.deepEqual(links(), [[moving.id, left.id]])
 })
 
 test('一次事务动多块：一次撤销全部退回', () => {

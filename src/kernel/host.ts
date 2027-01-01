@@ -716,6 +716,9 @@ export class KernelHost {
           Date.now(),
           undo.standalone === true ? { standalone: true } : {},
         )
+      case 'finish-edit':
+        this.model.store.undoStack.finishEdit(undo.block, undo.action, capture)
+        return false
       case 'action':
         this.model.store.undoStack.absorbAction(undo.action, capture, (undo.sel ?? null) as Sel | null)
         return true

@@ -32,6 +32,7 @@ export interface KernelError {
 export type KernelUndo =
   | { mode: 'entry'; kind?: UndoKind; standalone?: boolean; sel?: unknown }
   | { mode: 'action'; action: string; sel?: unknown }
+  | { mode: 'finish-edit'; action: string; block: string }
   | { mode: 'none' }
 
 export interface KernelTxMeta {
