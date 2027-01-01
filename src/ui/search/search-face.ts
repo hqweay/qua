@@ -470,6 +470,7 @@ export class SearchFace {
       // 两面都可编辑；只读与高亮基名都由 `faceChrome` 定（key 已按本次宿主领过）
       readOnly: chrome.previewReadOnly,
       highlightKey,
+      ocrHashesOf: (id) => this.rows.find((v) => v.blockId === id)?.ocrHashes,
       noteOf: (id) => {
         const row = this.rows.find((v) => v.blockId === id)
         const via = row && viaTextOf(row)

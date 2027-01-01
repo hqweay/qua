@@ -11,6 +11,7 @@ import { searchPathLabel } from '../../core/relations/ref.ts'
 import { tagNamesOf } from '../../core/search/document.ts'
 import { identityFacetOf } from '../../core/search/identity-name.ts'
 import { matchedNameOf, matchSourcesOf } from '../../core/search/match-source.ts'
+import { assetHashesOf } from '../../core/search/ocr-source.ts'
 import { termMatchesText } from '../../core/search/pinyin-match.ts'
 import { highlightSnippet, markNameParts, scanTerms, termsMatch } from '../../core/search/query.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
@@ -45,6 +46,8 @@ export interface HitView {
    * 单行含全部词。行尾「经由」按这份清单说话，而不是只报第一个来源。
    */
   sources?: FtsSource[]
+  /** 只认单张图能独立解释的词，来源行可能由多张图拼成。 */
+  ocrHashes?: string[]
   /**
    * 这一行是**按发音**命中的（拼音全拼或首字母），字面文本里没有查询词。
    *
@@ -83,7 +86,16 @@ export function describeHit(
    * 跨来源，服务层此时不归因到单一行，这里就得把每个贡献词的来源都算出来。
    */
   const needSourceText = term.trim() !== '' && (hit.source === undefined || !hasLineHit)
-  const matches = needSourceText ? matchSourcesOf((id) => kb.get(id), b.id, term, ocrTextOf) : []
+  const queryTerms = scanTerms(term)
+  const ocrHashes: string[] = []
+  const readOcr = ocrTextOf && ((hash: string) => {
+    const value = ocrTextOf(hash)
+    if (value && queryTerms.some((t) => termMatchesText(value, t))) ocrHashes.push(hash)
+    return value
+  })
+  const matches = needSourceText ? matchSourcesOf(kbGet, b.id, term, readOcr) : []
+  // 正文已能解释整句时跳过了来源投影，索引给出的 OCR 来路仍须逐图核实。
+  if (hasLineHit && hit.source === 'ocr' && readOcr) assetHashesOf(b, kbGet).forEach(readOcr)
   /**
    * 来源清单：索引直给的来源优先，其后是可搜文本里确实含词的来源。
    * 多词跨来源时没有单一来源能代表整次命中——清单交给渲染层拼「经由正文·属性」。
@@ -181,7 +193,6 @@ export function describeHit(
    * `sb 712` 的 sb 在标签上按首字母命中）。扫描降级与 FTS 用同一份来源投影判据，
    * 扫描本来就走同一套发音谓词，不能给它贴相反标签。
    */
-  const queryTerms = scanTerms(term)
   const literalTerms = new Set(matches.flatMap((m) => m.terms))
   const missingLiteral = queryTerms.some((t) => !literalTerms.has(t))
   const hasPinyinHit = matches.some((m) => (m.pinyinTerms?.length ?? 0) > 0)
@@ -198,6 +209,7 @@ export function describeHit(
     ...(source ? { source } : {}),
     ...(identity ? { group: 'identity' as const } : {}),
     ...(sources.length > 0 ? { sources } : {}),
+    ...(ocrHashes.length > 0 ? { ocrHashes } : {}),
     ...(byPinyin ? { byPinyin: true } : {}),
   }
 }

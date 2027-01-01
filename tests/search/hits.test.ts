@@ -295,3 +295,39 @@ test('行内元素命中：按链接 URL 搜时整句保留，URL 附在句尾�
   assert.ok(joined.includes('见官网说明'), `整句应在行上：${joined}`)
   assert.ok(view.parts.some((p) => p.mark && p.text === 'example'), 'URL 命中词标出')
 })
+
+test('一块多图只标实际贡献查询词的资产，跨正文、属性与拼音，重复引用只读一次', () => {
+  const [body, inline, prop, other] = ['a', 'b', 'c', 'd'].map(c => c.repeat(64))
+  const field = mkPropDef('附件', 'asset', { _cardinality: 'many' })
+  const b = mkBlock([
+    { t: 'text', v: '采购' },
+    { t: 'asset', id: 'one', asset: inline },
+    { t: 'asset', id: 'two', asset: other },
+  ], { props: { _asset: body, [field.id]: [inline, prop] } })
+  const data = new Map([[body, '收货'], [inline, '发票'], [prop, '编号 Ab123'], [other, '合计']])
+  const reads: string[] = []
+  const view = describeHit(client([field, b]), { blockId: b.id, score: 0 }, '采购 fapiao ab123', hash => {
+    reads.push(hash)
+    return data.get(hash)
+  })
+  assert.deepEqual(view?.ocrHashes, [inline, prop])
+  assert.deepEqual(reads, [body, inline, other, prop])
+  assert.deepEqual(view?.sources, ['content', 'ocr'])
+  assert.equal(view?.byPinyin, true)
+})
+
+test('OCR 来路本身不能定位图片，缓存缺失、空词、文件名或跨图拼音都不猜', () => {
+  const left = 'a'.repeat(64)
+  const right = 'b'.repeat(64)
+  const b = mkBlock([{ id: 'left', t: 'asset', asset: left, label: '发票' }, { id: 'right', t: 'asset', asset: right }])
+  const kb = client([b])
+  const hit = { blockId: b.id, score: 0, source: 'ocr' as const }
+  const split = (hash: string) => hash === left ? '发' : '票'
+  assert.equal(describeHit(kb, hit, '发票')?.ocrHashes, undefined)
+  assert.equal(describeHit(kb, hit, '发票', split)?.ocrHashes, undefined)
+  assert.equal(describeHit(kb, hit, 'fapiao', split)?.ocrHashes, undefined)
+  assert.equal(describeHit(kb, hit, '', split)?.ocrHashes, undefined)
+  assert.deepEqual(describeHit(kb, hit, '票', split)?.ocrHashes, [right])
+  const body = mkBlock('发票', { props: { _asset: left } })
+  assert.deepEqual(describeHit(client([body]), { ...hit, blockId: body.id }, '发票', () => '发票')?.ocrHashes, [left])
+})

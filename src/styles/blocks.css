@@ -5723,7 +5723,8 @@
   font-size: var(--ui-fs-xs);
   font-weight: var(--ui-fw-medium);
 }
-/* 页内查找的当前 OCR 命中：只描资产外轮廓，不改尺寸与布局 */
+/* 页内查找与搜索预览各自清理标记，只描资产外轮廓。 */
+.search-face-preview [data-search-ocr-hit],
 .asset-figure[data-find-current-asset],
 .blk-asset-body[data-find-current-asset],
 .atom[data-asset-hash][data-find-current-asset],

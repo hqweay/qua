@@ -15,7 +15,7 @@
  *   · 编辑走**同一份 `run`**：落盘、索引增量、撤销都在；**绝不重跑搜索**——
  *     重跑会重排列表并打断正在输入的那一行。
  */
-import { flatten, hasFoldable, isDeleted, ownerDataOfBlock, type Block, type BlockStore } from '../../core/index.ts'
+import { assetOf, flatten, hasFoldable, isDeleted, ownerDataOfBlock, type Block, type BlockStore } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { expandContexts, unfoldForContext } from '../../core/views/context-expand.ts'
 import { textSpansOf } from '../../core/query/text-spans.ts'
@@ -49,6 +49,7 @@ export interface PreviewPaneDeps {
    * 正文命中是默认来路，上层不给这一句（逐行写「经由正文」是噪音）。
    */
   noteOf: (blockId: string) => string | undefined
+  ocrHashesOf?: (blockId: string) => readonly string[] | undefined
   /**
    * **只读预览**的初值。仍是同一台 `EditableBlock`，只把「能写」关掉：
    * 宿主不可编辑 ＋ 捕获阶段拦掉会写模型的交互（待办勾选／拖拽／drop／右键菜单）。
@@ -143,7 +144,6 @@ export class PreviewPane {
     this.setVisible(want)
     if (!want) {
       // 收起时把预览清空：隐藏的编辑器不该继续挂着上一块（也不该继续被外部变化重载）
-      this.clearMatch()
       const ed = this.component?.ed
       if (ed) {
         if (ed.doc.roots.length > 0) ed.loadPage({ roots: [], folded: ed.doc.folded })
@@ -164,6 +164,7 @@ export class PreviewPane {
   /** 左列摘行之后自己会重算选中：这里只同步「右列在不在」这一个属性 */
   setVisible(visible: boolean): void {
     this.body.dataset.preview = visible ? '1' : '0'
+    if (!visible) this.clearMatch()
   }
 
   /** `↵` 把焦点放进右列预览（开始编辑）：光标落在这一块的开头 */
@@ -452,6 +453,7 @@ export class PreviewPane {
     const rootNotes = note ? new Map([[block.id, note]]) : undefined
     // 预览画的是这一块自己的默认看法：显示白名单跟着它走（`loadPage` 整份换 doc）
     const displayProps = ownerDataOfBlock(block).defaultDisplayProps
+    this.clearMatch()
     ed.loadPage({
       roots: plan.roots,
       contexts: plan.contexts,
@@ -469,8 +471,28 @@ export class PreviewPane {
      * 那会改模型读数、破坏光标与输入法）。
      * 点面包屑时改滚到那一行（`plan.focusId`），不再跳回原命中词。
      */
+    const image = this.markOcrHits(ed, block)
     if (plan.focusId) ed.reveal(plan.focusId)
-    else this.revealMatch(block)
+    else this.revealMatch(block, image)
+  }
+
+  private markOcrHits(ed: BlockEditor, block: Block): HTMLElement | undefined {
+    const hashes = this.deps.ocrHashesOf?.(block.id)
+    if (!hashes?.length || !this.term.trim()) return
+    const row = ed.blockEl(block.id)
+    if (!row) return
+    const assets = row.querySelectorAll<HTMLElement>(
+      '.atom[data-asset-hash], :scope > .blk-asset-body .asset-figure, :scope > .blk-props-line .prop-asset-thumb[data-asset-ref]',
+    )
+    let first: HTMLElement | undefined
+    for (const el of assets) {
+      if (el.closest('.blk') !== row) continue
+      const hash = el.dataset.assetHash ?? el.dataset.assetRef ?? assetOf(block)
+      if (!hashes.includes(hash.toLowerCase()) || !el.getClientRects().length) continue
+      el.dataset.searchOcrHit = '1'
+      first ??= el
+    }
+    return first
   }
 
   /**
@@ -482,20 +504,18 @@ export class PreviewPane {
    *   · 落点**按模型算**（`textSpansOf` 给出 plain 偏移），不按 DOM 现搜——
    *     一套坐标只算一次：画的区间与滚到的区间是同一批 Range。
    */
-  private revealMatch(block: Block): void {
+  private revealMatch(block: Block, image?: HTMLElement): void {
     const term = this.term.trim()
     this.root.scrollTop = 0
-    // 上一处的高亮先摘掉：高亮是**全局注册表**里的一条，不摘会留在别的视图上
-    this.clearMatch()
     if (term === '') return
     const spans = textSpansOf(block.content, term)
-    if (spans.length === 0) return
-    const ranges = paintHits(this.root, new Map([[block.id, spans]]), this.deps.highlightKey)
-    if (ranges.length === 0) return
+    const ranges = spans.length ? paintHits(this.root, new Map([[block.id, spans]]), this.deps.highlightKey) : []
+    const target = ranges[0] ?? image
+    if (!target) return
     // 滚到**第一处**命中。用预览容器自己的 `scrollTop` 而不是 `scrollIntoView`：
     // 后者会一路往上找**能滚的祖先**，于是滚的是外层（甚至整页），预览自己没动
     // —— 实测：块高 2347、可视 816，`scrollIntoView` 之后命中仍在视口外。
-    const at = ranges[0]!.getBoundingClientRect()
+    const at = target.getBoundingClientRect()
     const box = this.root.getBoundingClientRect()
     const delta = at.top - box.top
     this.root.scrollTop += delta - this.root.clientHeight / 3
@@ -504,5 +524,6 @@ export class PreviewPane {
   /** 摘掉本次预览的高亮（换选中 / 关面 / 收起预览都要走这里） */
   private clearMatch(): void {
     clearHits(this.deps.highlightKey)
+    for (const el of this.root.querySelectorAll<HTMLElement>('[data-search-ocr-hit]')) delete el.dataset.searchOcrHit
   }
 }
