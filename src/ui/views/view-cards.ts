@@ -61,7 +61,7 @@ import { bindDropTarget, clearDragBlock, dropZone, isRefDrag, setDragBlock, zone
 import { assetViewUsable } from '../../core/infra/assets.ts'
 import { assetRefView, markAssetMissing, onAssetsChange } from '../../view/asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
-import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, GROUP_UNSET, type GroupBucket } from './grouping.ts'
+import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, selectionGroupOf, GROUP_UNSET, type GroupBucket, type SelectionGroup } from './grouping.ts'
 import { viewNote } from './view-note.ts'
 import { mountCardMasonry } from './card-masonry.ts'
 import { flip } from '../motion.ts'
@@ -261,8 +261,9 @@ export class ViewCards {
   }
 
   // 嵌套的查询也可能在画卡片，外层的选择、回收、重画只认本层直接成员。
-  private cardNodes(id?: string): NodeListOf<HTMLElement> {
+  private cardNodes(id?: string, column?: Element): NodeListOf<HTMLElement> {
     const card = id === undefined ? '.vcard[data-block-id]' : `.vcard[data-block-id="${id}"]`
+    if (column) return column.querySelectorAll<HTMLElement>(`:scope > .vcol-cards > ${card}`)
     return this.root.querySelectorAll<HTMLElement>(`:scope > ${card}, :scope > .vcol > .vcol-cards > ${card}`)
   }
 
@@ -1104,6 +1105,28 @@ export class ViewCards {
     host.className = 'vcard-corner'
     host.appendChild(this.grip(r))
     return host
+  }
+
+  /** 卡片全量挂载，键盘和全选每块只认首次出现的位置。 */
+  selectionOrder(): readonly string[] {
+    return [...new Set(Array.from(this.cardNodes(), (el) => el.dataset.blockId!))]
+  }
+
+  selectionGroup(target: Element): SelectionGroup | undefined {
+    const view = this.deps.view()
+    if (!view?.groupBy) return undefined
+    const col = [...this.root.children].find((el) => el.contains(target))
+    if (!col) return undefined
+    const key = col.getAttribute('data-value')
+    if (key === null) return undefined
+    return selectionGroupOf(view, key, () => this.selectionGroups())
+  }
+
+  private *selectionGroups(): Iterable<[string, readonly string[]]> {
+    for (const col of this.root.children) {
+      const key = col.getAttribute('data-value')
+      if (key !== null) yield [key, Array.from(this.cardNodes(undefined, col), (el) => el.dataset.blockId!)]
+    }
   }
 
   /** 选择态变了：只改已渲染卡的选中底色，不重画卡片 */

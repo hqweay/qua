@@ -5,6 +5,7 @@
  * 等到冒泡再处理，光标已经落进正文、那一块也已经打开了。没在批量选择时一律放行。
  */
 import { t } from '../../core/infra/msg.ts'
+import type { SelectionGroup } from '../views/grouping.ts'
 
 export interface RowPickDeps {
   picking: () => boolean
@@ -12,7 +13,8 @@ export interface RowPickDeps {
   canBegin: () => boolean
   /** 哪些 id 是一条结果（展开出来的上下文子块不是）；点下去那一刻取一次 */
   targets: () => ReadonlySet<string>
-  pick: (id: string, extend: boolean) => void
+  groupAt?: (target: Element) => SelectionGroup | undefined
+  pick: (id: string, extend: boolean, group?: SelectionGroup) => void
   /** 从菜单进来的：焦点交给批量条，方向键接着挑、Esc 能退 */
   focusBar: () => void
 }
@@ -29,7 +31,7 @@ export function bindRowPick(root: HTMLElement, deps: RowPickDeps): () => void {
     if (e.type !== 'click' || !(e.target instanceof Element)) return
     const targets = deps.targets()
     const id = pickedIdAt(e.target, (x) => targets.has(x))
-    if (id !== null) deps.pick(id, (e as MouseEvent).shiftKey)
+    if (id !== null) deps.pick(id, (e as MouseEvent).shiftKey, deps.groupAt?.(e.target))
   }
   // 右键菜单里的「多选」要知道刚才点的是哪一列结果里的哪一条
   const onMenu = (e: Event): void => {
@@ -37,9 +39,10 @@ export function bindRowPick(root: HTMLElement, deps: RowPickDeps): () => void {
     const targets = deps.targets()
     const id = pickedIdAt(e.target, (x) => targets.has(x))
     if (id !== null) {
+      const group = deps.groupAt?.(e.target)
       aimed = {
         pick: () => {
-          deps.pick(id, false)
+          deps.pick(id, false, group)
           // 菜单关掉时会把焦点还给原来那一行，等它还完
           requestAnimationFrame(deps.focusBar)
         },

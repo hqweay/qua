@@ -20,6 +20,39 @@ import { t } from '../../core/infra/msg.ts'
 /** 「未设置」桶的内部键。分组键带类型前缀（`s:`／`n:`…），`\u0000` 不会与真值相撞 */
 export const GROUP_UNSET = '\u0000unset'
 
+export interface SelectionGroup {
+  key: string
+  range(from: string, anchor: string, target: string): readonly string[] | undefined
+}
+
+/** 同一个分桶值在换字段、换看法后不是原来的组，重排时仍是。 */
+export function selectionGroupOf(
+  view: ViewConfig | null,
+  bucket: string,
+  groups: () => Iterable<readonly [string, readonly string[]]>,
+): SelectionGroup {
+  const key = (value: string): string => JSON.stringify([view?.id, view?.groupBy, value])
+  return {
+    key: key(bucket),
+    range(from, anchor, target) {
+      // 同一块的不同副本可能是两端，也可能只有第二个落在区间里。定位两端之前不能按块去重。
+      const ids: string[] = []
+      let foundAnchor = false
+      let foundTarget = false
+      for (const [name, rows] of groups()) {
+        const start = key(name) === from
+        for (const id of rows) {
+          if (start && id === anchor) foundAnchor = true
+          if (name === bucket && id === target) foundTarget = true
+          if (foundAnchor || foundTarget) ids.push(id)
+          if (foundAnchor && foundTarget) return ids
+        }
+      }
+      return undefined
+    },
+  }
+}
+
 export interface GroupBucket {
   /** 内部键（带类型前缀）；「未设置」桶是 `GROUP_UNSET` */
   id: string

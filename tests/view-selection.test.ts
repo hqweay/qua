@@ -9,6 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ViewSelection } from '../src/ui/query/view-selection.ts'
+import { selectionGroupOf } from '../src/ui/views/grouping.ts'
 
 test('toggle：单击切换并更新锚点', () => {
   const s = new ViewSelection(() => {})
@@ -30,6 +31,60 @@ test('extendTo：从锚点到目标的可见区间（两个方向都成立）', 
   s.toggle('a')
   s.extendTo('c', order)
   assert.deepEqual(order.filter((id) => s.has(id)), ['a', 'b', 'c', 'd'])
+})
+
+test('分组指针按两次实际点击的副本取区间再去重，正反向、端点和中段重复都不丢行', () => {
+  const rows = [['r1', 'r3', 'r5'], ['r2', 'r4', 'r5']]
+  for (const groups of [rows, rows.map((ids) => ids.toReversed())]) {
+    const visible = groups.flat()
+    const all = [...new Set(visible)]
+    const buckets = groups.map((ids, i) => [String(i), ids] as const)
+    const targets = buckets.flatMap(([key, ids]) => ids.map(() => selectionGroupOf(null, key, () => buckets)))
+    const s = new ViewSelection(() => {})
+    for (const [i, from] of visible.entries()) {
+      for (const [j, to] of visible.entries()) {
+        s.clear()
+        s.pick(from, false, all, targets[i])
+        s.pick(to, true, all, targets[j])
+        const range = visible.slice(Math.min(i, j), Math.max(i, j) + 1)
+        assert.deepEqual(s.idsNow(), [...new Set([from, ...range])], `${visible} · ${i} → ${j}`)
+      }
+    }
+  }
+})
+
+test('组内锚点只认当前副本，重排读新序，换字段、换视图或键盘连选仍用全局序', () => {
+  const view = { id: 'one', kind: 'cards', groupBy: '_tags' } as const
+  const all = ['r1', 'r3', 'r5', 'r2', 'r4']
+  const order = ['r2', 'r4', 'r5']
+  const b = selectionGroupOf(view, 'B', () => [['B', order]])
+  const s = new ViewSelection(() => {})
+  s.pick('r4', false, all, b)
+  s.pick('r5', true, ['r1', 'r3', 'r5', 'r4', 'r2'], selectionGroupOf(view, 'B', () => [['B', ['r4', 'r2', 'r5']]]))
+  assert.deepEqual(s.idsNow(), ['r4', 'r2', 'r5'])
+  for (const next of [
+    selectionGroupOf({ ...view, groupBy: 'phase' }, 'B', () => [['B', order]]),
+    selectionGroupOf({ ...view, id: 'two' }, 'B', () => [['B', order]]),
+    selectionGroupOf(view, 'B', () => [['B', ['r2', 'r4']]]),
+    undefined,
+  ]) {
+    s.clear()
+    s.pick('r5', false, all, b)
+    s.pick('r4', true, all, next)
+    assert.deepEqual(s.idsNow(), ['r5', 'r2', 'r4'])
+  }
+})
+
+test('筛掉锚点后接替它的块不继承旧组别', () => {
+  const s = new ViewSelection(() => {})
+  const all = ['r5', 'r6', 'r2', 'r4']
+  const b = selectionGroupOf(null, 'B', () => [['B', ['r2', 'r4', 'r5']]])
+  s.pick('r5', false, all)
+  s.pick('r2', false, all, b)
+  const filtered = ['r5', 'r6', 'r4']
+  s.prune(new Set(filtered))
+  s.pick('r4', true, filtered, selectionGroupOf(null, 'B', () => [['B', ['r4', 'r5']]]))
+  assert.deepEqual(s.idsNow(), filtered)
 })
 
 test('extendTo：没有锚点/目标不在行序里 ⇒ 退化成单击', () => {

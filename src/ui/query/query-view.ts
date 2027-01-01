@@ -36,6 +36,7 @@ import {
   hasLiveChildren,
   axesFor,
   isEmptyWhere,
+  isDeleted,
   isOwnEdit,
   isQueryBlock,
   flatten,
@@ -99,6 +100,7 @@ import {
   type FieldTable,
   quickFilterCandidates,
   viewQuickFilterCandidates,
+  structuralColumnsOf,
   structureGroupsOf,
   type StructureGroup,
   type Block,
@@ -1068,8 +1070,9 @@ export class ViewHost {
         canBegin: () => this.canPick(),
         targets: () => new Set(order()),
         focusBar: () => this.pickBar?.focus(),
-        pick: (id, extend) => {
-          selection.pick(id, extend, visible())
+        groupAt: (el) => this.grouped?.selectionGroup(el) ?? this.cards?.selectionGroup(el),
+        pick: (id, extend, group) => {
+          selection.pick(id, extend, visible(), group)
           // 点选不靠块选区投影：清掉残留的可见行高亮，别让两种视觉各说一套
           this.outline?.ed?.bsel.clearBlockSelection()
         },
@@ -1198,6 +1201,13 @@ export class ViewHost {
           : []
       const syncLabelViews = (targetIds: readonly string[], isStructural = false): void => {
         if (targetIds.length === 0) return
+        if (this.maskIds || (isStructural && groupsByStructure(this.view))) {
+          const view = this.view
+          if (view && this.paintMask(this.source, view)) {
+            this.showBody(view)
+            return
+          }
+        }
         if (this.table) this.table.sync(targetIds)
         if (this.listTable) this.listTable.render(targetIds)
         if (this.cards) {
@@ -1330,6 +1340,7 @@ export class ViewHost {
       if (this.table) return this.table.selectionOrder()
       if (this.grouped) return this.grouped.selectionOrder()
     }
+    if (view?.kind === 'cards' && this.cards) return this.cards.selectionOrder()
     return this.records().map((r) => r.block.id)
   }
 
@@ -2788,6 +2799,33 @@ export class ViewHost {
 
   /* ---------------------------------------------------------- 抬头 */
 
+  private paintMask(src: Source, view: ViewConfig | null): boolean {
+    const note = this.els.hiddenNote
+    const kb = this.deps.kb
+    const groups = !this.deps.derived && src.kind === 'children' && groupsByStructure(view)
+      ? structuralColumnsOf(src.blockId, kb).flatMap((col) => col.items)
+      : null
+    // SQL 的条数由 worker 回报，派生栏由挂载区画；结构分组的记录是卡片，不是组。
+    if (!this.deps.derived && src.kind !== 'sql') {
+      const n = groups?.length ?? this.rowCount()
+      const text = src.kind === 'query' ? t('ui.query.count', { count: n }) : t('ui.view.count', { count: n })
+      if (this.els.count.textContent !== text) this.els.count.textContent = text
+    }
+    const prev = this.maskIds
+    const rows = !this.deps.derived && src.kind === 'children' && view?.filter
+      ? groups ?? kb.children(src.blockId).filter((b) => !isDeleted(b))
+      : null
+    const next = rows ? maskIdsOf(view?.filter, kb, rows.map((b) => b.id)) : null
+    this.maskIds = next
+    const hidden = rows && next ? rows.length - next.size : 0
+    note.hidden = hidden === 0
+    if (hidden > 0) {
+      note.textContent = t('ui.view.hidden', { count: String(hidden) })
+      note.dataset.tip = t('ui.view.hiddenClear')
+    }
+    return !!prev && !!next && (prev.size !== next.size || [...next].some((id) => !prev.has(id)))
+  }
+
   private paintChrome(b: Block, view: ViewConfig | null): void {
     this.els.root.hidden = false
     const derived = this.deps.derived
@@ -2829,12 +2867,8 @@ export class ViewHost {
      * 名字为空时由那台编辑器的占位句说明，不另挂 `data-empty-text`。
      */
     if (!embed) this.els.title.textContent = query ? (name === '' ? t('ui.query.untitled') : name) : ''
-    // children 记录视图的**显示掩码**：一次求值，记录／组内记录／页签三处共用（`null` ＝ 无掩码）
-    this.maskIds = !derived && src.kind === 'children' && view !== null ? maskIdsOf(view.filter, this.deps.kb) : null
-    // SQL 源的条数与待定态由 SqlQueryBody.onState 报（结果在 worker）；这里写只会把已出的数字/呼吸态清掉
+    this.paintMask(src, view)
     if (!derived && src.kind !== 'sql') {
-      const n = this.rowCount()
-      this.els.count.textContent = query ? t('ui.query.count', { count: n }) : t('ui.view.count', { count: n })
       // 待定样式只在 panelPending 分支挂上，正常画法每次从这里摘掉（count 元素长驻）
       this.els.count.classList.remove('prop-pending')
       this.els.count.classList.remove('pending-delay')
@@ -2842,16 +2876,6 @@ export class ViewHost {
     }
     // 分栏是排版，不是一批记录：「N 项」没有意义
     this.els.count.hidden = Boolean(derived) || view?.kind === 'columns'
-    // 「已隐藏 N 项」：筛掉 ≠ 删除，给一句实话；点击＝清除掩码（退路一眼可及）
-    if (this.maskIds && src.kind === 'children') {
-      const raw = childrenRecords(src.blockId, this.deps.kb).length
-      const hidden = raw - this.records().length
-      this.els.hiddenNote.hidden = hidden <= 0
-      this.els.hiddenNote.textContent = t('ui.view.hidden', { count: String(hidden) })
-      this.els.hiddenNote.dataset.tip = t('ui.view.hiddenClear')
-    } else {
-      this.els.hiddenNote.hidden = true
-    }
     // 大纲折叠的次要文案由 `render()` 现算（它才知道这一屏画了几行）；其余分支没有折叠
     if (!query || view !== null) this.els.topCount.hidden = true
     this.paintTools()
@@ -4247,7 +4271,8 @@ export class ViewHost {
       const read = readField(block, key, fields)
       return read.declared ? read.value : undefined
     })
-    return this.maskIds ? rows.filter((r) => this.maskIds!.has(r.block.id)) : rows
+    // 结构分组的一级子块是组，只有组下的卡片受筛选；空组仍可接拖动。
+    return this.maskIds && !groupsByStructure(this.view) ? rows.filter((r) => this.maskIds!.has(r.block.id)) : rows
   }
 
   /** 结构分组的组内记录过掩码（组是真实块，保留——空组还能拖卡进去） */

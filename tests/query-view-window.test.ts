@@ -7,6 +7,8 @@ import * as core from '../src/core/index.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { createDerivedRowStream } from '../src/app/boot/derived-stream.ts'
+import { ViewSelection } from '../src/ui/query/view-selection.ts'
+import * as grouping from '../src/ui/views/grouping.ts'
 
 class Element {
   isConnected = true
@@ -41,8 +43,9 @@ function loadSurface(path: string, name: string) {
   const exports: Record<string, { prototype: object }> = {}
   const imports: Record<string, unknown> = {
     '../../core/index.ts': core,
-    '../../core/infra/msg.ts': { t: (id: string) => id },
+    '../../core/infra/msg.ts': { t: (id: string, args?: { count: string }) => id.startsWith('ui.view.') && args?.count !== undefined ? String(args.count) : id },
     './sql-query-body.ts': { SqlQueryBody: DelayedSql },
+    './grouping.ts': grouping,
     '../views/view-grouped.ts': { ViewGrouped: class { root = new Element(); render() {} dispose() {} } },
     '../views/view-axes.ts': { ViewAxesPanel: class { root = new Element(); render() {} } },
   }
@@ -162,6 +165,124 @@ test('多值分组按每组自己的节点排序，编辑第二份结束后两�
   assert.equal(two[1], a2)
   cards.afterEdit(block.id)
   assert.deepEqual(refreshed, ['one', 'two'])
+})
+
+test('卡片连选跟随当前网格与分组，重复块只选一次，筛选和切换不沿用旧目标', () => {
+  const cards = Object.create(cardsPrototype)
+  const host = Object.create(queryPrototype)
+  const selection = new ViewSelection(() => {})
+  const records = ['B', 'D', 'A', 'C'].map((title, i) => ({
+    block: { id: title }, title, values: { _tags: [['x'], ['y'], ['x'], ['x', 'y']][i] },
+  }))
+  const nodes: Element[] = []
+  let view: core.ViewConfig = { id: 'cards', kind: 'cards' }
+  Object.assign(cards, {
+    deps: { view: () => view, records: () => records, choices: () => [] },
+    root: new Element(), cardNodes: () => nodes, coverRefOf: () => '',
+    card(row: typeof records[number]) {
+      const el = new Element()
+      el.dataset.blockId = row.block.id
+      nodes.push(el)
+      return el
+    },
+  })
+  Object.assign(host, { cards, selection, defaultView: () => view, records: () => records })
+  const render = () => {
+    nodes.length = 0
+    cards.root.replaceChildren()
+    if (view.groupBy) cards.renderColumns(view, cards.valueGroups(view))
+    else cards.renderGrid(view)
+    host.reconcileSelection()
+    return host.selectionOrder()
+  }
+  assert.deepEqual(render(), ['B', 'D', 'A', 'C'])
+  selection.pick('B', false, host.selectionOrder())
+  view = { ...view, sort: [{ by: 'title', dir: 'asc' }] }
+  selection.pick('C', true, render())
+  assert.deepEqual(selection.idsNow(), ['B', 'C'], '重排后从原锚点按显示顺序扩选')
+  view = { ...view, groupBy: '_tags', groupOrder: ['y', 'x'] }
+  const order = render()
+  assert.deepEqual(nodes.map(el => el.dataset.blockId), ['C', 'D', 'A', 'B', 'C'])
+  assert.deepEqual(order, ['C', 'D', 'A', 'B'])
+  selection.selectAll(order)
+  records.splice(1, 1)
+  assert.deepEqual(render(), ['C', 'A', 'B'])
+  assert.deepEqual(selection.idsNow(), ['C', 'A', 'B'])
+  view = { id: 'table', kind: 'table' }
+  host.table = { selectionOrder: () => ['B', 'A', 'C'] }
+  assert.deepEqual(host.selectionOrder(), ['B', 'A', 'C'])
+})
+
+test('子块筛选只判本容器，改值、同数换行、零命中和撤销同步更新隐藏数', () => {
+  const root = core.mkBlock('root')
+  const a = core.mkBlock('A', { props: { stage: 'open' } })
+  const b = core.mkBlock('B', { props: { stage: 'done' } })
+  root.children = [a, b]
+  const stage = core.mkPropDef('阶段', 'text', {}, 'stage')
+  const store = new BlockStore([root, stage, ...Array.from({ length: 100 }, () => core.mkBlock('其他'))])
+  const kb = new MemoryKb(store)
+  const matchIds = kb.matchIds.bind(kb)
+  let calls = 0
+  kb.query = () => assert.fail('子块掩码不应查全库')
+  kb.matchIds = (spec, ids, opts) => {
+    const input = [...ids]
+    assert.deepEqual(input, [a.id, b.id])
+    calls++
+    return matchIds(spec, input, opts)
+  }
+  const src = { kind: 'children', blockId: root.id }
+  const view = { kind: 'cards', filter: { prop: { id: 'stage', eq: 'open' } } }
+  const host = Object.assign(Object.create(queryPrototype, { source: { value: src }, view: { value: view } }), {
+    deps: { kb, store }, els: { count: new Element(), hiddenNote: new Element() }, maskIds: null,
+  })
+  host.paintMask(src, { kind: 'cards' })
+  assert.equal(host.els.count.textContent, '2')
+  assert.equal(host.maskIds, null)
+  assert.equal(calls, 0)
+  const check = (ids: string[]) => {
+    const changed = host.paintMask(src, view)
+    assert.deepEqual([...host.maskIds], ids)
+    assert.equal(host.els.hiddenNote.textContent, String(2 - ids.length))
+    return changed
+  }
+  check([a.id])
+  assert.equal(check([a.id]), false)
+  kb.tx(tx => { tx.setProp(a.id, 'stage', 'done'); tx.setProp(b.id, 'stage', 'open') })
+  assert.equal(check([b.id]), true)
+  const change = kb.tx(tx => tx.setProp(b.id, 'stage', 'done'))
+  store.record(change.undo, null, 'other', Date.now())
+  assert.equal(check([]), true)
+  assert.ok(store.undo('test', null))
+  assert.equal(check([b.id]), true)
+  host.paintMask(src, null)
+  assert.equal(host.maskIds, null)
+  assert.equal(host.els.hiddenNote.hidden, true)
+  assert.equal(calls, 5)
+})
+
+test('结构卡按组内记录筛选，改父块条件能移出子卡，空组仍是可见的拖放目标', () => {
+  const root = core.mkBlock('root')
+  const group = core.mkBlock('G', { props: { stage: 'open' } })
+  const card = core.mkBlock('A')
+  group.children = [card]
+  root.children = [group, core.mkBlock('空组')]
+  const store = new BlockStore([root, core.mkPropDef('阶段', 'text', {}, 'stage')])
+  const source = { kind: 'children', blockId: root.id }
+  const view = { kind: 'cards', groupByStructure: true, filter: { up: { prop: { id: 'stage', eq: 'open' } } } }
+  const host = Object.create(queryPrototype, { source: { value: source }, view: { value: view } })
+  const kb = new MemoryKb(store)
+  Object.assign(host, { deps: { kb, store, surface: 'mount' }, els: { count: new Element(), hiddenNote: new Element() }, maskIds: null })
+  host.paintMask(source, { kind: 'cards', groupByStructure: true })
+  assert.equal(host.els.count.textContent, '1', '两个组里只有一张卡')
+  host.paintMask(source, view)
+  assert.deepEqual([...host.maskIds], [card.id])
+  assert.equal(host.els.hiddenNote.hidden, true)
+  kb.tx(tx => tx.setProp(group.id, 'stage', 'done'))
+  assert.equal(host.paintMask(source, view), true)
+  assert.deepEqual(host.maskedGroups().map((g: core.StructureGroup) => g.records.length), [0, 0])
+  assert.equal(host.els.count.textContent, '1')
+  assert.equal(host.els.hiddenNote.textContent, '1')
+  assert.equal(host.suppressEmptyBody(view), false)
 })
 
 test('派生栏的分组表只在空结果时隐藏并卸载，记录回来时恢复整张表', () => {

@@ -11,10 +11,11 @@
  *
  * 选择态**不进 KB、不进撤销**：它是「此刻对谁做事」，不是内容。
  */
+import type { SelectionGroup } from '../views/grouping.ts'
+
 export class ViewSelection {
   private ids = new Set<string>()
-  /** Shift 连选的起点；单击/切换后落到那一行 */
-  private anchor: string | null = null
+  private anchor: { id: string; group: string | undefined } | null = null
   /**
    * 在不在批量选择里。不能用「选中数 > 0」代替：刚进来时一条都没选，
    * 点结果却已经是「选它」而不是「打开它」。
@@ -50,32 +51,39 @@ export class ViewSelection {
     return [...this.ids]
   }
 
+  private setAnchor(id: string | undefined, group?: string): void {
+    this.anchor = id === undefined ? null : { id, group }
+  }
+
   /** 单击行：选中/取消；锚点跟到这一行 */
-  toggle(id: string): void {
+  toggle(id: string, group?: string): void {
     if (this.ids.has(id)) this.ids.delete(id)
     else this.ids.add(id)
     this.on = true
-    this.anchor = id
+    this.setAnchor(id, group)
     this.onChange()
   }
 
   /** 点一行（`extend` ＝ Shift 连选）：表格/卡片/大纲共用这一条 */
-  pick(id: string, extend: boolean, order: readonly string[]): void {
-    if (extend) this.extendTo(id, order)
-    else this.toggle(id)
+  pick(id: string, extend: boolean, order: readonly string[], group?: SelectionGroup): void {
+    if (extend) this.extendTo(id, order, group)
+    else this.toggle(id, group?.key)
   }
 
   /** Shift 连选：从锚点到 `id` 的可见区间；没有锚点就退化成单击 */
-  extendTo(id: string, order: readonly string[]): void {
+  extendTo(id: string, order: readonly string[], group?: SelectionGroup): void {
     const from = this.anchor
-    const i = from === null ? -1 : order.indexOf(from)
-    const j = order.indexOf(id)
-    if (i < 0 || j < 0) {
-      this.toggle(id)
-      return
+    let range = from?.group === undefined ? undefined : group?.range(from.group, from.id, id)
+    if (!range) {
+      const i = from === null ? -1 : order.indexOf(from.id)
+      const j = order.indexOf(id)
+      if (i < 0 || j < 0) {
+        this.toggle(id, group?.key)
+        return
+      }
+      range = order.slice(Math.min(i, j), Math.max(i, j) + 1)
     }
-    const [lo, hi] = i <= j ? [i, j] : [j, i]
-    for (let k = lo; k <= hi; k++) this.ids.add(order[k]!)
+    for (const row of range) this.ids.add(row)
     this.on = true
     this.onChange()
   }
@@ -84,7 +92,7 @@ export class ViewSelection {
   selectAll(order: readonly string[]): void {
     this.ids = new Set(order)
     this.on = true
-    this.anchor = order[0] ?? null
+    this.setAnchor(order[0])
     this.onChange()
   }
 
@@ -113,7 +121,7 @@ export class ViewSelection {
     if (next.size === this.ids.size && [...next].every((id) => this.ids.has(id))) return
     this.ids = next
     this.on = next.size > 0
-    this.anchor = ids[0] ?? null
+    this.setAnchor(ids[0])
     this.onChange()
   }
 
@@ -134,7 +142,7 @@ export class ViewSelection {
     if (changed) {
       // 选中的都没了：没有目标的批量条留着也没用
       if (this.ids.size === 0) this.on = false
-      if (this.anchor !== null && !this.ids.has(this.anchor)) this.anchor = this.ids.values().next().value ?? null
+      if (this.anchor !== null && !this.ids.has(this.anchor.id)) this.setAnchor(this.ids.values().next().value)
       this.onChange()
     }
     return changed

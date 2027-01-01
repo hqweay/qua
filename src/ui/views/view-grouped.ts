@@ -13,7 +13,7 @@
 import { renderIcon } from '../../view/icons.ts'
 import { type ViewConfig, type ViewRecord } from '../../core/index.ts'
 import { viewNote } from './view-note.ts'
-import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, type BucketizeOptions, type GroupBucket } from './grouping.ts'
+import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, selectionGroupOf, type BucketizeOptions, type GroupBucket, type SelectionGroup } from './grouping.ts'
 
 export interface ViewGroupedDeps {
   view: () => ViewConfig | null
@@ -47,6 +47,10 @@ interface Slot {
   count: HTMLElement
 }
 
+function slotOrder(s: Slot): readonly string[] {
+  return s.body.selectionOrder?.() ?? s.records.map((r) => r.block.id)
+}
+
 export class ViewGrouped {
   readonly root: HTMLElement
   private readonly deps: ViewGroupedDeps
@@ -71,11 +75,22 @@ export class ViewGrouped {
     for (const s of this.slots.values()) s.body.syncSelection?.()
   }
 
-  /** 从上到下的顺序；一条同时在几组里只算第一次出现 */
+  private selectionGroups(): [string, readonly string[]][] {
+    const positions = new Map([...this.root.children].map((el, i) => [el, i]))
+    const slots = [...this.slots].sort(([, a], [, b]) => positions.get(a.wrap)! - positions.get(b.wrap)!)
+    return slots.map(([key, slot]) => [key, slotOrder(slot)])
+  }
+
+  /** 键盘和全选每块只认首次出现的位置。 */
   selectionOrder(): readonly string[] {
-    const wraps = [...this.root.children]
-    const slots = [...this.slots.values()].sort((a, b) => wraps.indexOf(a.wrap) - wraps.indexOf(b.wrap))
-    return [...new Set(slots.flatMap((s) => s.body.selectionOrder?.() ?? s.records.map((r) => r.block.id)))]
+    return [...new Set(this.selectionGroups().flatMap(([, ids]) => ids))]
+  }
+
+  selectionGroup(target: Element): SelectionGroup | undefined {
+    for (const [key, slot] of this.slots) {
+      if (slot.wrap.contains(target)) return selectionGroupOf(this.deps.view(), key, () => this.selectionGroups())
+    }
+    return undefined
   }
 
   render(): void {
