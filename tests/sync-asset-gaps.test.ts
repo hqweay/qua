@@ -7,6 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { assertAssetSyncSucceeded, assetGapNoticesOf } from '../src/core/sync/asset-gaps.ts'
+import { tEvery } from '../src/core/infra/msg.ts'
 
 test('只有「还不在桶里」⇒ 只提这一句', () => {
   assert.deepEqual(assetGapNoticesOf({ ok: true, uploaded: 0, downloaded: 0, missing: ['a', 'b'], unreadable: [] }), [
@@ -33,6 +34,26 @@ test('没有缺口、主进程报错、没有桥 ⇒ 一句都不提，也不抛
   assert.deepEqual(assetGapNoticesOf({ ok: true, missing: [], unreadable: [] }), [])
   assert.deepEqual(assetGapNoticesOf({ ok: false, error: 'no-library' }), [])
   assert.deepEqual(assetGapNoticesOf(undefined), [])
+})
+
+test('未轮到的只报待检查，不冒充缺失或不可读，下一轮清空后不残留', () => {
+  const waiting = { key: 'ui.sync.assetsDeferred', args: { n: '3' } }
+  assert.deepEqual(assetGapNoticesOf({ ok: true, deferredCount: 3 }), [waiting])
+  assert.deepEqual(assetGapNoticesOf({ ok: true, missing: ['a'], unreadable: ['b'], deferredCount: 3 }), [
+    { key: 'ui.sync.assetsMissing', args: { n: '1' } },
+    { key: 'ui.sync.assetsUnreadable', args: { n: '1' } },
+    waiting,
+  ])
+  for (const count of [undefined, null, 0, -1, 1.5, Number.NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '3', true]) {
+    assert.deepEqual(assetGapNoticesOf({ ok: true, deferredCount: count }), [])
+  }
+})
+
+test('不可读提示提醒先保留原件副本，不指导删除存储中的附件', () => {
+  for (const text of tEvery('ui.sync.assetsUnreadable')) {
+    assert.match(text, /副本|copy/i)
+    assert.doesNotMatch(text, /删除|删掉|delete/i)
+  }
 })
 
 test('资产传输 IPC 失败不等于零缺口成功，保留原因并拒绝错误回执', () => {

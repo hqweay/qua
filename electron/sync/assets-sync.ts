@@ -265,12 +265,13 @@ export async function downloadAssetToFile(args: {
     await new Promise<void>((resolve, reject) => {
       ws.end((e: Error | undefined) => (e ? reject(e) : resolve()))
     })
-  } catch {
+  } catch (error) {
     // 先毁流再等它真的关：打开中的流在目录被删后会迟到 ENOENT（测试里表现为「用例结束后才冒错」）
     ws.destroy()
     await wsClosed
     rmSync(args.tmpPath, { force: true })
-    return null
+    if (error instanceof MissingChunk) return null
+    throw error
   }
   // ③ 长度校验 ② 整体校验（都过才算数）
   if (total !== args.manifest.size || hasher.digest('hex') !== args.manifest.hash) {
@@ -424,18 +425,12 @@ export interface AssetSyncResult {
    * 没有共享内存；重读是 O(全部资产)，而这一轮变了的只有这几行。
    */
   fetched: AssetMeta[]
-  /**
-   * **远端还没有这个名字**的引用。多半是持有原件的那台还没同步，它一同步就补上；
-   * 这些每一轮都重试，在界面上显示「资产缺失」。
-   */
+  /** 远端尚未出现的引用。 */
   missing: string[]
-  /**
-   * **远端有这个名字，却交不出内容**：manifest 读不出（对象坏了，或不是这把钥匙
-   * 写的），或者块缺了、校验不过。这一类不会自己好——上传侧只看名字，名字在场
-   * 就不重传。和 `missing` 分开报：合成一句「没拉全」，「等一等都好」就会一直
-   * 掩盖「等不好」，而后者是唯一需要人动手的状态。
-   */
+  /** 名字在但清单或内容不可用；上传侧只看名字，无法据此自动重传。 */
   unreadable: string[]
+  /** 未轮到的旧缺口只交回数量，尚不能断定缺失或不可读。 */
+  deferredCount?: number
 }
 
 /** 没有存储／没有钥匙时的一轮：什么都没做，两个名单都是空的 */
@@ -515,8 +510,8 @@ export async function syncAssets(args: {
    */
   for (const hash of assetsToDownload(args.referenced, new Set(localMap.keys()))) {
     const manifest = await deps.readManifest(hash)
-    if (!manifest) {
-      if (remoteNames.has(hash)) unreadable.push(hash) // 对象在、读不出：上传侧不会再传，不会自己好
+    if (!manifest || manifest.hash !== hash) {
+      if (manifest || remoteNames.has(hash)) unreadable.push(hash)
       else missing.push(hash) // 名字不在：持有原件的那台还没同步，它一同步就补上
       continue
     }

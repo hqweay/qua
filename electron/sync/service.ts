@@ -64,7 +64,9 @@ import {
 import { deriveSubkeys, initCrypto, keyIdOf, open, sealContent } from './envelope.ts'
 import type { Sealer } from '../../src/core/sync/engine.ts'
 import { RESTORE_SNAPSHOT_SETTING } from '../../src/core/sync/snapshot-v2.ts'
+import { createSerialQueue } from '../../src/core/storage/queue.ts'
 import {
+  assetRetryBatch,
   mergeAssetRefs,
   parsePendingAssets,
   pendingAssetsOf,
@@ -73,6 +75,11 @@ import {
 
 /** 一次同步的结果（给 UI 的形状：不抛异常） */
 export type SyncRunResult = { ok: true; packs: number; ops: number } | { ok: false; reason: string }
+
+type AssetRound = Pick<AssetSyncDeps, 'openRead' | 'writeFile' | 'scratchPath'> & {
+  assets: AssetSyncDeps['local']
+  referenced: readonly string[]
+}
 
 /**
  * **「加入已有库」进行中**的标记文件（库目录）。
@@ -126,6 +133,8 @@ export interface SyncStatus {
  * 单测里可以给临时目录。本类不认识 `app.getPath`。
  */
 export class SyncService {
+  // 同库窗口重载时前一轮 IPC 可能尚未返回，必须等其结算后再读重试列表。
+  private readonly assetTransfers = createSerialQueue()
   private readonly libraryDir: string
   private readonly userDataDir: string
   private readonly libraryId: string
@@ -594,24 +603,27 @@ export class SyncService {
    * `referenced` 由渲染层从格算出来（它知道正文里引用了什么），
    * 主进程只负责按 hash 搬字节。
    */
-  async syncAssets(deps: { assets: AssetSyncDeps['local']; openRead: AssetSyncDeps['openRead']; writeFile: AssetSyncDeps['writeFile']; scratchPath: AssetSyncDeps['scratchPath']; referenced: readonly string[] }): Promise<AssetSyncResult> {
+  syncAssets(deps: AssetRound): Promise<AssetSyncResult> {
+    return this.assetTransfers.run(() => this.syncAssetsOnce(deps))
+  }
+
+  private async syncAssetsOnce(deps: AssetRound): Promise<AssetSyncResult> {
     const store = this.currentStore()
     if (!store) return noAssetSyncResult()
     const rk = this.rootKey
     if (!rk) return noAssetSyncResult()
     // 资产 manifest 是内容对象（sealContent）：与 ensureRemoteMeta 同一条边界
     await initCrypto()
-    /**
-     * **上一轮没到齐的引用并进这一轮**：`referenced` 只收「本轮碰到的块」，
-     * 一块不再改动就不会再被碰到；一次下载失败若只靠下一轮的 `referenced`，
-     * 就永远不重试。并集让失败变成「下一轮再试」，直到成功或引用被删。
-     */
-    const pending = parsePendingAssets(this.getSetting(PENDING_ASSETS_SETTING))
-    const referenced = mergeAssetRefs(deps.referenced, pending)
-    // 先保存待重试缺口；若传输抛错（还来不及返回 missing/unreadable）也不忘掉引用。
     const local = deps.assets()
-    const retry = mergeAssetRefs(pending, deps.referenced.filter((hash) => !local.has(hash)))
-    this.setSetting(PENDING_ASSETS_SETTING, JSON.stringify(pendingAssetsOf({ missing: retry, unreadable: [] })))
+    const current = new Set(deps.referenced.filter((hash) => !local.has(hash)))
+    const pending = parsePendingAssets(this.getSetting(PENDING_ASSETS_SETTING)).filter((hash) => !local.has(hash))
+    const queue = mergeAssetRefs([...current], pending)
+    // LIST、上传或下载都可能抛错。第一次远端访问前就记下所有缺口。
+    const savePending = (hashes: string[]) => this.setSetting(PENDING_ASSETS_SETTING, JSON.stringify(hashes))
+    savePending(queue)
+    const names = await this.readAssetNames(store)
+    const { retry, deferred } = assetRetryBatch(queue, current, names)
+    const attempted = new Set<string>()
     const result = await syncAssets({
       deps: {
         store,
@@ -621,14 +633,22 @@ export class SyncService {
         openRead: deps.openRead,
         writeFile: deps.writeFile,
         scratchPath: deps.scratchPath,
-        remoteAssetNames: () => this.readAssetNames(store),
-        readManifest: (hash) => this.readAssetManifest(store, rk, hash),
+        remoteAssetNames: async () => names,
+        readManifest: (hash) => {
+          attempted.add(hash)
+          return this.readAssetManifest(store, rk, hash)
+        },
         writeManifest: (m) => this.writeAssetManifestTo(store, rk, m),
       },
-      referenced,
+      referenced: retry,
+    }).catch((error) => {
+      // 只轮转已开始的项。把整批排尾会让持续失败的对象每次都挡在同一批健康项前。
+      savePending([...queue.filter(hash => !attempted.has(hash)), ...attempted])
+      throw error
     })
-    // 只留这一轮仍然缺的（哪些算缺、为什么「读不出」也重试，见 `pendingAssetsOf`）
-    this.setSetting(PENDING_ASSETS_SETTING, JSON.stringify(pendingAssetsOf(result)))
+    // 未轮到的排在已尝试的前面，不能对整条队列重排。
+    savePending([...deferred, ...pendingAssetsOf(result)])
+    if (deferred.length > 0) result.deferredCount = deferred.length
     if (result.unreadable.length > 0) {
       // 「对象在、内容读不出」唯一会被看见的地方：上传侧只看名字，永远发现不了
       console.warn(
