@@ -124,43 +124,25 @@ export function dispatchKey(e: KeyboardEvent, env: DispatchEnv): boolean {
 }
 
 /**
- * 全局按键入口：装一次 `document` 的 keydown。
- *
- * 两段处理：
- * 1. **`⌘Z` 族**：capture 阶段先判；编辑区里交给绑定表、并吞掉原生撤销；
- *    表单字段（input／textarea）里的文本不属于模型，撤销归原生；焦点在别处则放行。
- * 2. **其余按键**：bubble 阶段走绑定表；覆盖层打开时不碰（覆盖层有自己的一份 capture）。
+ * 只在冒泡时派发。主编辑区的镜像草稿等会阻止冒泡，必须提前拦住原生结构撤销；
+ * 只有这里主动拦过的事件才可继续走绑定，其他组件消费的按键不能再执行一次。
  */
 export function installKeydown(env: DispatchEnv, opts: { editorEl: HTMLElement }): void {
-  // ① 撤销键：capture，抢在 contenteditable 默认行为之前
+  const blockedNative = new WeakSet<KeyboardEvent>()
   document.addEventListener(
     'keydown',
     (e) => {
-      if (e.defaultPrevented || env.layerOpen()) return
-      if (!isUndoKey(e, env.isMac())) return
+      if (e.defaultPrevented || env.layerOpen() || !isUndoKey(e, env.isMac())) return
       const target = e.target as HTMLElement | null
-      const field = target?.closest('input, textarea')
-      if (field || !opts.editorEl.contains(target)) {
-        if (!field && !target?.isContentEditable) return
-        /**
-         * **表单字段里的文本不属于模型**（别名、筛选、查询草稿都在字段里）：撤销该归输入框自己。
-         * 只有**真的派发到一条命令**时才吞掉这个键 —— 否则「模型没接、原生也被拦」= 死键
-         * （实测：别名输入框里粘贴后按 ⌘Z，一个字都不退）。
-         */
-        if (dispatchKey(e, env)) e.preventDefault()
-        return
-      }
-      e.preventDefault() // 编辑器里：绑定表已派发过，原生撤销永不上场
+      if (!opts.editorEl.contains(target) || target?.closest('input, textarea')) return
+      blockedNative.add(e)
+      e.preventDefault()
     },
     true,
   )
 
-  // ② 其余按键：bubble
   document.addEventListener('keydown', (e) => {
-    if (env.layerOpen()) return // 菜单的 capture 监听器已经处理（↑↓/Enter/Esc）
-    // 覆盖层（如备注浮窗的 Esc 收层）已消费的键不再落到下层编辑器的绑定表；
-    // 撤销键例外——上面 capture 先 preventDefault 只是拦原生撤销，派发仍在这一次。
-    if (e.defaultPrevented && !isUndoKey(e, env.isMac())) return
+    if (env.layerOpen() || (e.defaultPrevented && !blockedNative.delete(e))) return
     if (dispatchKey(e, env)) e.preventDefault()
   })
 }
