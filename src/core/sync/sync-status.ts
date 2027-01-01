@@ -4,10 +4,11 @@
  * 判据分两层：
  *   · **可见** = 有桥 ∧ 有同步意图（选过存到哪 / 有钥匙 / 同步过）。没有意图就不占顶栏——
  *     顶栏只放「已经在进行的事」，不放「你还没启用的能力」；首次配置走设置面。
- *   · **语气** = 运行状态优先于配置缺口：正在同步 > 上次失败 > 锁定 > 配置缺口 > 就绪。
+ *   · **语气** = 正在同步 > 上次失败 > 锁定 > 配置缺口 > 附件未齐 > 就绪。
  *     配置缺口（没选存到哪、配置不全、没钥匙）不是错误，是「还没就绪」，用 warn 档。
  */
 import type { MsgId } from '../infra/msg.ts'
+import type { AssetGapNotice } from './asset-gaps.ts'
 import type { SyncPhase } from './sync-phase.ts'
 
 export type SyncTone = 'syncing' | 'ok' | 'idle' | 'locked' | 'warning' | 'error'
@@ -23,6 +24,7 @@ export interface SyncIndicatorFacts {
   /** 上一次手动同步的结果；`null` ＝ 还没试过 */
   lastResult: { ok: boolean; reason?: string } | null
   lastSyncAt: number | null
+  assetGaps: readonly AssetGapNotice[]
 }
 
 export interface SyncIndicatorState {
@@ -51,6 +53,7 @@ export function syncIndicatorOf(f: SyncIndicatorFacts): SyncIndicatorState {
     case 'incomplete':
       return { visible: true, tone: 'warning', label: 'ui.sync.status.unconfigured', canSync }
     case 'ready':
+      if (f.assetGaps.length) return { visible: true, tone: 'warning', label: 'ui.sync.status.assetsPending', canSync }
       return f.lastSyncAt === null
         ? { visible: true, tone: 'idle', label: 'ui.sync.status.never', canSync }
         : { visible: true, tone: 'ok', label: 'ui.sync.status.synced', canSync }

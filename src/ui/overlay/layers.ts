@@ -3114,6 +3114,7 @@ export class Layers {
       button.type = 'button'
       button.className = 'toast-action'
       button.textContent = act.label
+      button.setAttribute('aria-description', text)
       button.addEventListener('click', () => {
         act.run()
         t.classList.add('out')

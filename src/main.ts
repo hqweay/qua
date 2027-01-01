@@ -202,7 +202,8 @@ import { chooseTodoSources, openTodoReview } from './ui/overlay/ai-todos.ts'
 import { openAiTextPending } from './ui/overlay/ai-text.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
-import { assertAssetSyncSucceeded, assetGapNoticesOf } from './core/sync/asset-gaps.ts'
+import { assertAssetSyncSucceeded, assetGapNoticesOf, type AssetGapNotice } from './core/sync/asset-gaps.ts'
+import { setupAssetLocations } from './app/sync/asset-locations.ts'
 import { isTargetKind, type TargetIssue, type TargetKind } from './core/sync/target.ts'
 import { createAutoSync } from './app/sync/auto-sync.ts'
 import { setupMedia } from './app/wiring/media.ts'
@@ -2219,6 +2220,7 @@ const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, d
   libraryIcon: (id) => library.tabIcon(id),
   // 顶栏同步指示器：状态与参数都由装配层给（面不认识存储／引擎）
   syncChrome: () => syncChromeFacts(),
+  onAssetGap: (notice) => assetLocations.open(notice),
   onSyncNow: () => {
     void runSyncTracked().then((r) => {
       if (!r.ok && r.reason !== 'busy') app.toast(t('ui.sync.failed', { reason: syncReasonText(r.reason) }), 'warn')
@@ -3479,9 +3481,10 @@ const syncRuntime: {
   quiet: boolean
   current: Promise<SyncOutcome> | null
   lastResult: { ok: boolean; reason?: string } | null
+  assetGaps: readonly AssetGapNotice[]
   /** 还有几台设备的改动没送齐（网盘乱序送到） */
   waiting: number
-} = { busy: false, quiet: false, current: null, lastResult: null, waiting: 0 }
+} = { busy: false, quiet: false, current: null, lastResult: null, assetGaps: [], waiting: 0 }
 
 /** 每种存储的节奏：文件夹是本地读写，不花钱；WebDAV 多半按请求数限流 */
 const SYNC_PACE: Record<TargetKind, { gap: number; pull: number }> = {
@@ -3553,12 +3556,14 @@ function syncChromeFacts(): SyncChromeFacts {
     hasBridge: LIBRARY_BRIDGE?.syncStatus !== undefined,
     // 自动的那一轮不转圈：每分钟闪一下只会让人分心
     busy: syncRuntime.busy && !syncRuntime.quiet,
+    assetGaps: syncRuntime.assetGaps,
     lastResult: syncRuntime.lastResult,
     lastSyncAt: syncStatusCache.lastSyncAt,
   })
   const failure = syncRuntime.lastResult && !syncRuntime.lastResult.ok ? syncReasonText(syncRuntime.lastResult.reason) : null
   return {
     state,
+    assetGaps: syncRuntime.assetGaps,
     lastSyncAt: syncStatusCache.lastSyncAt,
     failure,
     hint: phase.phase !== 'ready' ? (phase.hint === null ? null : t(phase.hint)) : syncRuntime.waiting > 0 ? t('ui.sync.waiting', { n: String(syncRuntime.waiting) }) : null,
@@ -3727,12 +3732,17 @@ async function fetchExportKey(): Promise<string | null> {
 
 async function refreshSyncStatus(): Promise<void> {
   const bridge = LIBRARY_BRIDGE
+  const library = desktopLibraryId
   if (!bridge?.syncStatus) {
+    const id = await currentLogicalLibraryId()
+    if (library !== desktopLibraryId) return
+    syncStatusCache.logicalId = id ?? null
     paintSync()
     return
   }
   try {
     const raw = (await bridge.syncStatus()) as Record<string, unknown> | undefined
+    if (library !== desktopLibraryId) return
     if (!raw || typeof raw.status === 'string') {
       paintSync()
       return
@@ -3751,6 +3761,7 @@ async function refreshSyncStatus(): Promise<void> {
     syncStatusCache.targetComplete = raw.targetComplete === true
     // 同步页要的是一份「能填进表单」的值：单独问一次（含哪几种有密钥，不含密钥本身）
     const view = (await LIBRARY_BRIDGE?.syncTargetGet?.()) as (SyncTargetView & { ok?: boolean }) | undefined
+    if (library !== desktopLibraryId) return
     if (view?.ok === true) syncStatusCache.target = { kind: view.kind, auto: view.auto, values: view.values, secrets: view.secrets }
   } catch {
     // 问不到不是错误（壳没装好 / 库还没开）：保持上一次的值
@@ -3758,14 +3769,16 @@ async function refreshSyncStatus(): Promise<void> {
   paintSync()
 }
 
-/**
- * **资产没到齐时该提的几句**：哪几句由 `assetGapNoticesOf` 判，这里只管翻译与弹。
- *
- * 冷启动与正常一轮各调一次——判据只写在那一份里，这里不复制。
- */
-function toastAssetGaps(result: unknown): void {
-  for (const notice of assetGapNoticesOf(result)) app.toast(t(notice.key, notice.args), 'warn')
-}
+const libraryKey = () => `${desktopLibraryId}:${blocks.swapCount}`
+const assetLocations = setupAssetLocations({
+  layers,
+  libraryKey,
+  read: async (hashes, offset) => kernelClient?.call('assetLocations', hashes, offset),
+  load: loadBlocksById,
+  pathOf: (id) => kb.pathOf(id),
+  isAssetProp: isAssetKindProp,
+  openParent: (id) => app.openParent(id),
+})
 
 /**
  * **这一轮同步真正落进本地库的行**（主进程在 IPC 回信里带回来）。
@@ -3891,11 +3904,14 @@ async function runSyncOnce(): Promise<
      * 由 `primeFetchedAssets` 转真图，回合结束 `settlePendingAssets` 把仍然没到
      * 的收敛成 `missing`（与同步缺口提示同一份事实）。
      */
+    const owner = libraryKey()
     markAssetsPending(refs)
     try {
       const result = await bridge.syncAssets?.(refs)
       assertAssetSyncSucceeded(result)
-      toastAssetGaps(result)
+      if (owner !== libraryKey()) return
+      syncRuntime.assetGaps = assetGapNoticesOf(result)
+      if (!quiet && !syncRuntime.quiet) assetLocations.toast(syncRuntime.assetGaps)
       const fetched = fetchedAssetMetasOf(result)
       if (fetched.length > 0) {
         /**
@@ -5001,7 +5017,7 @@ const {
   decorateBlockMenuRows: (rows) => viewMenus.decorateBlockViewRows(rows),
   // 工作集部分装载：# / ## / Shift+Enter 走候选流分页按需补全，Web 单库不传
   ...(workset ? { queryLoad: { client: libraryClient, workset, store: blocks } } : {}),
-  libraryKey: () => `${desktopLibraryId}:${blocks.swapCount}`,
+  libraryKey,
   isComposing: () => ed.probe.isComposing,
 })
 
@@ -6110,6 +6126,7 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
  */
 function swapWorkspace(next: Workspace, save: boolean): void {
   ws = next
+  syncRuntime.assetGaps = []
   // 换库 ⇒ 旧落点全部失效；tab/历史留着只会把用户送到「上一份演示数据」的 id
   resetTabs()
   /**
@@ -9706,6 +9723,9 @@ setupAssistantCompletion({
 LIBRARY_BRIDGE?.onLibraryChanged?.((info) => {
   if (info.id === desktopLibraryId) return
   desktopLibraryId = info.id
+  syncStatusCache.logicalId = null
+  syncRuntime.assetGaps = []
+  void refreshSyncStatus()
   fileSkillScanSeq += 1
   fileSkillScan = EMPTY_AGENT_SKILL_FILE_SCAN
   fileSkillScanInflight = null

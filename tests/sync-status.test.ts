@@ -6,6 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { assetGapNoticesOf } from '../src/core/sync/asset-gaps.ts'
 import { syncIndicatorOf, syncWhen, type SyncIndicatorFacts } from '../src/core/sync/sync-status.ts'
 
 const BASE: SyncIndicatorFacts = {
@@ -15,6 +16,7 @@ const BASE: SyncIndicatorFacts = {
   busy: false,
   lastResult: null,
   lastSyncAt: 1_700_000_000_000,
+  assetGaps: [],
 }
 
 test('无桥 / 无同步意图：指示器不占顶栏', () => {
@@ -29,6 +31,31 @@ test('就绪：同步过是 ok，没同步过是 idle；两种都可点「立即
   assert.deepEqual(ok, { visible: true, tone: 'ok', label: 'ui.sync.status.synced', canSync: true })
   const idle = syncIndicatorOf({ ...BASE, lastSyncAt: null })
   assert.deepEqual(idle, { visible: true, tone: 'idle', label: 'ui.sync.status.never', canSync: true })
+})
+
+test('内容已同步但附件缺失、不可读或待检查时始终警告且能重试，下一轮确实补齐才恢复已同步', () => {
+  const facts = { ...BASE, lastResult: { ok: true } }
+  for (const gap of [{ missing: ['a'] }, { unreadable: ['b'] }, { deferredCount: 1 }]) {
+    const assetGaps = assetGapNoticesOf({ ok: true, ...gap })
+    for (const lastSyncAt of [BASE.lastSyncAt, null]) {
+      assert.deepEqual(syncIndicatorOf({ ...facts, lastSyncAt, assetGaps }), {
+        visible: true, tone: 'warning', label: 'ui.sync.status.assetsPending', canSync: true,
+      })
+    }
+  }
+  const cleared = assetGapNoticesOf({ ok: true, missing: [], unreadable: [], deferredCount: 0 })
+  assert.deepEqual(syncIndicatorOf({ ...facts, assetGaps: cleared }), syncIndicatorOf(BASE))
+})
+
+test('附件缺口不抢占无桥、无意图、同步中、失败、锁定及配置提示', () => {
+  const assetGaps = assetGapNoticesOf({ ok: true, missing: ['a'] })
+  const priority: Partial<SyncIndicatorFacts>[] = [
+    { hasBridge: false }, { hasIntent: false }, { busy: true }, { lastResult: { ok: false } },
+    { phase: 'locked' }, { phase: 'no-key' }, { phase: 'no-target' }, { phase: 'incomplete' },
+  ]
+  for (const facts of priority) {
+    assert.deepEqual(syncIndicatorOf({ ...BASE, ...facts, assetGaps }), syncIndicatorOf({ ...BASE, ...facts }))
+  }
 })
 
 test('正在同步：盖过一切（包括上次失败），且不能再点', () => {

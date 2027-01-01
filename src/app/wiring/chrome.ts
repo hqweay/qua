@@ -8,6 +8,8 @@ import { darkQuery, resolveTheme } from '../../core/infra/theme.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import { syncWhen, type SyncIndicatorState } from '../../core/sync/sync-status.ts'
+import type { AssetGapNotice } from '../../core/sync/asset-gaps.ts'
+import { assetGapMenuRows, type AssetGapAction } from '../sync/asset-locations.ts'
 import type { MenuOpts, Row } from '../../ui/overlay/layers.ts'
 import type { CtxKeys } from '../../core/index.ts'
 import { flatten } from '../../core/index.ts'
@@ -57,6 +59,7 @@ export type ChromeDeps = {
   getOcrStats: () => { queued: number; done: number; failed: number } | null
   /** 顶栏同步指示器：状态 ＋ 浮层要读的几格（同一份运行态） */
   syncChrome: () => SyncChromeFacts
+  onAssetGap: AssetGapAction
   /** 浮层里的「立即同步」：装配层起一次同步并刷新状态 */
   onSyncNow: () => void
   /** 浮层里的「同步设置」：落设置·连接页 */
@@ -65,9 +68,10 @@ export type ChromeDeps = {
   openMenu: (o: MenuOpts) => void
 }
 
-/** 顶栏同步指示器要的一屏事实（纯状态 ＋ 浮层三行） */
+/** 顶栏同步指示器与菜单共读的状态。 */
 export interface SyncChromeFacts {
   state: SyncIndicatorState
+  assetGaps: readonly AssetGapNotice[]
   /** 上次同步时刻；`null` ＝ 从没同步过 */
   lastSyncAt: number | null
   /** 上次同步失败的原因；`null` ＝ 没有失败 */
@@ -291,6 +295,7 @@ export function setupChrome(deps: ChromeDeps) {
       rows.push({ id: 'failure', label: t('ui.sync.failed', { reason: facts.failure }), disabled: true })
     }
     if (facts.hint) rows.push({ id: 'hint', label: facts.hint, disabled: true })
+    rows.push(...assetGapMenuRows(facts.assetGaps, deps.onAssetGap))
     rows.push({ id: 'sync', label: t('ui.sync.syncNow'), disabled: !facts.state.canSync })
     rows.push({ id: 'settings', label: t('ui.sync.popover.settings') })
     deps.openMenu({
