@@ -22,6 +22,7 @@ import {
   type PropChoice,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { sameValue } from '../../core/infra/same-value.ts'
 import type { MsgId } from '../../core/infra/msg.ts'
 import type { KbClient, Tx } from '../../core/kb/types.ts'
 import type { Layers } from '../../ui/overlay/layers.ts'
@@ -128,15 +129,14 @@ export function setupConflicts(deps: ConflictWiringDeps) {
       }
     }
     if (kind === 'exist') {
-      const stateOf = (value: unknown): string => {
-        const o = value as { state?: unknown } | undefined
-        return o?.state === 'deleted' ? t('ui.conflict.existsDeleted') : t('ui.conflict.existsPresent')
-      }
+      const stateOf = (deleted: boolean): string =>
+        deleted ? t('ui.conflict.existsDeleted') : t('ui.conflict.existsPresent')
+      const other = entry.value as { state?: unknown } | undefined
       return {
         tag: conflictTag(entry),
         title: t('ui.conflict.cellExist'),
-        current: { time: '', device: '', text: stateOf({ state: 'present' }) },
-        other: { time: otherTime, device: otherDevice, text: stateOf(entry.value) },
+        current: { time: '', device: '', text: stateOf(isDeleted(block)) },
+        other: { time: otherTime, device: otherDevice, text: stateOf(other?.state === 'deleted') },
         actions,
       }
     }
@@ -157,9 +157,7 @@ export function setupConflicts(deps: ConflictWiringDeps) {
     return { parentId: parent.id, index: siblings.findIndex((b) => b.id === block.id) + 1 }
   }
 
-  const resolve = (blockId: string, entry: ConflictEntry, action: ConflictAction): void => {
-    const block = deps.kb.getIncludingDeleted(blockId)
-    if (!block) return
+  const resolve = (block: Block, entry: ConflictEntry, action: ConflictAction): void => {
     deps.run((tx) => {
       applyResolution(tx, {
         block,
@@ -194,12 +192,13 @@ export function setupConflicts(deps: ConflictWiringDeps) {
         renderConflictPopover(host, {
           items,
           project: (runs, into) => deps.project({ ...(deps.kb.getIncludingDeleted(blockId) as Block), content: [...runs] }, into),
-          onResolve: (tag, action) => {
+          onResolve: (shown, action) => {
             const b = deps.kb.getIncludingDeleted(blockId)
             if (!b) return
-            const entry = entriesOf(b).find((e) => conflictTag(e) === tag)
-            if (!entry) return
-            resolve(blockId, entry, action as ConflictAction)
+            const entry = entriesOf(b).find((e) => conflictTag(e) === shown.tag)
+            // 卡片不订阅库。状态改变后，旧的「恢复」可能反向删除刚恢复的块，只让浮层重画。
+            if (!entry || !sameValue(shown, itemOf(b, entry))) return
+            resolve(b, entry, action as ConflictAction)
           },
           close: () => deps.layers.closePopover(),
         }),

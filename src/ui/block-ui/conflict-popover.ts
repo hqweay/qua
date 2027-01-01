@@ -54,7 +54,7 @@ export interface ConflictPopoverDeps {
   /** 把一段正文画进一个格子（装配层给：与卡片/表格标题列同一条投影） */
   project: (runs: readonly Run[], into: HTMLElement) => void
   /** 选了一条冲突的一个动作 */
-  onResolve: (tag: string, action: string) => void
+  onResolve: (shown: ConflictItem, action: string) => void
   /** 关闭浮层（条目清空 / 块没了） */
   close: () => void
 }
@@ -115,7 +115,7 @@ function cardOf(host: HTMLElement, item: ConflictItem, deps: ConflictPopoverDeps
     btn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      deps.onResolve(item.tag, a.id)
+      deps.onResolve(item, a.id)
       /**
        * 决定之后自己重画：条目空了就关（不订阅 store，见文件头）。
        * ⚠️ 宿主已经被关掉（徽章消失 ⇒ 锚点 null ⇒ `layers` 关了浮层）就别再画：
