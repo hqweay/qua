@@ -148,7 +148,7 @@ interface RowChrome {
 }
 
 type ListEntry = { header: ListHeaderSpec } | { row: HitView; at: number }
-type SearchRequest = { term: string; enter?: OpenAction | 'preview' }
+type SearchRequest = { term: string; restoreId?: string; enter?: OpenAction | 'preview' }
 
 export class SearchFace {
   readonly root: HTMLElement
@@ -561,7 +561,7 @@ export class SearchFace {
   }
 
   /** 词随打开带过来一次；之后这面自己管自己的词 */
-  setTerm(term: string): void {
+  setTerm(term: string, restoreId?: string): void {
     if (this.disposed) return
     // 已经按这个词查了（或别的口径已接手）⇒ 丢掉还挂着的防抖定时器，避免补发一枪
     this.debounce.cancel()
@@ -573,21 +573,20 @@ export class SearchFace {
     const q = term.trim()
     if (q === '') {
       this.request = null
-      this.renderRecents()
+      this.renderRecents(restoreId)
       return
     }
-    void this.runQuery(q, (r) => this.renderResults(r, q))
+    void this.runQuery({ term: q, restoreId })
   }
 
   private async runQuery(
-    term: string,
-    render: (result: SearchResult) => void,
-    fail = () => this.failQuery(term),
+    request: SearchRequest,
+    render: (result: SearchResult) => void = (r) => this.renderResults(r, request),
+    fail = () => this.failQuery(request.term),
   ): Promise<void> {
-    const request: SearchRequest = { term }
     this.request = request
     try {
-      const result = await this.deps.query(term, 50)
+      const result = await this.deps.query(request.term, 50)
       if (this.disposed || this.request !== request) return
       render(result)
     } catch {
@@ -611,7 +610,8 @@ export class SearchFace {
     if (this.disposed) return
     const q = term.trim()
     if (q === '') return
-    void this.runQuery(q, (r) => this.renderResults(r, q, true))
+    const request = { term: q }
+    void this.runQuery(request, (r) => this.renderResults(r, request, true))
   }
 
   focusInput(): void {
@@ -648,7 +648,7 @@ export class SearchFace {
     }
     const before = new Set(this.rows.map((v) => v.blockId))
     void this.runQuery(
-      q,
+      { term: q },
       (r) => {
         const views = r.hits.map((hit) => this.deps.describe(hit, q)).filter((v): v is HitView => v !== null)
         const after = new Set(views.map((v) => v.blockId))
@@ -689,6 +689,13 @@ export class SearchFace {
   /** 现在搜的词（历史快照用：离开时记下来，回来接着搜同一个词；与查询同一个裁剪口径） */
   term(): string {
     return this.input.value.trim()
+  }
+
+  placeState(): { term: string; selectedId: string } {
+    const term = this.term()
+    // 回放尚未完成就再次离开时仍记原目标。新词未出结果时，旧列表的选中不属于它。
+    const selectedId = this.request?.restoreId ?? (this.queriedTerm === term ? this.selectedId : '')
+    return { term, selectedId }
   }
 
   /**
@@ -797,13 +804,9 @@ export class SearchFace {
 
   /* ------------------------------------------------------------ 列表 */
 
-  private setRows(views: HitView[], key: string): void {
+  private setRows(views: HitView[], key: string, restoreId?: string): void {
     this.rows = views
-    /**
-     * 同一份列表（刷新）⇒ 旧选中还在就保留（刷新不该把用户选的那条换掉）；
-     * **换了列表** ⇒ 一律选第一条（首条自动选中是这一屏的初始态）。
-     */
-    const keep = key === this.listKey ? this.selectedId : ''
+    const keep = restoreId ?? (key === this.listKey ? this.selectedId : '')
     // 「换份」只指身份切换（recents↔results）：那才是一列新内容，值得整列交叉淡化。
     // results→results 换词是**同一列在更新**，走 reconcileRows 保住还在的行节点。
     this.swapped = this.listKey !== '' && (this.listKey === 'recents') !== (key === 'recents')
@@ -881,13 +884,13 @@ export class SearchFace {
     at?.scrollIntoView({ block: 'nearest' })
   }
 
-  private paint(views: HitView[], key: string): void {
+  private paint(views: HitView[], key: string, restoreId?: string): void {
     // 身份组（页/标签命中，含名字与正文/属性等来路）永远在前；组内顺序由查询服务给出，这里只收拢。
     const ordered = [
       ...views.filter((v) => v.group === 'identity'),
       ...views.filter((v) => v.group !== 'identity'),
     ]
-    this.setRows(ordered, key)
+    this.setRows(ordered, key, restoreId)
     // 冻结集就是「这一份结果里有哪些块」：外部动过其中任何一块 ⇒ 点亮 stale
     this.frozen = new Set(ordered.map((v) => v.blockId))
     const layout = this.layout(ordered)
@@ -1139,7 +1142,7 @@ export class SearchFace {
     }
   }
   /** 空态：最近更新（模型直取；不是一次查询，没有「结果数」可说，也不存在降级） */
-  private renderRecents(): void {
+  private renderRecents(restoreId?: string): void {
     this.modeEl.hidden = true
     this.setQueryError(null)
     // 最近更新不是一次查询：没有冻结集、没有「移除几条」、也不该有 stale
@@ -1156,10 +1159,10 @@ export class SearchFace {
     }
     // 「公共祖先只说一次」对最近更新同样成立（同一个判据的第二个调用点）：
     // 空词列表里大半行住的是同一天/同一页，逐行重复把片段挤成一截（paint 内做 sharedHintOf）
-    this.paint(views, 'recents')
+    this.paint(views, 'recents', restoreId)
   }
 
-  private renderResults(r: SearchResult, q: string, preview = false): void {
+  private renderResults(r: SearchResult, { term: q, restoreId }: SearchRequest, preview = false): void {
     this.setQueryError(null)
     // 降级要明说：只有索引 ready 才信 FTS；扫描只搜正文（行上也不会有「经由」可标）
     this.modeEl.hidden = r.mode !== 'scan'
@@ -1172,7 +1175,7 @@ export class SearchFace {
       this.renderNoResults(q, !preview)
       return
     }
-    this.paint(views, q)
+    this.paint(views, q, restoreId)
   }
 
   private renderNoResults(q: string, allowCreate = true): void {

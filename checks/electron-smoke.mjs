@@ -2785,6 +2785,17 @@ await check('E14 每库状态：折叠/槽开关跟着库走；切库与重启�
 })
 
 
+// waitForFunction 会把异步谓词返回的 Promise 当成真值。必须逐轮等到查询本身完成。
+async function waitForSearch(page, probe, timeout = 10000) {
+  const t0 = Date.now()
+  while (Date.now() - t0 < timeout) {
+    const got = await probe()
+    if (got) return got
+    await page.waitForTimeout(200)
+  }
+  return null
+}
+
 await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编辑后增量进索引', async () => {
   const { app, page } = await launchExample('fts')
   /** 等索引**稳定** ready：启动期的 seed 落盘可能把刚建好的索引再作废一次 */
@@ -2798,16 +2809,6 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
       await page.waitForTimeout(300)
     }
     return false
-  }
-  /** 轮询一个返回 null 表示「还没到」的探针，直到拿到结果或超时。 */
-  const waitFor = async (probe, timeout = 10000) => {
-    const t0 = Date.now()
-    while (Date.now() - t0 < timeout) {
-      const got = await probe()
-      if (got) return got
-      await page.waitForTimeout(200)
-    }
-    return null
   }
   const contentRows = async () => (await page.evaluate(() => window.qua.libraryInfo()))?.writes?.rows ?? 0
 
@@ -2951,7 +2952,7 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
   }
   // 索引 ready 只说明 worker 可用，增量行落进 FTS 可能再晚一帧；等「命中」这个判据本身，
   // 而不是 ready 之后立刻抽样一次（CI runner 上后者会偶发空 hits）。
-  const hit = await waitFor(async () => {
+  const hit = await waitForSearch(page, async () => {
     const r = await page.evaluate((text) => window.__qua.search.query(text, 5), unique)
     return r?.mode === 'fts' && (r?.hits ?? []).some((h) => h.blockId === target) ? r : null
   }, 10000)
@@ -2975,7 +2976,7 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
   // 查询会把重建排上（若索引刚被 replace 作废）；等回 ready 再验 FTS 的那一份
   await page.evaluate((text) => window.__qua.search.query(text, 5), propValue)
   if (!(await stableReady(15000))) throw new Error('写属性之后索引没有回到 ready')
-  const byValue = await waitFor(async () => {
+  const byValue = await waitForSearch(page, async () => {
     const r = await page.evaluate((text) => window.__qua.search.query(text, 5), propValue)
     return r?.mode === 'fts' && (r?.hits ?? []).some((h) => h.blockId === target) ? r : null
   }, 10000)
@@ -2994,6 +2995,71 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
   assert((none?.hits ?? []).length === 0, `真没有就是空：${JSON.stringify(none)}`)
   await app.close()
   return `⌘P 出结果并高亮；拼音走 FTS；编辑「${unique}」后增量命中 ${target.slice(-6)}`
+})
+
+await check('E15b 搜索历史按块恢复选中项，前进、后退都能看到该行和它的预览', async () => {
+  const { app, page, errors } = await launch('search-return')
+  try {
+    await blankJournal(page)
+    const groups = [{ term: 'oakreturn', count: 42 }, { term: 'birchreturn', count: 3 }]
+    for (const group of groups) {
+      for (let i = 1; i <= group.count; i++) {
+        if (group !== groups[0] || i > 1) await page.keyboard.press('Enter')
+        await page.keyboard.insertText(`${group.term} ${i}`)
+      }
+    }
+    const ready = await waitForSearch(page, () => page.evaluate(async terms => {
+      for (const { term, count } of terms) {
+        const r = await window.__qua.search.query(term, 50)
+        if (r.mode !== 'fts' || r.hits.length !== count) return false
+      }
+      return true
+    }, groups), 15000)
+    assert(ready, '两组测试数据都应已建立全文索引')
+    const invoke = (name, args = {}) => page.evaluate(([cmd, params]) => window.__qua.invoke(cmd, params, 'api'), [name, args])
+    const scope = page.locator('#center-surface[data-face="search"]')
+    const rows = scope.locator('.search-list-layer [data-search-row]')
+    const atBlock = id => page.waitForFunction(want =>
+      document.getElementById('center-surface').hidden && window.__qua.snapshot().activeId === want, id)
+    const verify = point => page.waitForFunction(({ term, id }) => {
+      const host = document.querySelector('#center-surface[data-face="search"]')
+      if (host?.querySelector('.search-face-input')?.value !== term) return false
+      const selected = host.querySelectorAll('.search-list-layer [data-search-row][data-selected="1"]')
+      const preview = host.querySelector('.search-face-preview .blk[data-block-id]')
+      if (selected.length !== 1 || selected[0].dataset.searchRow !== id || preview?.dataset.blockId !== id) return false
+      const row = selected[0].getBoundingClientRect()
+      const box = host.querySelector('.search-face-list').getBoundingClientRect()
+      return row.height > 0 && row.top >= box.top - 1 && row.bottom <= box.bottom + 1 && preview.getBoundingClientRect().height > 0
+    }, point, { timeout: 8000 })
+    const chooseLast = async group => {
+      await invoke('core.search/open', { place: 'tab' })
+      await scope.locator('.search-face-input').fill(group.term)
+      await page.waitForFunction(({ term, count }) => {
+        const live = document.querySelectorAll('#center-surface .search-list-layer .search-row-text')
+        return live.length === count && [...live].every(el => el.textContent.includes(term))
+      }, group, { timeout: 8000 })
+      const id = await rows.last().getAttribute('data-search-row')
+      assert(id && id !== await rows.first().getAttribute('data-search-row'), '应能选择非首条结果')
+      await rows.last().locator('.search-row-select').click()
+      const point = { term: group.term, id }
+      await verify(point)
+      return point
+    }
+    const first = await chooseLast(groups[0])
+    await rows.last().locator('.search-row-goto').click()
+    await atBlock(first.id)
+    const second = await chooseLast(groups[1])
+    for (const [command, point] of [['core.history/back', first], ['core.history/forward', second]]) {
+      await invoke(command)
+      await atBlock(first.id)
+      await invoke(command)
+      await verify(point)
+    }
+    assert(!errors.length, errors.join(' | '))
+    return '后退到第一组第 42 条，前进到第二组第 3 条，选中行可见且与右侧预览一致'
+  } finally {
+    await app.close()
+  }
 })
 
 /* ═══════════════════════════════════════════════════ E16 外部库：指定目录建库、按目录打开、副本拒绝 */

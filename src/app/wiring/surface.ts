@@ -80,9 +80,9 @@ export function setupSurface(deps: SurfaceDeps) {
   let settingsFace: SettingsFace | null = null
   /** 助手表面挂载的清理器：表面让位时把同一会话视图收回（会话本身不销毁） */
   let assistantCleanup: (() => void) | null = null
-  /** 从浮层「展开为面板」带过来的词：**随打开带一次**，不做 live 双写 */
-  let pendingTerm: string | null = null
-  /** 设置面带过来的页名：面没开着就记着，构造时消费（同 `pendingTerm` 的一条路） */
+  /** 打开时消费一次。浮层展开只带词，历史回放还带当时选中的块。 */
+  let pendingSearch: { term: string; selectedId?: string } | null = null
+  /** 设置面带过来的页名：面没开着就记着，构造时消费 */
   let pendingSettingsSection: SettingsSection | null = null
   /** 同一条路带过来的「进来就展开说明」：只有「查看更新说明」会用 */
   let pendingSettingsNotes = false
@@ -126,11 +126,11 @@ export function setupSurface(deps: SurfaceDeps) {
   function openSearchFace(): SearchFace {
     const fresh = searchFace === null
     const face = (searchFace ??= new SearchFace(deps.searchDeps()))
-    const term = pendingTerm
-    pendingTerm = null
-    if (fresh || term !== null) face.setTerm(term ?? '')
+    const place = pendingSearch
+    pendingSearch = null
+    if (place) face.setTerm(place.term, place.selectedId)
     // Revisiting an empty search should show the latest edits, not the parked list.
-    else if (!face.root.isConnected && face.term() === '') face.setTerm('')
+    else if (fresh || (!face.root.isConnected && face.term() === '')) face.setTerm('')
     window.setTimeout(() => {
       // 只在它还是当前那一台时抢焦点（可能已经切走/收掉）
       if (face === searchFace) face.focusInput()
@@ -347,7 +347,7 @@ export function setupSurface(deps: SurfaceDeps) {
       return settingsFace ? { kind: 'settings', section: settingsFace.section() } : undefined
     }
     if (ref.kind === 'utility' && ref.face === 'search') {
-      return searchFace ? { kind: 'search', term: searchFace.term() } : undefined
+      return searchFace ? { kind: 'search', ...searchFace.placeState() } : undefined
     }
     if (ref.kind === 'derived' && ref.card === 'calendar') {
       if (!calendarFace) return undefined
@@ -374,8 +374,7 @@ export function setupSurface(deps: SurfaceDeps) {
     }
     if (state.kind === 'search') {
       if (ref.kind !== 'utility' || ref.face !== 'search') return
-      if (searchFace) searchFace.setTerm(state.term)
-      else pendingTerm = state.term
+      pendingSearch = state
       return
     }
     if (ref.kind !== 'derived' || ref.card !== 'calendar') return
@@ -410,7 +409,7 @@ export function setupSurface(deps: SurfaceDeps) {
     },
     /** 浮层「展开为面板」把词带过去：在打开命令之前调，进面那一刻消费掉 */
     setPendingTerm(term: string): void {
-      pendingTerm = term
+      pendingSearch = { term }
     },
     /** 设置面要落哪一页：面开着就当场切，没开就记到构造那一刻 */
     requestSettingsSection(

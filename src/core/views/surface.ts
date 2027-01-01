@@ -89,7 +89,7 @@ export function surfaceIconOf(ref: SurfaceRef): string | null {
  */
 export type SurfacePlaceState =
   | { kind: 'settings'; section: SettingsSection }
-  | { kind: 'search'; term: string }
+  | { kind: 'search'; term: string; selectedId: string }
   | { kind: 'calendar'; date: string; mode: CalendarMode }
 
 /**

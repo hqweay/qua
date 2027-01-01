@@ -29,6 +29,7 @@ class ElementStub extends EventTarget {
   appendChild() {}
   replaceChildren() {}
   setAttribute() {}
+  querySelectorAll() { return [] }
 }
 
 function fixture(t: TestContext, compact = true) {
@@ -36,12 +37,13 @@ function fixture(t: TestContext, compact = true) {
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => new ElementStub() } })
   const requests: ReturnType<typeof Promise.withResolvers<SearchResult>>[] = []
   const actions: string[] = []
+  const recents: { blockId: string }[] = []
   const face = new SearchFace({
     compact,
     store: { subscribe: () => () => {} },
     kb: { resolveAlias: () => null },
     savedSearches: () => [],
-    recents: () => [],
+    recents: () => recents,
     describe: (hit: SearchHit) => hit,
     query: () => {
       const request = Promise.withResolvers<SearchResult>()
@@ -55,7 +57,7 @@ function fixture(t: TestContext, compact = true) {
     if (original) Object.defineProperty(globalThis, 'document', original)
     else Reflect.deleteProperty(globalThis, 'document')
   })
-  face['paint'] = (views, key) => face['setRows'](views, key)
+  face['paint'] = (...args) => face['setRows'](...args)
   face['pane'].focus = () => { actions.push('focus/' + face['selectedId']) }
   const input = face['input']
   const type = (value: string) => {
@@ -68,7 +70,7 @@ function fixture(t: TestContext, compact = true) {
     requests[i]!.resolve({ mode: 'fts', hits: ids.map((blockId) => ({ blockId, score: 0 })) })
     await requests[i]!.promise
   }
-  return { face, input, type, enter, finish, actions, requests }
+  return { face, input, type, enter, finish, actions, requests, recents }
 }
 
 test('快速 Ctrl / Shift 回车只打开新查询选中项一次，已到的结果可直接打开', async (t) => {
@@ -141,4 +143,60 @@ test('失焦、卸载和销毁不会补开在途结果，卸载保留可重挂�
   await finish(2, 'c')
   assert.equal(requests.length, 3)
   assert.deepEqual(actions, [])
+})
+
+test('回放历史按块恢复非首条，重排跟随原块，已删时回首条，换词不沿用', async (t) => {
+  const { face, enter, finish, actions } = fixture(t, false)
+  face.setTerm('B')
+  await finish(0, 'b1', 'b2')
+  face.setTerm('A', 'a2')
+  await finish(1, 'a3', 'a1', 'a2')
+  enter()
+  assert.deepEqual(actions, ['focus/a2'])
+  face.setTerm('A', 'a1')
+  await finish(2, 'a2', 'a1')
+  enter()
+  face.setTerm('A', 'gone')
+  await finish(3, 'a3', 'a1')
+  enter()
+  face.setTerm('B')
+  await finish(4, 'b1', 'a3')
+  enter()
+  assert.deepEqual(actions, ['focus/a2', 'focus/a1', 'focus/a3', 'focus/b1'])
+})
+
+test('搜索位置只带当前词的选中，快速回放时只认最后一个历史点', async (t) => {
+  const { face, input, type, finish } = fixture(t, false)
+  face.setTerm('A')
+  await finish(0, 'a1', 'a2')
+  input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowDown' }))
+  const a = face.placeState()
+  assert.deepEqual(a, { term: 'A', selectedId: 'a2' })
+  type('B')
+  assert.deepEqual(face.placeState(), { term: 'B', selectedId: '' })
+  face.setTerm('B', 'b2')
+  assert.deepEqual(face.placeState(), { term: 'B', selectedId: 'b2' })
+  face.setTerm(a.term, a.selectedId)
+  await finish(2, 'a1', 'a2')
+  await finish(1, 'b1', 'b2')
+  assert.deepEqual(face.placeState(), a)
+  face.setTerm('B', 'b2')
+  await finish(3)
+  assert.deepEqual(face.placeState(), { term: 'B', selectedId: '' })
+})
+
+test('历史目标只应用一次，普通刷新保留后续选中，最近更新也能按块恢复', async (t) => {
+  const { face, input, finish, recents } = fixture(t, false)
+  face.setTerm('A', 'a2')
+  await finish(0, 'a1', 'a2', 'a3')
+  input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowDown' }))
+  face.refresh()
+  await finish(1, 'a1', 'a3', 'a2')
+  assert.deepEqual(face.placeState(), { term: 'A', selectedId: 'a3' })
+  recents.push({ blockId: 'r1' }, { blockId: 'r2' })
+  face.setTerm('', 'r2')
+  assert.deepEqual(face.placeState(), { term: '', selectedId: 'r2' })
+  recents.pop()
+  face.setTerm('', 'r2')
+  assert.deepEqual(face.placeState(), { term: '', selectedId: 'r1' })
 })
