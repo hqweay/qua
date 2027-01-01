@@ -14,6 +14,7 @@
 import { aliasesOf, ALIASES_PROP, hasList, isAutomationBlock, isDeleted, isPropDefBlock, LISTS_PROP, type Block } from '../model/model.ts'
 import { relationPathIds } from '../query/relation-path.ts'
 import type { AssetKind } from './assets.ts'
+import { assetRefsOfBlock } from '../sync/asset-refs.ts'
 import type { Anno } from '../model/runs.ts'
 import { walkForest, walkForestEntries } from '../model/walk.ts'
 import { normalizeAlias } from '../identity/alias.ts'
@@ -105,8 +106,14 @@ export interface Index {
    * 「按增量目标失效」还是「全量作废派生读数」。
    */
   relationsResetRevision: number
-  /** 字段定义 id → kind（只登记 `ref` 时用来判属性值算不算关系） */
+  /** 可见字段定义 id → kind，决定属性值是否为块引用或附件。 */
   propKinds: Map<string, PropKind>
+  /** 没有附件查询的工作集不建表，也不累计待更新的块。 */
+  assetRefs: {
+    byHash: Map<string, Set<string>>
+    byBlock: Map<string, string[]>
+    dirty: Set<string>
+  } | null
   /**
    * 标签名表：规范化标签名 → 标签块 id。
    *
@@ -223,6 +230,7 @@ function emptyIndex(): Index {
     outgoing: new Map(),
     relationsResetRevision: 0,
     propKinds: new Map(),
+    assetRefs: null,
     tags: new Map(),
     aliases: new Map(),
     aliasClaims: new Map(),
@@ -273,6 +281,7 @@ export function cloneIndex(index: Index, blocksById: ReadonlyMap<string, Block>)
     outgoing,
     relationsResetRevision: index.relationsResetRevision,
     propKinds: new Map(index.propKinds),
+    assetRefs: null,
     tags: new Map(index.tags),
     aliases: new Map(index.aliases),
     aliasClaims: new Map([...index.aliasClaims].map(([name, claim]) => [name, Array.isArray(claim) ? claim.slice() : claim])),
@@ -442,6 +451,58 @@ export function indexFieldTable(index: Index, forest: readonly Block[]): FieldTa
   index.cacheProbe.fieldBuilds++
   index.fields = fieldTableOf(forest)
   return index.fields
+}
+
+function updatePropKind(index: Index, id: string, kind: PropKind | undefined): boolean {
+  const old = index.propKinds.get(id)
+  if (old === kind) return false
+  // 定义进出 asset 会改变任意旧块的属性含义，即使那些块自己没有 op。
+  if (old === 'asset' || kind === 'asset') index.assetRefs = null
+  if (kind === undefined) index.propKinds.delete(id)
+  else index.propKinds.set(id, kind)
+  return true
+}
+
+function assetSources(index: Index): Map<string, Set<string>> {
+  if (index.assetRefs?.dirty.size === 0) return index.assetRefs.byHash
+  const refs = index.assetRefs ?? {
+    byHash: new Map<string, Set<string>>(),
+    byBlock: new Map<string, string[]>(),
+    dirty: new Set<string>(),
+  }
+  const opts = { isAssetProp: (name: string) => index.propKinds.get(name) === 'asset' }
+  // 同一批的正文、属性和存在性可能都变，只取每个块最后一次写完的值。
+  for (const id of index.assetRefs ? refs.dirty : index.all.keys()) {
+    const old = refs.byBlock.get(id)
+    if (old) {
+      for (const hash of old) {
+        const ids = refs.byHash.get(hash)!
+        ids.delete(id)
+        if (!ids.size) refs.byHash.delete(hash)
+      }
+      refs.byBlock.delete(id)
+    }
+    const block = index.all.get(id)
+    const hashes = block && assetRefsOfBlock(block, opts)
+    if (!hashes?.length) continue
+    refs.byBlock.set(id, hashes)
+    for (const hash of hashes) {
+      const ids = refs.byHash.get(hash)
+      if (ids) ids.add(id)
+      else refs.byHash.set(hash, new Set([id]))
+    }
+  }
+  refs.dirty.clear()
+  index.assetRefs = refs
+  return refs.byHash
+}
+
+export function referencedAssetHashes(index: Index): string[] {
+  return [...assetSources(index).keys()]
+}
+
+export function assetReferrerIds(index: Index, hash: string): string[] {
+  return [...(assetSources(index).get(hash.toLowerCase()) ?? [])]
 }
 
 /** 把一条关系边挂进两张表（同一条对象，两个方向共用） */
@@ -621,6 +682,7 @@ export function applyOps(index: Index, ops: readonly Op[], forest: readonly Bloc
     switch (op.e) {
       case 'block':
         if (op.op === 'upsert') {
+          if (op.value.content !== undefined) index.assetRefs?.dirty.add(op.id)
           if (op.value.parent !== undefined && !index.blocks.has(op.id)) fresh.add(op.id)
           applyBlockUpsert(index, op.id, op.value, forest, orderTouched)
           /**
@@ -651,6 +713,7 @@ export function applyOps(index: Index, ops: readonly Op[], forest: readonly Bloc
         // 派生缓存失效必须放在 `fresh` 跳过之前：新标签/新定义的 `_lists`/`_kind`
         // 可能就在同一笔 genesis 里，而 `fresh` 会让下面的修补整段跳过。
         invalidateForProp(index, op.name)
+        index.assetRefs?.dirty.add(op.block)
         if (op.name === '_date') journalsDirty = true
         if (fresh.has(op.block) && (op.name === ALIASES_PROP || op.name === LISTS_PROP || op.name === '_tags' || op.name === '_date' || op.name === '_kind')) break
         if (op.name === ALIASES_PROP || op.name === LISTS_PROP) {
@@ -665,7 +728,7 @@ export function applyOps(index: Index, ops: readonly Op[], forest: readonly Bloc
            * 这是低频动作（改 schema），用一次全量重算换掉「漏刷新一条边」的静默错误。
            */
           const def = index.blocks.get(op.block)
-          if (def && isPropDefBlock(def)) index.propKinds.set(def.id, propKindOf(def))
+          updatePropKind(index, op.block, def && isPropDefBlock(def) ? propKindOf(def) : undefined)
           refreshAllRelations(index)
         } else {
           refreshRelations(index, op.block)
@@ -811,7 +874,7 @@ function applyBlockDelete(index: Index, id: string, forest: readonly Block[], pu
         if (name !== '') names.add(name)
       }
       if (isJournal(b)) dates.add(journalDate(b))
-      if (index.propKinds.delete(b.id)) droppedPropKind = true
+      if (updatePropKind(index, b.id, undefined)) droppedPropKind = true
     },
     { includeDeleted: true },
   )
@@ -867,6 +930,7 @@ function applyBlockDelete(index: Index, id: string, forest: readonly Block[], pu
   if (purge) {
     for (const bid of gone) {
       index.all.delete(bid)
+      index.assetRefs?.dirty.add(bid)
       index.parentOfAll.delete(bid)
       index.order.delete(bid)
     }
@@ -1137,7 +1201,7 @@ function indexSubtree(index: Index, root: Block, rootId: string, parentId: strin
      * 后代从走查里拿。两者只有一个来源，不另传一张父表。
      */
     index.parentOf.set(b.id, ctx.parent?.id ?? parentId)
-    if (isPropDefBlock(b)) index.propKinds.set(b.id, propKindOf(b))
+    if (isPropDefBlock(b)) updatePropKind(index, b.id, propKindOf(b))
     /**
      * 地址表：**每一个**别名都是一个地址（一个块可以有多个名字）。
      * 重复时先序第一个赢（与「先序第一个命中」同一个口径，不随机覆盖）。
@@ -1165,6 +1229,7 @@ function indexSubtree(index: Index, root: Block, rootId: string, parentId: strin
     [root],
     (b, ctx) => {
       index.all.set(b.id, b)
+      index.assetRefs?.dirty.add(b.id)
       index.parentOfAll.set(b.id, ctx.parent?.id ?? parentId)
       recordAliasClaims(index, b)
     },

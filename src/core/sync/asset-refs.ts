@@ -32,48 +32,45 @@ import { assetRefKindOf, assetRefsOf } from '../props/props.ts'
 import { walkForest } from '../model/walk.ts'
 
 export interface AssetRefOptions {
-  /** 这个属性名是不是 asset 类型（值即资产引用）；省略 ⇒ 只收 `_asset` 与正文原子 */
+  /** 省略字段判据时只收身体、封面和正文原子。 */
   isAssetProp?: (name: string) => boolean
+}
+
+function addInternal(out: Set<string>, ref: unknown): void {
+  if (typeof ref === 'string' && assetRefKindOf(ref) === 'internal') out.add(ref.toLowerCase())
+}
+
+function collectRuns(out: Set<string>, value: unknown): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectRuns(out, item)
+  } else if (value !== null && typeof value === 'object') {
+    if ('asset' in value) addInternal(out, value.asset)
+    for (const item of Object.values(value)) collectRuns(out, item)
+  }
+}
+
+function collectAssetRefs(b: Block, opts: AssetRefOptions, out: Set<string>): void {
+  addInternal(out, b.props?.[ASSET_PROP])
+  addInternal(out, b.props?.[POSTER_PROP])
+  collectRuns(out, b.content)
+  if (!opts.isAssetProp || !b.props) return
+  for (const [name, value] of Object.entries(b.props)) {
+    if (name === ASSET_PROP || !opts.isAssetProp(name)) continue
+    for (const ref of assetRefsOf(value)) addInternal(out, ref)
+  }
+}
+
+/** 只看本块，子块的附件不能让父块也成为引用者。 */
+export function assetRefsOfBlock(block: Block, opts: AssetRefOptions = {}): string[] {
+  const out = new Set<string>()
+  collectAssetRefs(block, opts, out)
+  return [...out]
 }
 
 /** 一片森林引用到的**库内**资产 hash（去重、稳定序） */
 export function assetRefsOfForest(forest: readonly Block[], opts: AssetRefOptions = {}): string[] {
   const out = new Set<string>()
-  const add = (ref: unknown): void => {
-    if (typeof ref !== 'string' || ref === '') return
-    // 外链不需要同步字节；与显示面共用同一条判据
-    if (assetRefKindOf(ref) !== 'internal') return
-    out.add(ref.toLowerCase())
-  }
-  const walkRuns = (v: unknown): void => {
-    if (Array.isArray(v)) {
-      for (const x of v) walkRuns(x)
-      return
-    }
-    if (v === null || typeof v !== 'object') return
-    const o = v as Record<string, unknown>
-    if ('asset' in o) add(o.asset)
-    for (const x of Object.values(o)) walkRuns(x)
-  }
-
-  walkForest(
-    forest,
-    (b) => {
-      // ① 图片块的身体与媒体块的手动封面
-      add(b.props?.[ASSET_PROP])
-      add(b.props?.[POSTER_PROP])
-      // ② 正文里的行内原子
-      walkRuns(b.content)
-      // ③ asset 类属性（单值与多值同一条读法）
-      if (!opts.isAssetProp) return
-      for (const [name, value] of Object.entries(b.props ?? {})) {
-        if (name === ASSET_PROP) continue
-        if (!opts.isAssetProp(name)) continue
-        for (const ref of assetRefsOf(value)) add(ref)
-      }
-    },
-    // 软删的块也在库里、也会被恢复：它的资产不该在新设备上缺失
-    { includeDeleted: true },
-  )
+  // 软删的块也会被恢复，它的资产不该在新设备上缺失。
+  walkForest(forest, b => collectAssetRefs(b, opts, out), { includeDeleted: true })
   return [...out]
 }
