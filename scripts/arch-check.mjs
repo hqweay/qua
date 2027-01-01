@@ -271,7 +271,7 @@ const ORDER = ['core', 'view', 'ui', 'app', 'host']
       }
       // 相对路径 → 目标文件（只关心 .ts；`.css` 之类的资源导入不是层级边）
       if (!/\.ts$/.test(imp.spec) && !/\.tsx$/.test(imp.spec) && imp.spec.includes('.')) continue
-      const target = rel(new URL(imp.spec.endsWith('.ts') ? imp.spec : `${imp.spec}.ts`, `file://${f}`).pathname)
+      const target = rel(fileURLToPath(new URL(imp.spec.endsWith('.ts') ? imp.spec : `${imp.spec}.ts`, pathToFileURL(f))))
       const to = layerOf(target)
       if (!to) {
         unknown.push(`${r}:${imp.line} → ${target}`)
