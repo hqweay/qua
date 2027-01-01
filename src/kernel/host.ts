@@ -32,7 +32,8 @@ import { RESTORE_SNAPSHOT_SETTING } from '../core/sync/snapshot-v2.ts'
 import type { ApiIdempotencyEntry } from '../core/storage/prefs.ts'
 import { isCandidatePageCursor, isCandidatePlan } from '../core/storage/library-reads.ts'
 import { candidateBuildOf } from '../core/storage/query-candidates.ts'
-import { openQuerySession, type QuerySession } from '../core/infra/index-port.ts'
+import { openQuerySession, referencedAssetHashes, type QuerySession } from '../core/infra/index-port.ts'
+import { ASSET_LOCATION_PAGE_SIZE } from '../core/sync/asset-gaps.ts'
 import { QueryCursorError, QueryPaginator, type CandidateSource } from '../core/query/stream.ts'
 import {
   isQuerySpec,
@@ -53,6 +54,7 @@ import { createApiDispatcher, type ApiReply } from '../app/api-dispatch.ts'
 import { SearchIndexer, type FtsState, type SearchSnapshot } from '../app/search/indexer.ts'
 import { rebuildSearch } from '../app/search/rebuild.ts'
 import { tokenizeMany } from './tokenizer.ts'
+import { assetLocations } from './asset-locations.ts'
 import {
   applyOpsToModel,
   captureBefore,
@@ -1352,6 +1354,24 @@ export class KernelHost {
       }
       case 'assetIndex':
         return { status: 'ok', rows: s.assets.rows() }
+      case 'syncAssetIndex':
+      case 'assetLocations': {
+        if (!Array.isArray(args)) return { status: 'bad-args' }
+        if (!s?.db.isOpen || this.model.store.partial) return { status: 'error', error: 'full asset index unavailable' }
+        if (method === 'syncAssetIndex') {
+          if (args.length !== 0) return { status: 'bad-args' }
+          // 本地属性允许更宽的十六进制键，直接传给同步端会使整份摘要被拒绝。
+          const referenced = referencedAssetHashes(this.model.store.index).filter(isAssetHash)
+          return { status: 'ok', rows: s.assets.rows(), referenced }
+        }
+        const [hashes, offset] = args
+        if (
+          args.length !== 2 || !Array.isArray(hashes) || hashes.length < 1 || hashes.length > ASSET_LOCATION_PAGE_SIZE ||
+          [...hashes].some(hash => typeof hash !== 'string' || !isAssetHash(hash)) ||
+          typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0
+        ) return { status: 'bad-args' }
+        return { status: 'ok', rows: assetLocations(this.model.store.index, hashes, offset) }
+      }
       case 'assetRead': {
         const hash = args[0]
         if (typeof hash !== 'string') return { ok: false, error: 'bad-args' }

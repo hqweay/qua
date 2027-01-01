@@ -1,10 +1,17 @@
 /** 冷启动和普通同步共用同一份 IPC 判据。未轮到的引用无法判断远端状态。 */
-import type { MsgId } from '../infra/msg.ts'
+export const ASSET_LOCATION_PAGE_SIZE = 20
 
-/** 一句提示：字典键 ＋ 参数（调用方只管翻译并弹出去） */
-export interface AssetGapNotice {
-  key: MsgId
-  args: Record<string, string>
+export interface AssetLocation {
+  id: string
+  title: string
+  path: string
+  deleted: boolean
+}
+
+export interface AssetLocationRow {
+  hash: string
+  total: number
+  locations: AssetLocation[]
 }
 
 /** 已检查的两类缺口，按提示的先后排。 */
@@ -13,14 +20,20 @@ const GAPS = [
   ['unreadable', 'ui.sync.assetsUnreadable'],
 ] as const
 
+export type AssetGapNotice = { args: { n: string } } & (
+  | { key: typeof GAPS[number][1]; hashes: readonly string[] }
+  | { key: 'ui.sync.assetsDeferred' }
+)
+
 export function assetGapNoticesOf(result: unknown): AssetGapNotice[] {
   if (result === null || typeof result !== 'object') return []
   const r = result as Record<string, unknown>
   const out: AssetGapNotice[] = []
   for (const [field, key] of GAPS) {
-    const hashes = r[field]
-    if (!Array.isArray(hashes) || hashes.length === 0) continue
-    out.push({ key, args: { n: String(hashes.length) } })
+    const raw = r[field]
+    if (!Array.isArray(raw)) continue
+    const hashes = [...new Set(raw.filter((h): h is string => typeof h === 'string' && h !== '').map(h => h.toLowerCase()))]
+    if (hashes.length) out.push({ key, args: { n: String(hashes.length) }, hashes })
   }
   const count = r.deferredCount
   if (typeof count === 'number' && Number.isSafeInteger(count) && count > 0) {

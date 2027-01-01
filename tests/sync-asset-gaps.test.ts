@@ -11,13 +11,13 @@ import { tEvery } from '../src/core/infra/msg.ts'
 
 test('只有「还不在桶里」⇒ 只提这一句', () => {
   assert.deepEqual(assetGapNoticesOf({ ok: true, uploaded: 0, downloaded: 0, missing: ['a', 'b'], unreadable: [] }), [
-    { key: 'ui.sync.assetsMissing', args: { n: '2' } },
+    { key: 'ui.sync.assetsMissing', args: { n: '2' }, hashes: ['a', 'b'] },
   ])
 })
 
 test('只有「在桶里却读不出」⇒ 单独一句，不和前一句混在一起', () => {
   assert.deepEqual(assetGapNoticesOf({ ok: true, uploaded: 0, downloaded: 0, missing: [], unreadable: ['x'] }), [
-    { key: 'ui.sync.assetsUnreadable', args: { n: '1' } },
+    { key: 'ui.sync.assetsUnreadable', args: { n: '1' }, hashes: ['x'] },
   ])
 })
 
@@ -40,13 +40,20 @@ test('未轮到的只报待检查，不冒充缺失或不可读，下一轮清�
   const waiting = { key: 'ui.sync.assetsDeferred', args: { n: '3' } }
   assert.deepEqual(assetGapNoticesOf({ ok: true, deferredCount: 3 }), [waiting])
   assert.deepEqual(assetGapNoticesOf({ ok: true, missing: ['a'], unreadable: ['b'], deferredCount: 3 }), [
-    { key: 'ui.sync.assetsMissing', args: { n: '1' } },
-    { key: 'ui.sync.assetsUnreadable', args: { n: '1' } },
+    { key: 'ui.sync.assetsMissing', args: { n: '1' }, hashes: ['a'] },
+    { key: 'ui.sync.assetsUnreadable', args: { n: '1' }, hashes: ['b'] },
     waiting,
   ])
   for (const count of [undefined, null, 0, -1, 1.5, Number.NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '3', true]) {
     assert.deepEqual(assetGapNoticesOf({ ok: true, deferredCount: count }), [])
   }
+})
+
+test('按同一个去重后的引用序列计数和定位，已弹出的警告不随原数组变化', () => {
+  const missing = ['ABC', 'abc', null, 'def', '']
+  const notices = assetGapNoticesOf({ ok: true, missing })
+  missing.length = 0
+  assert.deepEqual(notices, [{ key: 'ui.sync.assetsMissing', args: { n: '2' }, hashes: ['abc', 'def'] }])
 })
 
 test('不可读提示提醒先保留原件副本，不指导删除存储中的附件', () => {
