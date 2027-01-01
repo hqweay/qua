@@ -3496,12 +3496,14 @@ window.addEventListener(
 
 /** 把拉下来的内容写进库时不算「用户改了东西」，否则拉一次就会多推一轮 */
 let applyingRemote = false
+// 快记与主窗共用同一库，启动和定时同步都只由主窗负责。
+const automaticSyncEnabled = (): boolean => !IS_CAPTURE && syncStatusCache.target?.auto !== false
 const autoSync = createAutoSync({
   pace: () => {
-    if (IS_CAPTURE) return null
+    if (!automaticSyncEnabled()) return null
     const kind = syncStatusCache.targetKind
     if (kind === null || !syncStatusCache.targetComplete || !syncStatusCache.unlocked) return null
-    return syncStatusCache.target?.auto === false ? null : SYNC_PACE[kind]
+    return SYNC_PACE[kind]
   },
   run: () => runSyncTracked('quiet'),
   idleFor: () => (composingText ? 0 : Date.now() - lastInputAt),
@@ -4661,7 +4663,7 @@ void refreshSyncStatus()
      *    必然被超时截断——那会造出「以为同步了」的假信心，比不做更糟。未同步的编辑留在
      *    本地库里（落盘有保证），下次启动这一轮会把它推上去。
      */
-    if (syncStatusCache.target?.auto === false) return
+    if (!automaticSyncEnabled()) return
     const r = await runSyncTracked('quiet')
     if (!r.ok) console.info('[sync] boot sync skipped:', r.reason)
   })
