@@ -22,6 +22,7 @@ import {
 } from '../electron/sync/assets-sync.ts'
 import { deriveSubkeys, initCrypto, newRootKey, open, sealContent } from '../electron/sync/envelope.ts'
 import type { RemoteStore, Sealer } from '../src/core/sync/engine.ts'
+import { DEFAULT_CDC } from '../src/core/sync/cdc.ts'
 import type { AssetMeta } from '../src/core/infra/assets.ts'
 import { PENDING_ASSETS_LIMIT, PENDING_ASSETS_SETTING, mergeAssetRefs, parsePendingAssets, pendingAssetsOf } from '../src/core/sync/pending-assets.ts'
 
@@ -144,6 +145,31 @@ function pngBytes(w = 96, h = 60): Uint8Array {
 }
 
 /* ------------------------------------------------------------ 上传 */
+
+test('流式上传先完成的分块已失败，不能摘掉错误后报成功，并发拒绝保留最早的原错', async t => {
+  const store = new MemoryStore()
+  const bytes = new Uint8Array(DEFAULT_CDC.maxSize * 2)
+  const firstError = new Error('second chunk failed first')
+  const later = Promise.withResolvers<void>()
+  let writes = 0
+  t.mock.method(store, 'put', async () => {
+    if (++writes === 1) {
+      await later.promise
+      throw new Error('first chunk failed later')
+    }
+    throw firstError
+  })
+  await assert.rejects(uploadAsset({
+    store, sealer: realSealer(newRootKey()), epoch: 1, hash: sha(bytes), mime: 'application/octet-stream',
+    source: async function* () {
+      yield bytes
+      await new Promise<void>(resolve => setImmediate(resolve))
+      later.resolve()
+      await new Promise<void>(resolve => setImmediate(resolve))
+    },
+  }), e => e === firstError)
+  assert.equal(writes, 2)
+})
 
 test('上传：首次传全部块，manifest 记下顺序', async () => {
   const store = new MemoryStore()
@@ -562,7 +588,7 @@ async function retryFixture(t: TestContext) {
       return next(specifier, context)
     },
   })
-  const { SyncService } = await import('../electron/sync/service.ts').finally(() => hook.deregister())
+  const { SyncService, syncAssetIndexOf } = await import('../electron/sync/service.ts').finally(() => hook.deregister())
   const dir = mkdtempSync(join(tmpdir(), 'qua-asset-retry-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const settings = new Map<string, string>()
@@ -576,9 +602,15 @@ async function retryFixture(t: TestContext) {
   const store = new MemoryStore()
   t.mock.method(service, 'currentStore', () => store)
   const files = new Map<string, Uint8Array>()
-  const sync = (referenced: string[]) => service.syncAssets({
+  const live = new Set<string>()
+  const index = async () => ({
+    local: new Map([...files.keys()].map(h => [h, localMeta(h)] as const)),
+    referenced: [...live],
+  })
+  const request = (referenced: string[], assets = index) => service.syncAssets({
     referenced, scratchPath,
-    assets: () => new Map([...files.keys()].map(h => [h, localMeta(h)])),
+    assertCurrent() {},
+    assets,
     openRead: h => streamOf(files.get(h)!),
     writeFile: async (hash, path) => {
       const bytes = new Uint8Array(readFileSync(path))
@@ -587,9 +619,138 @@ async function retryFixture(t: TestContext) {
       return localMeta(hash)
     },
   })
+  const sync = (referenced: string[], assets = index) => {
+    for (const hash of referenced) live.add(hash)
+    return request(referenced, assets)
+  }
   const pending = () => parsePendingAssets(settings.get(PENDING_ASSETS_SETTING))
-  return { store, sync, files, pending, service }
+  return { store, sync, files, pending, service, index, live, request, syncAssetIndexOf }
 }
+
+test('宿主仍持有引用时空提示不清队，删除最后一处后过时提示不能复活，恢复后无需再编辑', async t => {
+  const { store, sync, pending, request, live } = await retryFixture(t)
+  const hash = sha(imageBytes(512))
+  await sync([hash])
+  assert.deepEqual((await request([])).missing, [hash])
+  live.clear()
+  const reads = t.mock.method(store, 'get')
+  assert.deepEqual((await request([hash])).missing, [])
+  assert.deepEqual(pending(), [])
+  assert.equal(reads.mock.callCount(), 0)
+  live.add(hash)
+  assert.deepEqual((await request([])).missing, [hash])
+  assert.deepEqual(pending(), [hash])
+})
+
+test('宿主补回旧队列截掉的第 201 项，空提示可下载，旧项 200 上限仍有效', async t => {
+  const { sync, pending, request, live, files } = await retryFixture(t)
+  const bytes = imageBytes(512)
+  const hash = sha(bytes)
+  files.set(hash, bytes)
+  await sync([])
+  files.clear()
+  const old = Array.from({ length: PENDING_ASSETS_LIMIT }, (_, i) => i.toString(16).padStart(64, '0'))
+  await sync(old)
+  live.add(hash)
+  assert.deepEqual(pending(), old)
+  const result = await request([])
+  assert.equal(result.downloaded, 1)
+  assert.deepEqual(files.get(hash), bytes)
+  assert.equal(result.missing.length, PENDING_ASSETS_LIMIT - 1)
+  assert.equal(result.deferredCount, 1)
+  assert.deepEqual(new Set(pending()), new Set(old))
+})
+
+test('宿主摘要未就绪或有坏行时不能当空库，保留新旧待办，不请求远端', async t => {
+  const { store, sync, pending, index, syncAssetIndexOf } = await retryFixture(t)
+  const old = sha(imageBytes(512))
+  const next = sha(imageBytes(256))
+  await sync([old])
+  const lists = t.mock.method(store, 'list')
+  for (const reply of [
+    null, { status: 'pending', rows: [], referenced: [] }, { status: 'ok', rows: [] },
+    { status: 'ok', rows: [], referenced: [old, null] },
+    { status: 'ok', rows: [], referenced: ['bad'] },
+    { status: 'ok', rows: [null], referenced: [] },
+    { status: 'ok', rows: [localMeta('bad')], referenced: [] },
+  ]) {
+    await assert.rejects(sync([next], async () => {
+      const { referenced } = syncAssetIndexOf(reply)
+      return { ...await index(), referenced }
+    }), /asset index unavailable|invalid asset/)
+    assert.deepEqual(pending(), [old, next])
+  }
+  assert.equal(lists.mock.callCount(), 0)
+  assert.deepEqual(syncAssetIndexOf({ status: 'ok', rows: [], referenced: [] }), { rows: [], referenced: [] })
+  assert.deepEqual((await sync([])).missing, [old, next])
+})
+
+test('同库重载的索引在前轮落库后才读取，同一附件只下载一次', async t => {
+  const { store, sync, files, pending, index } = await retryFixture(t)
+  const bytes = imageBytes(512)
+  const hash = sha(bytes)
+  files.set(hash, bytes)
+  await sync([])
+  files.clear()
+  const start = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const get = store.get.bind(store)
+  let manifests = 0
+  t.mock.method(store, 'get', async (name: string) => {
+    if (name === `assets/${hash}`) {
+      manifests++
+      start.resolve()
+      await release.promise
+    }
+    return get(name)
+  })
+  const first = sync([hash])
+  await start.promise
+  const later = sync([hash], async () => {
+    assert.deepEqual(files.get(hash), bytes)
+    return index()
+  })
+  release.resolve()
+  const result = await Promise.all([first, later])
+  assert.deepEqual(result.map(r => r.downloaded), [1, 0])
+  assert.equal(manifests, 1)
+  assert.deepEqual(pending(), [])
+})
+
+test('索引读到一半库关闭，保留新旧待办并上报原错误，重开后空引用可重试', async t => {
+  const { store, sync, pending } = await retryFixture(t)
+  await sync(['old'])
+  const closed = new Error('no-library')
+  const lists = t.mock.method(store, 'list')
+  await assert.rejects(sync(['new'], async () => { throw closed }), e => e === closed)
+  assert.equal(lists.mock.callCount(), 0)
+  assert.deepEqual(pending(), ['old', 'new'])
+  assert.deepEqual((await sync([])).missing, ['old', 'new'])
+})
+
+test('A 库等索引不阻塞 B 库，等待时锁定 A 不再请求原存储', async t => {
+  const a = await retryFixture(t)
+  const b = await retryFixture(t)
+  const start = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const lists = t.mock.method(a.store, 'list')
+  const first = a.sync(['a'], async () => {
+    start.resolve()
+    await release.promise
+    return a.index()
+  })
+  await start.promise
+  try {
+    assert.deepEqual((await b.sync(['b'])).missing, ['b'])
+  } finally {
+    a.service.lock()
+    release.resolve()
+  }
+  await assert.rejects(first, /asset sync target changed/)
+  assert.equal(lists.mock.callCount(), 0)
+  assert.deepEqual(a.pending(), ['a'])
+  assert.deepEqual(b.pending(), ['b'])
+})
 
 test('同库重载时旧轮迟到不能覆盖后轮新增待办，前轮失败也不让同一附件重新欠着', async (t) => {
   const { store, sync, files, pending } = await retryFixture(t)
@@ -627,8 +788,8 @@ test('同库重载时旧轮迟到不能覆盖后轮新增待办，前轮失败�
   assert.deepEqual(files.get(hash), bytes)
 })
 
-test('排队期间锁库，后轮不能拿排队前的密钥继续同步', async (t) => {
-  const { store, sync, service } = await retryFixture(t)
+test('排队期间锁库，首轮 LIST 返回后停止并保留待办，后轮不能再拿旧密钥同步', async (t) => {
+  const { store, sync, service, pending } = await retryFixture(t)
   const start = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   const listing = t.mock.method(store, 'list', async () => {
@@ -641,8 +802,9 @@ test('排队期间锁库，后轮不能拿排队前的密钥继续同步', async
   const later = sync(['b'])
   service.lock()
   release.resolve()
-  await first
+  await assert.rejects(first, /asset sync target changed/)
   assert.deepEqual((await later).missing, [])
+  assert.deepEqual(pending(), ['a'])
   assert.equal(listing.mock.callCount(), 1)
 })
 
@@ -700,6 +862,32 @@ test('一份 manifest 放错名只报该附件不可读，其余字节正常落�
   assert.deepEqual((await sync([])).fetched.map(m => m.hash), [bad])
   assert.deepEqual(pending(), [])
   assert.equal((await sync([])).downloaded, 0)
+})
+
+test('分块上传失败不发布 manifest，保留下载待办，重试后可凭同一引用取回原件', async t => {
+  const { store, sync, files, pending } = await retryFixture(t)
+  const bytes = new Uint8Array(DEFAULT_CDC.maxSize)
+  const hash = sha(bytes)
+  const other = sha(imageBytes(512))
+  files.set(hash, bytes)
+  const offline = new Error('first chunk upload failed')
+  const put = t.mock.method(store, 'put', async (name: string) => {
+    assert.match(name, /^chunks\//)
+    throw offline
+  })
+  await assert.rejects(sync([hash, other]), e => e === offline)
+  assert.equal(put.mock.callCount(), 1)
+  assert.deepEqual(store.names(), [])
+  assert.deepEqual(pending(), [other])
+  put.mock.restore()
+  const retry = await sync([])
+  assert.equal(retry.uploaded, 1)
+  assert.deepEqual(retry.missing, [other])
+  assert.ok(store.names().includes(`assets/${hash}`))
+  files.clear()
+  assert.equal((await sync([])).downloaded, 1)
+  assert.deepEqual(files.get(hash), bytes)
+  assert.deepEqual(pending(), [other])
 })
 
 test('同步在 LIST、上传或下载中断，未轮到的旧项和新增引用都保留', async (t) => {

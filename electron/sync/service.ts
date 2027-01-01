@@ -53,11 +53,13 @@ import {
   type TargetValues,
 } from '../../src/core/sync/target.ts'
 import { isLogicalLibraryId, logicalLibraryId } from '../../src/core/identity/library.ts'
+import { assetMetaFrom, isAssetHash, type AssetMeta } from '../../src/core/infra/assets.ts'
 import {
   ASSET_MANIFEST_PREFIX,
   noAssetSyncResult,
   syncAssets,
   type AssetManifest,
+  type AssetObjects,
   type AssetSyncDeps,
   type AssetSyncResult,
 } from './assets-sync.ts'
@@ -76,9 +78,29 @@ import {
 /** 一次同步的结果（给 UI 的形状：不抛异常） */
 export type SyncRunResult = { ok: true; packs: number; ops: number } | { ok: false; reason: string }
 
+type AssetInventory = { local: ReturnType<AssetSyncDeps['local']>; referenced: readonly string[] }
 type AssetRound = Pick<AssetSyncDeps, 'openRead' | 'writeFile' | 'scratchPath'> & {
-  assets: AssetSyncDeps['local']
+  assertCurrent: () => void
+  assets: () => Promise<AssetInventory>
   referenced: readonly string[]
+}
+
+/** 只有完整索引才能证明最后一处引用已移除。坏行不能过滤后当成空库。 */
+export function syncAssetIndexOf(value: unknown): { rows: AssetMeta[]; referenced: string[] } {
+  const idx = value as { status?: unknown; rows?: unknown; referenced?: unknown } | null
+  if (idx?.status !== 'ok' || !Array.isArray(idx.rows) || !Array.isArray(idx.referenced)) {
+    throw new Error('asset index unavailable')
+  }
+  for (const hash of idx.referenced) {
+    if (typeof hash !== 'string' || !isAssetHash(hash)) throw new Error('invalid asset reference')
+  }
+  const rows: AssetMeta[] = []
+  for (const value of idx.rows) {
+    const row = assetMetaFrom(value)
+    if (!row || !isAssetHash(row.hash) || !Number.isSafeInteger(row.size) || row.size < 0) throw new Error('invalid asset row')
+    rows.push(row)
+  }
+  return { rows, referenced: idx.referenced }
 }
 
 /**
@@ -600,26 +622,50 @@ export class SyncService {
    * 资产的编排只需要「hash 集合差」，而字节在主进程。把字节搬去渲染层
    * 只为跑一个集合差，是拿「大块数据跨进程」换「一点点对称」。
    *
-   * `referenced` 由渲染层从格算出来（它知道正文里引用了什么），
-   * 主进程只负责按 hash 搬字节。
+   * 渲染层只提示本轮触及的引用。重载、软删和旧队列截断后，以宿主全库索引为准。
    */
   syncAssets(deps: AssetRound): Promise<AssetSyncResult> {
     return this.assetTransfers.run(() => this.syncAssetsOnce(deps))
   }
 
   private async syncAssetsOnce(deps: AssetRound): Promise<AssetSyncResult> {
-    const store = this.currentStore()
-    if (!store) return noAssetSyncResult()
+    const target = this.currentStore()
+    if (!target) return noAssetSyncResult()
     const rk = this.rootKey
     if (!rk) return noAssetSyncResult()
     // 资产 manifest 是内容对象（sealContent）：与 ensureRemoteMeta 同一条边界
     await initCrypto()
-    const local = deps.assets()
-    const current = new Set(deps.referenced.filter((hash) => !local.has(hash)))
-    const pending = parsePendingAssets(this.getSetting(PENDING_ASSETS_SETTING)).filter((hash) => !local.has(hash))
-    const queue = mergeAssetRefs([...current], pending)
-    // LIST、上传或下载都可能抛错。第一次远端访问前就记下所有缺口。
+    const pending = parsePendingAssets(this.getSetting(PENDING_ASSETS_SETTING))
     const savePending = (hashes: string[]) => this.setSetting(PENDING_ASSETS_SETTING, JSON.stringify(hashes))
+    const assertCurrent = () => {
+      deps.assertCurrent()
+      if (this.rootKey !== rk || this.currentStore() !== target) throw new Error('asset sync target changed')
+    }
+    // 一次 LIST 后还可能发起多次分块和 manifest 请求，库或目标失效后不能继续。
+    const request = async <T>(send: () => Promise<T>): Promise<T> => {
+      assertCurrent()
+      const result = await send()
+      assertCurrent()
+      return result
+    }
+    const store: AssetObjects = {
+      list: (prefix, opts) => request(() => target.list(prefix, opts)),
+      get: name => request(() => target.get(name)),
+      put: (name, bytes) => request(() => target.put(name, bytes)),
+    }
+    let inventory: AssetInventory
+    try {
+      inventory = await deps.assets()
+      assertCurrent()
+    } catch (error) {
+      // 索引不完整时无法确认哪些文件在本地。下轮按实际文件过滤，不能丢本轮新引用。
+      savePending(mergeAssetRefs(deps.referenced, pending))
+      throw error
+    }
+    const { local, referenced } = inventory
+    const missing = new Set(referenced.filter(hash => !local.has(hash)))
+    const current = new Set(deps.referenced.filter(hash => missing.has(hash)))
+    const queue = mergeAssetRefs([...missing], pending.filter(hash => missing.has(hash)))
     savePending(queue)
     const names = await this.readAssetNames(store)
     const { retry, deferred } = assetRetryBatch(queue, current, names)
@@ -671,7 +717,7 @@ export class SyncService {
    * 把全部 manifest 读一遍：每份一次 GET、彼此串行（实测 1000 份、每个请求 40ms
    * 往返 ⇒ 44 秒）。两条路的取舍写在这里，不留给读代码的人自己猜。
    */
-  private async readAssetNames(store: SyncTarget): Promise<Set<string>> {
+  private async readAssetNames(store: AssetObjects): Promise<Set<string>> {
     const out = new Set<string>()
     for (const name of await store.list(ASSET_MANIFEST_PREFIX)) {
       const hash = name.slice(ASSET_MANIFEST_PREFIX.length)
@@ -692,7 +738,7 @@ export class SyncService {
    * 停在「资产缺失」。下载侧会把它归进结果的 `unreadable` 报出去，上传侧无从发现。
    * 要自愈，上传侧就得知道内容可不可读——那笔账记在 `readAssetNames`。
    */
-  private async readAssetManifest(store: SyncTarget, rk: Uint8Array, hash: string): Promise<AssetManifest | null> {
+  private async readAssetManifest(store: AssetObjects, rk: Uint8Array, hash: string): Promise<AssetManifest | null> {
     const bytes = await store.get(`${ASSET_MANIFEST_PREFIX}${hash}`)
     if (!bytes) return null
     const sealer = this.sealerFor(rk)
@@ -708,7 +754,7 @@ export class SyncService {
     }
   }
 
-  private async writeAssetManifestTo(store: SyncTarget, rk: Uint8Array, manifest: AssetManifest): Promise<void> {
+  private async writeAssetManifestTo(store: AssetObjects, rk: Uint8Array, manifest: AssetManifest): Promise<void> {
     const sealer = this.sealerFor(rk)
     const plain = new TextEncoder().encode(JSON.stringify(manifest))
     const sealed = await sealer.sealContent('blob', this.keyState()?.epoch ?? 1, plain)

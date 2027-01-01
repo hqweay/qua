@@ -42,6 +42,8 @@ import { CdcCutter, cutPoints, DEFAULT_CDC } from '../../src/core/sync/cdc.ts'
 import { sniffImageDims, type AssetMeta } from '../../src/core/infra/assets.ts'
 import type { RemoteStore, Sealer } from '../../src/core/sync/engine.ts'
 
+export type AssetObjects = Pick<RemoteStore, 'list' | 'get' | 'put'>
+
 /** 资产块的上传/下载并发上限（写更容易撞限流，取得比读保守） */
 const PUT_CONCURRENCY = 4
 const GET_CONCURRENCY = 8
@@ -103,7 +105,7 @@ export const ASSET_MANIFEST_PREFIX = 'assets/'
  * 返回「这次真正上传了几个块」——用于断言「改一处只传一块」。
  */
 export async function uploadAsset(args: {
-  store: RemoteStore
+  store: AssetObjects
   sealer: Sealer
   epoch: number
   hash: string
@@ -140,6 +142,7 @@ export async function uploadAsset(args: {
    * 所以并发不打乱 manifest 的块序（下载侧按序拼装）。
    */
   const inflight = new Set<Promise<void>>()
+  let failure: { error: unknown } | undefined
   const emit = (plain: Uint8Array): void => {
     const idx = chunkNames.length
     chunkNames.push('')
@@ -152,17 +155,22 @@ export async function uploadAsset(args: {
         await args.store.put(`${ASSET_PREFIX}${sealed.name}`, sealed.bytes)
       }
     })()
-    const tracked = task.finally(() => {
+    // 流还在读时任务就可能失败。摘出在途集合前先接住最早的错误，不能等到收尾才订阅。
+    const tracked = task.catch(error => {
+      failure ??= { error }
+    }).finally(() => {
       inflight.delete(tracked)
     })
     inflight.add(tracked)
   }
-  const drain = async (): Promise<void> => {
-    while (inflight.size >= PUT_CONCURRENCY) await Promise.race(inflight)
+  const drain = async (remaining: number): Promise<void> => {
+    while (!failure && inflight.size > remaining) await Promise.race(inflight)
+    if (failure) throw failure.error
   }
   const feed = async (plain: Uint8Array): Promise<void> => {
+    if (failure) throw failure.error
     emit(plain)
-    await drain()
+    await drain(PUT_CONCURRENCY - 1)
   }
   const iterable: AsyncIterable<Uint8Array> = args.source
     ? args.source()
@@ -176,7 +184,7 @@ export async function uploadAsset(args: {
   }
   const tail = cutter.flush()
   if (tail !== null) await feed(tail)
-  if (inflight.size > 0) await Promise.all([...inflight])
+  await drain(0)
   // 整体校验：流式算出的总 hash 必须等于调用方声明的资产 hash（读到一半文件被换掉在这里现形）
   if (hasher.digest('hex') !== args.hash) throw new Error('asset upload: overall hash mismatch')
   return {
@@ -200,7 +208,7 @@ export async function uploadAsset(args: {
  * 「这两段明文是否相同」（除非它有你没见过的字典）。
  * 代价是比对时必须先算 HMAC——见 `uploadAsset` 里那段。
  */
-export async function knownChunkNames(store: RemoteStore): Promise<Set<string>> {
+export async function knownChunkNames(store: AssetObjects): Promise<Set<string>> {
   const names = await store.list(ASSET_PREFIX)
   return new Set(names.map((n) => n.slice(ASSET_PREFIX.length)).filter((n) => n !== ''))
 }
@@ -214,7 +222,7 @@ export async function knownChunkNames(store: RemoteStore): Promise<Set<string>> 
  *   ③ 长度必须等于 `manifest.size`（防「块都在但多了／少了」）。
  */
 export async function downloadAssetToFile(args: {
-  store: RemoteStore
+  store: AssetObjects
   sealer: Sealer
   epoch: number
   manifest: AssetManifest
@@ -286,7 +294,7 @@ export async function downloadAssetToFile(args: {
  * 生产路径走 `downloadAssetToFile`（整份不进内存）。三道校验与流式版完全同源。
  */
 export async function downloadAsset(args: {
-  store: RemoteStore
+  store: AssetObjects
   sealer: Sealer
   epoch: number
   manifest: AssetManifest
@@ -376,7 +384,7 @@ export function assetRefsInRuns(runs: unknown): string[] {
 
 /** 资产同步需要的两端（本地资产库 ＋ 远端） */
 export interface AssetSyncDeps {
-  store: RemoteStore
+  store: AssetObjects
   sealer: Sealer
   epoch: number
   /** 本地有哪些资产（hash → 行；mime 与尺寸都从这一份读） */

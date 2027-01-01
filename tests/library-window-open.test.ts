@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { registerHooks } from 'node:module'
 import ts from 'typescript'
 import { HELP_LIBRARY_ID, MANIFEST_FILE, REGISTRY_VERSION, serializeManifest } from '../src/core/identity/library.ts'
 import { libraryDir, loadRegistry, saveRegistry, type RegistryIo } from '../electron/library/registry.ts'
 
 const electronStub = `
-export class BrowserWindow {}
+export class BrowserWindow { static getAllWindows() { return [] } }
 export class MessageChannelMain {}
 export const app = {}
 export const clipboard = {}
@@ -138,6 +139,199 @@ function makeManager(io: RegistryIo, kernel: ReturnType<typeof fakeKernel>) {
 }
 
 const ids = ['a'.repeat(32), 'b'.repeat(32)] as const
+
+function syncWindows(io: RegistryIo, call: (id: string, method: string, args: unknown[]) => Promise<unknown>) {
+  const { manager } = makeManager(io, Object.assign(fakeKernel(), { call, async quitAll() {} }))
+  for (const id of [1, 2]) manager.bindClient({ webContents: { id, on() {} }, on() {} } as never, ids[0])
+  manager.installIpc()
+  const invoke = globalState.__quaIpcHandlers.get('qua:sync/assets')!
+  const sync = (id: number) => invoke({ sender: { id } }, []) as Promise<{ ok: boolean; downloaded?: number; error?: string }>
+  return { manager, sync }
+}
+
+async function syncFolder(t: TestContext, root: string) {
+  const { SyncService } = await import('../electron/sync/service.ts')
+  const { FolderStore } = await import('../electron/sync/folder-store.ts')
+  const { initCrypto, newRootKey } = await import('../electron/sync/envelope.ts')
+  await initCrypto()
+  const key = newRootKey()
+  const remote = new FolderStore(root)
+  t.mock.method(SyncService.prototype, 'tryKeychainUnlock', function (this: InstanceType<typeof SyncService>) {
+    Object.assign(this, { rootKey: key })
+    return true
+  })
+  t.mock.method(SyncService.prototype, 'currentStore', () => remote)
+  return remote
+}
+
+async function attachmentWindows(t: TestContext) {
+  const { root, io } = fixture([ids[0]])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const remote = await syncFolder(t, root)
+  const bytes = Buffer.from('shared attachment')
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  const meta = { hash, mime: 'application/octet-stream', size: bytes.length, createdAt: 1 }
+  const path = join(root, 'local')
+  writeFileSync(path, bytes)
+  let present = true
+  let settings = 0
+  const connect = (referenced = [hash]) => syncWindows(io, async (_id, method, args) => {
+    switch (method) {
+      case 'settings/all': settings++; return { status: 'ok', values: {} }
+      case 'syncHasBookkeeping': return { ok: true, value: false }
+      case 'settings/set': return { ok: true }
+      case 'syncAssetIndex': return { status: 'ok', rows: present ? [meta] : [], referenced }
+      case 'assetLocateMany': return { status: 'ok', paths: { [hash]: path } }
+      case 'assetPutByHash':
+        assert.deepEqual(Buffer.from(args[1] as Uint8Array), bytes)
+        present = true
+        return { ok: true, meta }
+      default: throw new Error(method)
+    }
+  })
+  const uploaded = async () => {
+    assert.equal((await connect().sync(1)).ok, true)
+    settings = 0
+    present = false
+  }
+  return { remote, hash, connect, uploaded, settings: () => settings }
+}
+
+test('两窗并发首次同步共用同库服务，只读取一次设置、只下载一份原件', async t => {
+  const { remote, hash, connect, uploaded, settings } = await attachmentWindows(t)
+  await uploaded()
+  const { sync } = connect()
+  const reads = t.mock.method(remote, 'get')
+  const results = await Promise.all([sync(1), sync(2)])
+  assert.deepEqual(results.map(r => r.downloaded), [1, 0])
+  assert.equal(reads.mock.calls.filter(c => c.arguments[0] === `assets/${hash}`).length, 1)
+  assert.equal(settings(), 1)
+})
+
+for (const close of ['remove', 'quit'] as const) {
+  for (const pause of ['list', 'put', 'get'] as const) {
+    test(`${close} 发生在 ${pause} 途中，已发请求可完成，但不能继续读写旧远端或虚报成功`, async t => {
+      const { remote, hash, connect, uploaded } = await attachmentWindows(t)
+      if (pause === 'get') await uploaded()
+      const { sync, manager } = connect([hash, 'c'.repeat(64)])
+      const started = deferred<void>()
+      const resume = deferred<void>()
+      const calls: string[] = []
+      const record = async (method: string) => {
+        calls.push(method)
+        if (method !== pause) return
+        started.resolve()
+        await resume.promise
+      }
+      const list = remote.list.bind(remote)
+      const put = remote.put.bind(remote)
+      const get = remote.get.bind(remote)
+      t.mock.method(remote, 'list', async (prefix: string) => { await record('list'); return list(prefix) })
+      t.mock.method(remote, 'put', async (name: string, bytes: Uint8Array) => { await record('put'); return put(name, bytes) })
+      t.mock.method(remote, 'get', async (name: string) => { await record('get'); return get(name) })
+      const first = sync(1)
+      await started.promise
+      if (close === 'remove') assert.deepEqual(await manager.remove(ids[0]), { status: 'ok' })
+      else assert.equal(await manager.quitAll(), true)
+      const before = [...calls]
+      resume.resolve()
+      const result = await first
+      assert.deepEqual(calls, before)
+      assert.deepEqual(result, { ok: false, error: 'no-library' })
+      assert.equal(!!await get(`assets/${hash}`), pause === 'get')
+    })
+  }
+}
+
+test('旧待办的写入回执迟到，新一轮 LIST 失败后仍要写回新待办', async t => {
+  const { root, io } = fixture([ids[0]])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const remote = await syncFolder(t, root)
+  const writing = deferred<void>()
+  const ack = deferred<void>()
+  const listing = deferred<void>()
+  const fail = deferred<void>()
+  let referenced = [ids[0].repeat(2)]
+  const writes: string[] = []
+  const { sync } = syncWindows(io, async (_id, method, args) => {
+    if (method === 'settings/all') return { status: 'ok', values: {} }
+    if (method === 'syncAssetIndex') return { status: 'ok', rows: [], referenced }
+    if (method === 'settings/set') {
+      writes.push(String(args[1]))
+      writing.resolve()
+      await ack.promise
+    }
+    return { ok: true }
+  })
+  const first = sync(1)
+  await writing.promise
+  t.mock.method(remote, 'list', async () => {
+    listing.resolve()
+    await fail.promise
+    throw new Error('offline')
+  })
+  referenced = [ids[1].repeat(2)]
+  const second = sync(2)
+  await listing.promise
+  ack.resolve()
+  assert.equal((await first).ok, true)
+  fail.resolve()
+  assert.deepEqual(await second, { ok: false, error: 'offline' })
+  assert.deepEqual(writes, ids.map(id => JSON.stringify([id.repeat(2)])))
+})
+
+test('库移除时尚未返回的设置不能复活旧同步服务，初始化失败也不缓存', async t => {
+  const { root, io } = fixture([ids[0]])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const settings = deferred<{ status: 'ok'; values: Record<string, string> }>()
+  let reads = 0
+  const { manager, sync } = syncWindows(io, async (_id, method) => {
+    if (method === 'settings/all') return ++reads === 1 ? { status: 'no-library' } : settings.promise
+    return { ok: true, value: false }
+  })
+  const unavailable = { ok: false, error: 'no-library' }
+  assert.deepEqual(await sync(1), unavailable)
+  const waiting = sync(2)
+  assert.equal(reads, 2)
+  assert.deepEqual(await manager.remove(ids[0]), { status: 'ok' })
+  settings.resolve({ status: 'ok', values: {} })
+  assert.deepEqual(await waiting, unavailable)
+  assert.deepEqual(await sync(1), unavailable)
+})
+
+for (const close of ['remove', 'quit'] as const) {
+  test(`${close} 后等索引和仍排队的请求都不能继续访问宿主、远端或写回旧设置`, async t => {
+    const { root, io } = fixture([ids[0]])
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const remote = await syncFolder(t, root)
+    const lists = t.mock.method(remote, 'list')
+    const started = deferred<void>()
+    const release = deferred<void>()
+    const calls: string[] = []
+    const { manager, sync } = syncWindows(io, async (_id, method) => {
+      if (method === 'settings/all') return { status: 'ok', values: {} }
+      if (method === 'syncHasBookkeeping') return { ok: true, value: false }
+      calls.push(method)
+      if (method === 'syncAssetIndex') {
+        started.resolve()
+        await release.promise
+        return { status: 'ok', rows: [], referenced: [ids[0].repeat(2)] }
+      }
+      return { ok: true }
+    })
+    const first = sync(1)
+    await started.promise
+    const later = sync(2)
+    await new Promise<void>(resolve => setImmediate(resolve))
+    if (close === 'remove') assert.deepEqual(await manager.remove(ids[0]), { status: 'ok' })
+    else assert.equal(await manager.quitAll(), true)
+    release.resolve()
+    const unavailable = { ok: false, error: 'no-library' }
+    assert.deepEqual(await Promise.all([first, later]), [unavailable, unavailable])
+    assert.deepEqual(calls, ['syncAssetIndex'])
+    assert.equal(lists.mock.callCount(), 0)
+  })
+}
 
 test('only an explicit example request creates the help id, even with a namesake and concurrent clicks', async (t) => {
   const { root, io } = fixture([ids[0]])

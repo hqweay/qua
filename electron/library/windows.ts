@@ -26,7 +26,7 @@ import { isAssetHash } from '../../src/core/infra/assets.ts'
 import { isSqlValues } from '../../src/core/query/sql.ts'
 import { isAssetRefValue } from '../../src/core/model/model.ts'
 import { registerExternalFile, resolveExternalFile } from '../external/roots.ts'
-import { SyncService } from '../sync/service.ts'
+import { syncAssetIndexOf, SyncService } from '../sync/service.ts'
 import type { Transport } from '../net/transport.ts'
 import {
   handleOpen,
@@ -78,6 +78,7 @@ export interface OpenedLibrary {
 
 interface SyncEntry {
   id: string
+  current: () => boolean
   svc: SyncService
   cache: Map<string, string>
   pendingPuts: Map<Promise<void>, string>
@@ -99,7 +100,7 @@ export class LibraryManager {
   private readonly flushAttempts = new Map<number, Promise<FlushDecision>>()
   private readonly closing = new Map<number, Promise<CloseDecision>>()
   private readonly skipHide = new Set<number>()
-  private readonly syncEntries = new Map<string, SyncEntry>()
+  private readonly syncEntries = new Map<string, Promise<SyncEntry | null>>()
   private readonly sqlRunner = new SqlRunner(join(__dirname, 'sql-worker.cjs'))
   private quitRequested = false
   private flushRequestId = 0
@@ -400,9 +401,9 @@ export class LibraryManager {
     const current = loadRegistry(this.deps.io)
     if (!current.registry.libraries.some((l) => l.id === id)) return { status: 'failed', reason: 'not-a-library' }
     saveRegistry(this.deps.io, removeLibrary(current.registry, id))
+    this.syncEntries.delete(id)
     this.deps.onRegistryChanged?.()
     await this.deps.kernel.shutdown(id)
-    this.syncEntries.delete(id)
     return { status: 'ok' }
   }
 
@@ -699,6 +700,21 @@ export class LibraryManager {
   private async syncEntryById(id: string): Promise<SyncEntry | null> {
     const existing = this.syncEntries.get(id)
     if (existing) return existing
+    if (this.quitRequested) return null
+    // 首次读取设置也要共享。移除后即使同 id 再打开，旧任务仍不能写入新库。
+    const current = (): boolean => this.syncEntries.get(id) === opening
+    const opening = this.loadSyncEntry(id, current)
+    this.syncEntries.set(id, opening)
+    let entry: SyncEntry | null = null
+    try {
+      entry = await opening
+      return entry
+    } finally {
+      if (!entry && current()) this.syncEntries.delete(id)
+    }
+  }
+
+  private async loadSyncEntry(id: string, current: () => boolean): Promise<SyncEntry | null> {
     const loaded = loadRegistry(this.deps.io)
     const found = loaded.registry.libraries.find((l) => l.id === id)
     if (!found) return null
@@ -716,8 +732,9 @@ export class LibraryManager {
     } catch {
       return null
     }
+    if (this.quitRequested || !current()) return null
     const entry: SyncEntry = {
-      id,
+      id, current,
       svc: undefined as unknown as SyncService,
       cache,
       pendingPuts: new Map(),
@@ -742,24 +759,26 @@ export class LibraryManager {
       ...(this.deps.http ? { http: this.deps.http } : {}),
     })
     entry.svc.tryKeychainUnlock()
-    this.syncEntries.set(id, entry)
     return entry
   }
 
   private async syncEntryOf(senderId: number): Promise<SyncEntry | null> {
     const id = this.libraryOfSender(senderId)
-    return id ? this.syncEntryById(id) : null
+    const entry = id ? await this.syncEntryById(id) : null
+    return entry?.current() && this.libraryOfSender(senderId) === id ? entry : null
   }
 
   private async flushSyncEntry(entry: SyncEntry): Promise<void> {
+    if (!entry.current()) return
     try {
       if (entry.pendingReset) {
         const r = (await this.deps.kernel.call(entry.id, 'syncResetBookkeeping', [])) as { ok?: unknown } | null
         if (r?.ok === true) entry.pendingReset = false
       }
       for (const [key, value] of [...entry.pendingSettings]) {
+        if (!entry.current()) return
         const r = (await this.deps.kernel.call(entry.id, 'settings/set', [key, value])) as { ok?: unknown } | null
-        if (r?.ok === true) entry.pendingSettings.delete(key)
+        if (r?.ok === true && entry.pendingSettings.get(key) === value) entry.pendingSettings.delete(key)
       }
     } catch (err) {
       console.warn('[sync] flush host settings failed', err)
@@ -1101,32 +1120,46 @@ export class LibraryManager {
       const dir = this.libraryDirOfSender(e.sender.id)
       const entry = await this.syncEntryOf(e.sender.id)
       if (!dir || !entry) return { ok: false, error: 'no-library' }
-      const refs = Array.isArray(referenced) ? referenced.filter((x): x is string => typeof x === 'string') : []
+      const refs = Array.isArray(referenced) ? referenced.filter((x): x is string => typeof x === 'string' && isAssetHash(x)) : []
       try {
-        const idx = (await this.deps.kernel.call(id, 'assetIndex', [])) as { status?: unknown; rows?: AssetMeta[] } | null
-        if (idx?.status !== 'ok' || !Array.isArray(idx.rows)) throw new Error('asset index unavailable')
-        const rows = idx.rows
         const paths = new Map<string, string>()
-        for (let i = 0; i < rows.length; i += 1000) {
-          const batch = rows.slice(i, i + 1000).map((row) => row.hash)
-          const located = (await this.deps.kernel.call(id, 'assetLocateMany', [batch])) as { status?: unknown; paths?: Record<string, string> } | null
-          if (located?.status !== 'ok' || !located.paths) throw new Error('asset locations unavailable')
-          for (const [hash, path] of Object.entries(located.paths)) {
-            if (existsSync(path)) paths.set(hash, path)
-          }
+        const assertCurrent = () => {
+          if (!entry.current()) throw new Error('no-library')
         }
-        // 只有索引行而文件丢了，不算本地已有：可以从远端按原 hash 补回。
-        const assets = new Map(rows.filter((row) => paths.has(row.hash)).map((row) => [row.hash, row] as const))
-        mkdirSync(join(dir, 'assets'), { recursive: true })
+        const call = async (method: string, args: unknown[]) => {
+          assertCurrent()
+          const reply = await this.deps.kernel.call(id, method, args)
+          assertCurrent()
+          return reply
+        }
         const r = await entry.svc.syncAssets({
-          assets: () => assets,
+          assertCurrent,
+          // 轮到本次请求再读索引，才能看到重载前那一轮刚补回的文件。
+          assets: async () => {
+            const { rows, referenced } = syncAssetIndexOf(await call('syncAssetIndex', []))
+            for (let i = 0; i < rows.length; i += 1000) {
+              const batch = rows.slice(i, i + 1000).map((row) => row.hash)
+              const located = (await call('assetLocateMany', [batch])) as { status?: unknown; paths?: Record<string, string> } | null
+              if (located?.status !== 'ok' || !located.paths || typeof located.paths !== 'object' || Array.isArray(located.paths)) {
+                throw new Error('asset locations unavailable')
+              }
+              for (const [hash, path] of Object.entries(located.paths)) {
+                if (typeof path !== 'string') throw new Error('invalid asset location')
+                if (existsSync(path)) paths.set(hash, path)
+              }
+            }
+            mkdirSync(join(dir, 'assets'), { recursive: true })
+            // 只有索引行而文件丢了，不算本地已有：可以从远端按原 hash 补回。
+            const local = new Map(rows.filter((row) => paths.has(row.hash)).map((row) => [row.hash, row] as const))
+            return { local, referenced }
+          },
           openRead: (hash) => {
             const path = paths.get(hash)
             return path ? createReadStream(path) : null
           },
           writeFile: async (hash, tmpPath, mime, dims) => {
             const bytes = new Uint8Array(readFileSync(tmpPath))
-            const res = (await this.deps.kernel.call(id, 'assetPutByHash', [hash, bytes, mime, dims])) as
+            const res = (await call('assetPutByHash', [hash, bytes, mime, dims])) as
               | { ok?: boolean; meta?: AssetMeta; error?: string }
               | null
             if (!res || res.ok !== true || !res.meta) throw new Error(res?.error ?? 'asset put failed')
@@ -1136,6 +1169,7 @@ export class LibraryManager {
           referenced: refs,
         })
         await this.flushSyncEntry(entry)
+        assertCurrent()
         return { ok: true, ...r }
       } catch (err) {
         // 中途断线时 service 已登记待重试引用，也必须落盘。
