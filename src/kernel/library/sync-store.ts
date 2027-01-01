@@ -320,48 +320,35 @@ export function readCursors(db: Db): PackCtx {
 
 /* ------------------------------------------------------------ 每格版本 */
 
-/**
- * **每格版本的读写器**（一次开库读全表，之后纯内存 + 写回）。
- *
- * 为什么一次读全表：合并一包要问「这些格的本地版本是什么」很多次，每次走 SQL
- * 会让合并变成 O(格数 × SQL)。表的大小是「本库有多少个格」——1M 块约 6M 格，
- * 那是几十 MB；但**只有被同步碰过的格**才会在这里（首次同步之后逐步补齐），
- * 而且它是可丢的（丢了方向仍正确，只是本地格会被当成更旧）。
- */
+/** 每次 bookFlush 都新建读写器，只暂存本批改动，避免单格写回扫描全库。 */
 export function cellVersionStore(db: Db): {
   get(key: string): CellVersion | undefined
   hashOf(key: string): string | undefined
   set(key: string, v: CellVersion, hash?: string): void
   flush(): void
 } {
-  const rows = db
-    .prepare(`select cell_key, wall, counter, dev, seq, value_hash from ${DB_TABLES.syncCellVersion}`)
-    .all() as { cell_key: string; wall: number; counter: number; dev: string; seq: number; value_hash: string | null }[]
-  const table = new Map<string, CellVersion>()
-  const hashes = new Map<string, string>()
-  for (const r of rows) {
-    table.set(r.cell_key, { hlc: { wall: r.wall, counter: r.counter, dev: r.dev }, seq: r.seq })
-    if (r.value_hash !== null) hashes.set(r.cell_key, r.value_hash)
+  const read = db.prepare(`select wall, counter, dev, seq, value_hash from ${DB_TABLES.syncCellVersion} where cell_key = ?`)
+  function rowOf(key: string) {
+    return read.get(key) as { wall: number; counter: number; dev: string; seq: number; value_hash: string | null } | undefined
   }
-
   const dirty = new Map<string, { v: CellVersion; hash: string | null }>()
+  // 只更新版本时沿用旧哈希，否则下一轮 push 会重发未变的格。
   const stmt = db.prepare(
     `insert into ${DB_TABLES.syncCellVersion} (cell_key, wall, counter, dev, seq, value_hash) values (?, ?, ?, ?, ?, ?)
      on conflict(cell_key) do update set wall = excluded.wall, counter = excluded.counter,
-       dev = excluded.dev, seq = excluded.seq, value_hash = excluded.value_hash`,
+       dev = excluded.dev, seq = excluded.seq, value_hash = coalesce(excluded.value_hash, value_hash)`,
   )
   return {
-    get: (key) => table.get(key),
-    hashOf: (key) => hashes.get(key),
-    set: (key, v, hash) => {
-      table.set(key, v)
-      // 不带 hash 的版本更新（pull 路径）要保留上次记录的哈希，
-      // 否则同步一轮后哈希被清空，push 又会全量重发。
-      const nextHash = hash === undefined ? (hashes.get(key) ?? null) : hash
-      if (nextHash !== null) hashes.set(key, nextHash)
-      dirty.set(key, { v, hash: nextHash })
+    get: (key) => {
+      const pending = dirty.get(key)
+      if (pending) return pending.v
+      const r = rowOf(key)
+      return r && { hlc: { wall: r.wall, counter: r.counter, dev: r.dev }, seq: r.seq }
     },
-    /** 一次性写回（调用方在一轮同步结束时调一次，不是每格一次） */
+    hashOf: (key) => dirty.get(key)?.hash ?? rowOf(key)?.value_hash ?? undefined,
+    set: (key, v, hash) => {
+      dirty.set(key, { v, hash: hash ?? dirty.get(key)?.hash ?? null })
+    },
     flush: () => {
       for (const [key, { v, hash }] of dirty) stmt.run(key, v.hlc.wall, v.hlc.counter, v.hlc.dev, v.seq, hash)
       dirty.clear()
