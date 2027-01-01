@@ -88,8 +88,7 @@ export const COMMANDS: CommandDecl[] = [
   // 删除备注：右键标记的菜单项；软删可撤销，无确认（与块删除同口径）
   { name: 'core.notes/delete', title: t('cmd.notes.delete'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { noteId: { type: 'string' } }, hidden: true },
   { name: 'core.editor/copy-block-ref', title: t('cmd.editor.copy-block-ref'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, keywords: ['ref', 'copy', 'embed'], actsOn: 'block' },
-  // 跨库 URL 味：与 `((id))` 的库内指针分开；同一个名字两种载荷会让粘贴链分叉
-  { name: 'core.editor/copy-block-url', title: t('cmd.editor.copy-block-url'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, keywords: ['ref', 'copy', 'link'], actsOn: 'block' },
+  { name: 'core.editor/copy-block-url', title: t('cmd.editor.copy-block-url'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, keywords: ['ref', 'copy', 'link'], actsOn: 'block' },
   { name: 'core.editor/copy-block', title: t('cmd.editor.copy-block'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, hidden: true, keywords: ['copy', 'ref'], actsOn: 'block' },
   { name: 'core.editor/copy-block-text', title: t('cmd.editor.copy-block-text'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, hidden: true, keywords: ['copy', 'text'], actsOn: 'block' },
   // 导出是**单向投影**：不带目标导出当前页，带目标（复制子菜单）导出目标块的大纲；不进撤销、不改库。
@@ -101,7 +100,7 @@ export const COMMANDS: CommandDecl[] = [
    */
   { name: 'core.export/image', title: t('cmd.export.image'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.export'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, keywords: ['image', 'png', 'export', 'copy', 'picture', 'screenshot'], actsOn: 'block' },
   { name: 'core.editor/copy-ref-anchor', title: t('cmd.editor.copy-ref-anchor'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), hidden: true, keywords: ['ref', 'anchor', t('menu.kw.ref')] },
-  { name: 'core.editor/cut-blocks', title: t('cmd.editor.cut-blocks'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, hidden: true, keywords: ['cut', 'move'] },
+  { name: 'core.editor/cut-blocks', title: t('cmd.editor.cut-blocks'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, hidden: true, keywords: ['cut', 'move'] },
   { name: 'core.editor/paste-into-selection', title: t('cmd.editor.paste-into-selection'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), hidden: true, keywords: ['paste'] },
   { name: 'core.editor/paste-markdown', title: t('cmd.editor.paste-markdown'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), keywords: ['markdown', 'paste', t('menu.kw.richtext')] },
   { name: 'core.editor/paste-plain', title: t('cmd.editor.paste-plain'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), keywords: ['paste', 'plain', 'text'] },

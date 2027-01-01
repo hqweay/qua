@@ -29,7 +29,7 @@ export const EN1 = {
   'ui.note.sourcePrefix': 'Comment',
   'ui.note.sourceTip': 'Open: {label}',
   'ui.note.sourceGone': 'Original text deleted',
-  'cmd.editor.copy-block-ref': 'Copy block link ((id))',
+  'cmd.editor.copy-block-ref': 'Copy block reference',
   'cmd.editor.copy-block': 'Copy block (paste as ref)',
   'cmd.editor.copy-block-text': 'Copy block text',
   'cmd.export.markdown-outline': 'Copy as Markdown (outline)',

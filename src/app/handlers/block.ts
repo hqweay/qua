@@ -31,7 +31,7 @@ import { copySourceIdOf } from '../../view/editor/copy-text.ts'
 import { openCodeEdit } from '../../view/editor/code-body.ts'
 import { openAskRow } from '../../view/editor/code-projections/ask-row.ts'
 import type { AdjacentMove } from '../../view/editor/block-selection.ts'
-import { curBlock, idsOfThisCall, S, selectionOwns, targetBlock, targetIdsOf, targetsOfThisCall } from './shared.ts'
+import { curBlock, idsOfThisCall, S, targetBlock, targetIdsOf, targetsOfThisCall } from './shared.ts'
 
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, i) => id === b[i])
@@ -79,15 +79,7 @@ function pasteText(app: App, format: 'markdown' | 'plain'): boolean {
   return true
 }
 
-/**
- * 块复制的多味载体（引用意图）：正文味给外部应用，HTML 载荷给本应用
- * （软内 ⌘V 贴成引用）。
- *
- * 正文与序列化都交给门面（`copyBlocks`）：它先按 `needsDoc` 把子树补读全，
- * 再用导出的那个 Markdown 序列化器——同步读会静默少一截子树，那是复制不能接受的。
- * 引用味的 id 落**源**（露面复制不拿镜子自己当目标）。
- * 确认由剪贴板写入方在成功后给出。
- */
+// HTML 携带引用，纯文本保留正文。由 copyBlocks 补读子树后再序列化，避免同步读取漏掉子块。
 const copyRefs = (app: App, ids: readonly string[], opts?: { move: true }): void => {
   const find = (id: string) => app.ed.store.find(id)
   /**
@@ -446,21 +438,12 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     app.toast(t('ui.toast.noteDeleted'), 'ok')
     return true
   },
-  /**
-   * 复制成**文本记号** `((block-id))`：粘贴时会被解析成行内引用，也能被「粘贴为…」读成露面源。
-   * 与 `copy-ref`（引文快照 JSON）分开：那个是给人看的引文，这个是给库内粘贴用的指针。
-   */
-  /** `((id))` 记号：单块／块选区同一行（批量面给 `targetIds`；多块就是多行记号） */
   'core.editor/copy-block-ref': (a, app) => {
     const ids = idsOfThisCall(a, app)
     if (!ids) return false
     copyRefs(app, ids)
     return true
   },
-  /**
-   * 与 `((id))` 那一味分开：这里复制的是**给外部用的跨库 URL**。
-   * 露面块落源 id（拿镜子自己当目标会指向不存在的一块），其余交给门面异步收尾。
-   */
   'core.editor/copy-block-url': (a, app) => {
     const ids = idsOfThisCall(a, app)
     if (!ids) return false
@@ -473,34 +456,8 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     app.copyBlockUrl(urls)
     return true
   },
-  /**
-   * 复制块（块上 ⌘C，光标无划选／块选区都归它）：多味载体——
-   * 软内 ⌘V 贴成引用（HTML 载荷），软外 ⌘V 贴出正文（text/plain）。
-   * 划选文本的 ⌘C 不归这里：选区非空时键位不命中，原生复制原样保留。
-   */
-  /**
-   * 复制块（块上 ⌘C，光标无划选／块选区都归它）：多味载体——
-   * 软内 ⌘V 贴成引用（HTML 载荷），软外 ⌘V 贴出正文（text/plain）。
-   * 划选文本的 ⌘C 不归这里：选区非空时键位不命中，原生复制原样保留。
-   *
-   * 落点判据只有一条：**这次调用点名了哪几块**——显式目标（块菜单／记录面／批量面）
-   * 优先，否则由选区快照回答（块选区多块 / 光标单块）。正文由门面按 `needsDoc`
-   * 补读后序列化，记录面不用另写一条复制路径。
-   */
   'core.editor/copy-block': (a, app) => {
-    /**
-     * 键位路径的特殊之处在于**它不是「对一块」**：光标态复制要靠 `copySnapshot()`
-     * （它同时带出编辑器自己算好的软内/软外载荷），而块选区与显式目标都是「一组 id」。
-     * 所以这里先问选区/显式目标；都没有才交给快照——两个来源合起来仍是同一份判据，
-     * 只是快照那一档的**载荷形状**由编辑器给。
-     */
-    if (targetIdsOf(a.targetIds).length === 0 && !selectionOwns(a, app)) {
-      const snap = app.ed.clip.copySnapshot()
-      if (!snap) return false
-      copyRefs(app, snap.blockIds)
-      return true
-    }
-    const ids = idsOfThisCall(a, app)
+    const ids = idsOfThisCall(a, app, { caret: false }) ?? app.ed.clip.copySnapshot()?.blockIds
     if (!ids) return false
     copyRefs(app, ids)
     return true

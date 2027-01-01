@@ -38,14 +38,6 @@ export function targetBlock(a: Record<string, unknown>, app: App): string | null
   return S(a.blockId) || curBlock(app)
 }
 
-/**
- * 位置命令该作用在**整组选区**上吗：没有显式目标（键位），或显式目标就在选区里
- * （多选菜单会把被右键的那一块灌进来——它命中的是选区）。
- * 显式目标在选区外 ⇒ 单块菜单（打开菜单时选区已被清掉，这条兜底不会误吞）。
- */
-export const selectionOwns = (a: Record<string, unknown>, app: App): boolean =>
-  selectionTargetsOf(app.ed.bsel, S(a.blockId)) !== null
-
 export type CallTargets = { ids: string[]; from: 'explicit' | 'selection' | 'text' | 'single' }
 
 /**

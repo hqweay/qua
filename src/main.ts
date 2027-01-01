@@ -2371,7 +2371,7 @@ const searchFaceDeps = (): SearchFaceDeps => {
     // 无结果的创建入口：找到或创建页（与引用浮层同一条创建路径），建好当场打开
     createPage: openOrCreatePage,
     copyRef: (id) => {
-      void registry.invoke('core.editor/copy-block-ref', { blockId: id }, 'surface')
+      void registry.invoke('core.editor/copy-block-ref', { targetIds: [id] }, 'surface')
     },
     // 刷新之后说一句（移除了几条 / 失败保留旧结果）：与查询视图同一个出口
     toast: (text, kind) => app.toast(text, kind),
@@ -6003,9 +6003,9 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
                   label: t('ui.tabs.copy'),
                   icon: 'lucide:copy',
                   children: [
-                    { id: 'tab/copy-ref', label: t('cmd.editor.copy-block-ref'), icon: 'lucide:link', command: 'core.editor/copy-block-ref', args: { blockId: tab.blockId } },
-                    { id: 'tab/copy-block', label: t('cmd.editor.copy-block'), icon: 'lucide:copy', command: 'core.editor/copy-block', args: { blockId: tab.blockId } },
-                    { id: 'tab/copy-url', label: t('cmd.editor.copy-block-url'), icon: 'lucide:external-link', command: 'core.editor/copy-block-url', args: { blockId: tab.blockId } },
+                    { id: 'tab/copy-ref', label: t('cmd.editor.copy-block-ref'), icon: 'lucide:link', command: 'core.editor/copy-block-ref', args: { targetIds: [tab.blockId] } },
+                    { id: 'tab/copy-block', label: t('cmd.editor.copy-block'), icon: 'lucide:copy', command: 'core.editor/copy-block', args: { targetIds: [tab.blockId] } },
+                    { id: 'tab/copy-url', label: t('cmd.editor.copy-block-url'), icon: 'lucide:external-link', command: 'core.editor/copy-block-url', args: { targetIds: [tab.blockId] } },
                   ],
                 },
               ]

@@ -56,7 +56,7 @@ export const MSG = {
   'ui.note.sourcePrefix': '评论',
   'ui.note.sourceTip': '打开：{label}',
   'ui.note.sourceGone': '原文已删除',
-  'cmd.editor.copy-block-ref': '复制块链接（((id))）',
+  'cmd.editor.copy-block-ref': '复制块引用',
   'cmd.editor.copy-block': '复制块（粘贴为引用）',
   'cmd.editor.copy-block-text': '复制块正文',
   'cmd.export.markdown-outline': '复制为 Markdown（大纲）',
