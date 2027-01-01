@@ -12,6 +12,7 @@ import {
   blankRowKind,
   blocksOfParsed,
   takeoverProps,
+  blockSpanPlan,
   blockTypeOf,
   canWriteText,
   isAutomationBlock,
@@ -27,10 +28,12 @@ import {
   locateAll,
   isDeleted,
   isFolded,
+  isCollapsed,
   flatten,
   liveChildren,
   locate,
   mkBlock,
+  normSel,
   applyDefaultStyle,
   blockLabel,
   refTokensIn,
@@ -38,6 +41,7 @@ import {
   typeDeclOf,
   uuidv7Hex,
   plainOutlineOfRoots,
+  walkForest,
   writeBlockContent,
   type Marks,
   type Block,
@@ -77,6 +81,11 @@ export interface PasteTarget {
 }
 type PasteRunTarget = Pick<PasteTarget, 'viewEpoch' | 'blockId' | 'offset' | 'cut' | 'selection'>
 
+export function samePasteTarget(a: PasteTarget | null, b: PasteTarget | null): boolean {
+  return a !== null && b !== null && a.viewEpoch === b.viewEpoch && a.blockId === b.blockId &&
+    sameSelection(a.selection, b.selection) && a.selectionFingerprint === b.selectionFingerprint
+}
+
 export function moveFallbackLines(text: string): InlineRun[][] {
   return text.split(/\r\n?|\n/).filter((line) => line.trim() !== '').map((line) => textRuns(line))
 }
@@ -105,10 +114,7 @@ export class ClipboardOps {
         ? { from: Math.min(s.aOff, s.hOff), to: Math.max(s.aOff, s.hOff) }
         : null
     const selection = s ? { ...s } : null
-    const snapshot = s && (s.aBlock !== s.hBlock || s.aOff !== s.hOff)
-      ? inlineSelectionSnapshot(this.ed.doc, s, (id) => this.ed.store.find(id))
-      : null
-    const selectionFingerprint = snapshot ? JSON.stringify({ ids: snapshot.ids, lines: snapshot.lines }) : ''
+    const selectionFingerprint = s && !isCollapsed(s) ? this.replacementFingerprint(s) : ''
     return { viewEpoch: this.ed.viewEpoch, blockId, offset: s?.aOff ?? 0, cut, selection, selectionFingerprint }
   }
 
@@ -118,13 +124,28 @@ export class ClipboardOps {
     return s && s.aBlock !== s.hBlock ? s : null
   }
 
+  private replacementFingerprint(selection: Sel): string {
+    const { doc, store } = this.ed
+    const find = (id: string) => store.find(id)
+    if (selection.aBlock !== selection.hBlock) {
+      const r = normSel(doc, selection)
+      const plan = blockSpanPlan(doc, r.startBlock, r.startOff, r.endBlock, r.endOff)
+      if (plan) {
+        // 文字切片包含保留的首块子项，却止于末块正文。真正随替换退场的是计划里的整棵子树。
+        const roots = plan.removeIds.map(find).filter((b) => b !== undefined)
+        const removed: unknown[] = []
+        walkForest(roots, (b, { parent }) => {
+          removed.push([b.id, parent?.id, b.content, b.props, b.annos])
+        })
+        return JSON.stringify({ head: find(plan.headId)?.content, removed })
+      }
+    }
+    const snapshot = inlineSelectionSnapshot(doc, selection, find)
+    return snapshot ? JSON.stringify({ ids: snapshot.ids, lines: snapshot.lines }) : ''
+  }
+
   private pasteTargetMatches(target: PasteTarget): boolean {
-    if (target.viewEpoch !== this.ed.viewEpoch) return false
-    if (!sameSelection(target.selection, this.ed.sel)) return false
-    if (target.selectionFingerprint === '') return true
-    if (!target.selection) return false
-    const snapshot = inlineSelectionSnapshot(this.ed.doc, target.selection, (id) => this.ed.store.find(id))
-    return snapshot !== null && target.selectionFingerprint === JSON.stringify({ ids: snapshot.ids, lines: snapshot.lines })
+    return samePasteTarget(target, this.pasteTarget())
   }
 
   private replaceCrossSelection(runs: readonly InlineRun[], selection?: Sel | null): boolean {

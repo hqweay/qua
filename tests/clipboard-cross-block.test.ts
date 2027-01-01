@@ -14,7 +14,6 @@ function harness() {
   const roots = [mkBlock('before'), mkBlock('middle'), mkBlock('after')]
   const selection: Sel = { aBlock: roots[0]!.id, aOff: 3, hBlock: roots[2]!.id, hOff: 2 }
   const snapshot = inlineSelectionSnapshot({ roots }, selection, (id) => roots.find((block) => block.id === id))
-  const selectionFingerprint = snapshot ? JSON.stringify({ ids: snapshot.ids, lines: snapshot.lines }) : ''
   const calls: Array<{ inputType: string | undefined; runs: readonly unknown[] | undefined; selection: Sel | undefined }> = []
   const titleIds: string[] = []
   const editor = {
@@ -29,7 +28,10 @@ function harness() {
       return roots[0]!.id
     },
   }
-  return { ops: new ClipboardOps(editor as unknown as BlockEditor), editor, roots, selection, selectionFingerprint, snapshotText: snapshot?.text ?? '', calls, titleIds }
+  const ops = new ClipboardOps(editor as unknown as BlockEditor)
+  const target = ops.pasteTarget()
+  assert.ok(target)
+  return { ops, editor, roots, selection, target, snapshotText: snapshot?.text ?? '', calls, titleIds }
 }
 
 function blockSelectionHarness(structuralScope: 'document' | 'roots') {
@@ -289,9 +291,9 @@ test('single internal reference paste replaces cross-block text with a reference
 })
 
 test('async link uses current captured selection text and does not request an auto title', () => {
-  const { ops, selection, selectionFingerprint, snapshotText, calls, titleIds } = harness()
+  const { ops, selection, target, snapshotText, calls, titleIds } = harness()
   ops.pasteLinkAt(
-    { viewEpoch: 0, blockId: selection.aBlock, offset: selection.aOff, cut: null, selection, selectionFingerprint },
+    target,
     { url: 'https://example.com/', text: 'Example', autoTitle: true },
   )
   assert.equal(calls.length, 1)
@@ -304,10 +306,10 @@ test('async link uses current captured selection text and does not request an au
 })
 
 test('async link refuses a stale selection snapshot after covered text changes', () => {
-  const { ops, roots, selection, selectionFingerprint, calls } = harness()
+  const { ops, roots, target, calls } = harness()
   roots[0]!.content = [{ t: 'text', v: 'changed' }]
   ops.pasteLinkAt(
-    { viewEpoch: 0, blockId: selection.aBlock, offset: selection.aOff, cut: null, selection, selectionFingerprint },
+    target,
     { url: 'https://example.com/', text: 'Example', autoTitle: true },
   )
   assert.equal(calls.length, 0)

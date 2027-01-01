@@ -15,7 +15,6 @@
  */
 import { bindDropTarget, draggedTagHostId, dropHint, dropZone, hasInternalPayload, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, setDragBlockFolds, trashDropHint, type DropPlace } from '../dnd.ts'
 import { clipboardAssetFiles } from '../clipboard-files.ts'
-import { sameSelection } from './clipboard-selection.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
 import { ROW_FLOW_CLASS, rowTxEl } from './row-dom.ts'
 import { buildCopyHtml, inlinePayloadFromHtml, mdFromHtml, refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
@@ -26,7 +25,7 @@ import type { TriggerChar } from '../../core/infra/trigger.ts'
 import type { Run, RunWithId } from '../../core/model/runs.ts'
 import { textRuns } from '../../core/model/runs.ts'
 import type { Sel } from '../../core/model/selection.ts'
-import { moveFallbackLines, type ClipboardOps, type PasteTarget } from './clipboard-ops.ts'
+import { moveFallbackLines, samePasteTarget, type ClipboardOps, type PasteTarget } from './clipboard-ops.ts'
 import type { VisibleRow } from '../../core/model/tree.ts'
 import type { ShellCol } from '../../core/query/feed.ts'
 import type { FoldSnapshot } from '../../core/views/fold-sync.ts'
@@ -652,9 +651,10 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   let pasteBindingActive = true
   let compositionBase:
     | { kind: 'block'; id: string; content: Content }
-    | { kind: 'span'; selection: Sel; anchorContent: Content; headContent: Content }
+    | { kind: 'span'; selection: Sel; target: PasteTarget | null }
     | { kind: 'span-committed' }
     | null = null
+  const composingSpan = () => compositionBase?.kind === 'span' && br.composing()
 
   const c = br.container
   const off: (() => void)[] = []
@@ -746,7 +746,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   on(document, 'selectionchange', () => {
     const s = document.getSelection()
     if (!c.contains(s?.anchorNode ?? null)) return
-    if (compositionBase?.kind === 'span' && br.composing()) return
+    if (composingSpan()) return
     // 岛（代码块／镜像）里的选区归岛自己：外层 `syncSel` 会把插入点「收回」到 `.tx`，
     // 而代码块的 `.tx` 是隐藏的 ⇒ 点进岛里打字一个字符都落不进去。
     const anchorEl = s?.anchorNode instanceof Element ? s.anchorNode : s?.anchorNode?.parentElement
@@ -791,7 +791,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   // 焦点离开编辑区时也要把选区同步一次：否则"最后一次点的地方"会丢
   on(c, 'beforeinput', (e: InputEvent) => {
     br.clearTagNav()
-    if (!(compositionBase?.kind === 'span' && br.composing())) br.syncSel()
+    if (!composingSpan()) br.syncSel()
     const selection = br.selectionSnapshot()
     if (!br.composing() && !e.isComposing && (e.inputType.startsWith('delete') || e.inputType.startsWith('insert'))) {
       if (selection && selection.aBlock !== selection.hBlock) {
@@ -1065,10 +1065,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     br.finishCompositionUndo(cancelled)
   }
   const commitSpanComposition = (span: Extract<NonNullable<typeof compositionBase>, { kind: 'span' }>, data: string | null): string | null => {
-    const current = br.selectionSnapshot()
-    const stillCurrent = current !== null && sameSelection(current, span.selection) &&
-      br.blockContent(span.selection.aBlock) === span.anchorContent &&
-      br.blockContent(span.selection.hBlock) === span.headContent
+    const stillCurrent = samePasteTarget(span.target, br.pasteTarget())
     const id = data && stillCurrent
       ? br.collapseSelection('insertFromComposition', {}, textRuns(data), span.selection)
       : null
@@ -1145,6 +1142,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    *    外观交给紧随其后的那次 `syncFromDom(id, true)`。
    */
   on(c, 'compositionstart', () => {
+    // 同一次组合的重复 start 不能从预编辑 DOM 重取选区，也不能把后来插入的行纳入替换范围。
+    if (composingSpan()) return br.noteComposition('start')
     br.clearTagNav()
     br.syncSel()
     const selection = br.selectionSnapshot()
@@ -1156,12 +1155,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     br.noteComposition('start')
     const id = br.blockOf(document.getSelection()?.anchorNode ?? null)
     compositionBase = selection && selection.aBlock !== selection.hBlock
-      ? {
-          kind: 'span',
-          selection,
-          anchorContent: br.blockContent(selection.aBlock),
-          headContent: br.blockContent(selection.hBlock),
-        }
+      ? { kind: 'span', selection, target: br.pasteTarget() }
       : id ? { kind: 'block', id, content: br.blockContent(id) } : null
     br.onChange()
   })
