@@ -43,6 +43,7 @@ function loadSurface(path: string, name: string) {
     '../../core/index.ts': core,
     '../../core/infra/msg.ts': { t: (id: string) => id },
     './sql-query-body.ts': { SqlQueryBody: DelayedSql },
+    '../views/view-grouped.ts': { ViewGrouped: class { root = new Element(); render() {} dispose() {} } },
     '../views/view-axes.ts': { ViewAxesPanel: class { root = new Element(); render() {} } },
   }
   compileFunction(js, ['exports', 'require', 'document'])(
@@ -161,6 +162,24 @@ test('多值分组按每组自己的节点排序，编辑第二份结束后两�
   assert.equal(two[1], a2)
   cards.afterEdit(block.id)
   assert.deepEqual(refreshed, ['one', 'two'])
+})
+
+test('派生栏的分组表只在空结果时隐藏并卸载，记录回来时恢复整张表', () => {
+  const host = Object.create(queryPrototype)
+  const row = { block: core.mkBlock('命中') }
+  const records: typeof row[] = []
+  Object.assign(host, {
+    deps: { surface: 'mount', derived: { records: () => records } },
+    els: { root: new Element(), editor: new Element(), table: new Element() },
+  })
+  for (const hasRows of [false, true, false, true]) {
+    if (hasRows) records.push(row)
+    else records.length = 0
+    host.showBody({ kind: 'table', groupBy: '_tags' })
+    assert.equal(host.els.root.hidden, !hasRows)
+    assert.equal(host.els.table.hidden, !hasRows)
+    assert.equal(Boolean(host.grouped), hasRows)
+  }
 })
 
 function delayedQuery(fail = false) {

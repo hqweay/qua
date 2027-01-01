@@ -176,11 +176,6 @@ export interface ViewTableDeps {
    * 读 id 集，不读 DOM——窗口化只画一窗行，状态仍在整张表上。
    */
   selection?: { has: (id: string) => boolean }
-  /**
-   * 分组表里「全选」的作用域：完整记录序（省略 ⇒ 本表行序）。
-   * 每个组的表只画自己那一段；没有这一格时表头全选会只选一组，读起来像坏了。
-   */
-  selectionOrder?: () => readonly string[]
   /** 空表时的实话（宿主按源/条件给出，与大纲共用同一份；省略回落旧文案） */
   empty?: () => {
     text: string
@@ -764,9 +759,9 @@ export class ViewTable {
     this.paintHeadState()
   }
 
-  /** 全选/连选的作用域：分组表用完整记录序；平表用当前显示序（排序后的 `this.rows`） */
+  /** 包含虚拟窗口外的行，跨组顺序由 ViewGrouped 合并。 */
   selectionOrder(): readonly string[] {
-    return this.deps.selectionOrder?.() ?? this.rows.map((r) => r.block.id)
+    return this.rows.map((r) => r.block.id)
   }
 
   /**

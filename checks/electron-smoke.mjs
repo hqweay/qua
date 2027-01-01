@@ -3939,6 +3939,73 @@ await check('E18h 搜索条件菜单已打开时放大，窄窗里仍能选中�
   }
 })
 
+await check('E18i 分组查询表按显示顺序连选，改排序后跨组连选，全选去重', async () => {
+  const { app, page, errors } = await launch('grouped-table-selection')
+  try {
+    await page.evaluate(() => {
+      const q = window.__qua
+      q.quiet(true)
+      q.forceForest(forest => {
+        const add = (id, text, props) => forest.push({
+          id, props, content: [{ t: 'text', v: text }], children: [], created: forest.length, modified: forest.length,
+        })
+        for (const tag of ['alpha', 'beta']) add(tag, tag, { _lists: ['tag'], _aliases: [tag] })
+        for (const [i, tags] of [['alpha'], ['beta'], ['alpha'], ['beta'], ['alpha', 'beta']].entries()) {
+          add(`r${i + 1}`, `选行样本${i + 1}`, { _tags: tags })
+        }
+        add('group-pick', '分组查询', {
+          _query: { where: { text: '选行样本' }, sort: [{ by: 'created', dir: 'asc' }] },
+          _views: [{ id: 'grid', kind: 'table', groupBy: '_tags', groupOrder: ['alpha', 'beta'], sort: [{ by: 'title', dir: 'asc' }] }],
+          _activeView: 'grid',
+        })
+      })
+      q.invoke('core.block/focus-block', { blockId: 'group-pick' })
+    })
+    const host = page.locator('.queryview[data-view-owner="b:group-pick"]')
+    const owner = { kind: 'block', blockId: 'group-pick' }
+    const rows = host.locator('.vgroup-sec .tv-row')
+    const pick = (n, modifier) => rows.nth(n).locator('.tv-title').click({ modifiers: [modifier] })
+    const checkRows = async (expected, selected = false) => {
+      const ids = await rows.evaluateAll((els, on) =>
+        els.filter(el => !on || el.dataset.selected === '1').map(el => el.dataset.blockId).join(' '), selected)
+      assert(ids === expected, `${selected ? '选中行' : '显示行'}应为 ${expected}，实际 ${ids}`)
+    }
+    await rows.nth(5).waitFor({ timeout: 5000 })
+    await checkRows('r1 r3 r5 r2 r4 r5')
+    await pick(0, 'ControlOrMeta')
+    await pick(1, 'Shift')
+    await checkRows('r1 r3', true)
+    await host.locator('[data-pickbar="exit"]').click()
+
+    await host.locator('.tv-h.tv-title').first().click()
+    await host.locator('.tv-h.tv-title[data-sort="desc"]').first().waitFor({ timeout: 3000 })
+    await checkRows('r5 r3 r1 r5 r4 r2')
+    await pick(1, 'ControlOrMeta')
+    await pick(4, 'Shift')
+    await checkRows('r3 r1 r4', true)
+    const all = host.locator('[data-pickbar="all"]')
+    const bar = host.locator('.pickbar-count')
+    await all.click()
+    await checkRows('r5 r3 r1 r5 r4 r2', true)
+    const count = await bar.innerText()
+    assert(count === '已选 5 条', `同一块出现在两组仍只计一次，实际 ${count}`)
+    await all.click()
+    for (const key of ['ArrowDown', 'Space', 'ArrowDown', 'Shift+Enter']) await bar.press(key)
+    await checkRows('r5 r3 r5', true)
+    await host.locator('[data-pickbar="exit"]').click()
+    const activate = viewId => page.evaluate(args => window.__qua.invoke('core.view/set-active', args), { owner, viewId })
+    await activate('')
+    await host.locator('.queryview-editor').waitFor({ timeout: 3000 })
+    await activate('grid')
+    await rows.nth(5).waitFor({ timeout: 3000 })
+    await checkRows('r5 r3 r1 r5 r4 r2')
+    assert(!errors.length, errors.join('\n'))
+    return '组内选 r1 r3，降序后跨组选 r3 r1 r4，6 行全选共 5 块，键盘选 r5 r3'
+  } finally {
+    await app.close()
+  }
+})
+
 /* ═══════════════════════════════════════════════════ E19 引用角标与撤销 */
 
 await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不会复活', async () => {

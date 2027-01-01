@@ -3768,10 +3768,11 @@ export class ViewHost {
     const want = view.kind
     const groupKey = want === 'table' ? (view.groupBy ?? '') : ''
     this.renderedGroupKey = groupKey
+    this.dropBodies(groupKey !== '' ? 'grouped' : BODY_OF_KIND[want])
+    if (this.suppressEmptyBody(view)) return
+    this.els.table.hidden = false
+    this.els.root.hidden = false
     if (groupKey !== '') {
-      this.dropBodies('grouped')
-      if (this.suppressEmptyBody(view)) return
-      this.els.root.hidden = false
       if (!this.grouped) {
         this.grouped = new ViewGrouped({
           view: () => this.view ?? view,
@@ -3791,11 +3792,6 @@ export class ViewHost {
       this.grouped.render()
       return
     }
-    // 按 kind 各建各的实例，切走就拆：平表有固定行高与窗口化，结构映射表按内容排，共用不了布局
-    this.dropBodies(BODY_OF_KIND[want])
-    this.els.table.hidden = false
-    if (this.suppressEmptyBody(view)) return
-    this.els.root.hidden = false
     if (want === 'cards') {
       if (!this.cards) {
         this.cards = new ViewCards({
@@ -4140,7 +4136,6 @@ export class ViewHost {
       refLabel: this.deps.refLabel,
       ...(this.deps.tagName ? { tagName: this.deps.tagName } : {}),
       ...(this.selection ? { selection: this.selectionDeps() } : {}),
-      ...(this.renderedGroupKey !== '' ? { selectionOrder: () => this.records().map((r) => r.block.id) } : {}),
     })
   }
 
