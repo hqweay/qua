@@ -27,7 +27,8 @@ import type { QueryNode } from '../query/query.ts'
 import type { KbClient, Tx } from '../kb/types.ts'
 import { CARET_STEP_COMMANDS, STEP_COMMANDS } from '../commands/capabilities.ts'
 import { intlLocale } from '../infra/locale.ts'
-import { renderTextTemplate } from './text-template.ts'
+import { renderTextTemplate, textTemplateNeedsClipboard } from './text-template.ts'
+import type { ClipboardText } from '../infra/clipboard-payload.ts'
 import { buildTemplateBody, writeTemplateInsert, type TemplateBody, type TemplateTxHost } from './template-insert.ts'
 import { uuidv7Hex } from '../model/ids.ts'
 
@@ -350,7 +351,7 @@ export interface StepRunInputs {
   /** 触发那一刻选中的文字（`{{selection}}`；塌缩光标为空串） */
   selectionText?: string
   /** 触发那一刻的系统剪贴板文本（`{{clipboard}}`；只在模板需要时读） */
-  clipboardText?: string
+  clipboard?: ClipboardText
   /** 这一屏的呈现：文档模式的新块缺省是段落（大纲是项目符号） */
   document?: boolean
 }
@@ -361,9 +362,9 @@ export interface StepRunInputs {
  * 「抄的是改之前还是改之后」说不清，快照只认这组步骤开始那一刻）；`propTyping`
  * 是源属性的 kind 快照（求值按源头 kind 定型，不看值串长相）。
  *
- * `caret`／`selectionText`／`clipboardText` 也是**同一份输入包**：文本动作只读它们，
+ * `caret`／`selectionText`／`clipboard` 也是**同一份输入包**：文本动作只读它们，
  * 不重新问编辑器或系统；步骤链里的 `caret` 会随插入推进，但 `selectionText`／
- * `clipboardText` 是触发那一刻的冻结值（`{{selection}}` 不是「每一步现选的文字」）。
+ * `clipboard` 是触发那一刻的冻结值（`{{selection}}` 不是「每一步现选的文字」）。
  */
 export interface StepRunContext extends StepRunInputs {
   targetId: string
@@ -393,7 +394,7 @@ export function stepContextOf(
     propTyping,
     ...(inputs.caret ? { caret: { ...inputs.caret } } : {}),
     ...(inputs.selectionText !== undefined ? { selectionText: inputs.selectionText } : {}),
-    ...(inputs.clipboardText !== undefined ? { clipboardText: inputs.clipboardText } : {}),
+    ...(inputs.clipboard ? { clipboard: { ...inputs.clipboard } } : {}),
   }
 }
 
@@ -416,7 +417,7 @@ export function runAutomationSteps(
   const ctx = stepContextOf(kb, targetId, nowMs, {
     caret: opts.caret,
     selectionText: opts.selectionText,
-    clipboardText: opts.clipboardText,
+    clipboard: opts.clipboard,
   })
   const initialCaret = ctx.caret
   let stepsRun = 0
@@ -476,6 +477,24 @@ interface TemplateInsertPlan {
   body: TemplateBody
 }
 
+function templateBodyOf(kb: AutomationKb, raw: string, ctx: StepRunContext): TemplateBody {
+  const marker = uuidv7Hex()
+  const text = renderTextTemplate(raw, {
+    nowMs: ctx.nowMs,
+    selectionText: ctx.selectionText,
+    clipboardText: ctx.clipboard?.text,
+    locale: intlLocale(),
+    cursor: marker,
+  })
+  // 模板和变量已经拼成同一份 Markdown，异库混排这一步的静态编号也只能留作文字。
+  const literal = ctx.clipboard?.force === 'literal' && textTemplateNeedsClipboard(raw)
+  return buildTemplateBody(text, ctx.nowMs, {
+    document: ctx.document === true,
+    deps: { find: id => literal ? undefined : kb.get(id), annoQuote: id => kb.annoQuote?.(id) },
+    cursorMarker: marker,
+  })
+}
+
 /**
  * 文本动作的共享判据：光标必须在目标块里、目标可写、模板能渲染出非空文本。
  *
@@ -499,19 +518,7 @@ function insertTextPlan(
   const block = kb.get(targetId)
   if (!block) throw new Error(`automation step: no such block "${targetId}"`)
   if (!canWriteText(block)) throw new Error('automation step: insert-text target is read-only')
-  const marker = uuidv7Hex()
-  const text = renderTextTemplate(raw, {
-    nowMs: ctx.nowMs,
-    selectionText: ctx.selectionText,
-    clipboardText: ctx.clipboardText,
-    locale: intlLocale(),
-    cursor: marker,
-  })
-  const body = buildTemplateBody(text, ctx.nowMs, {
-    document: ctx.document === true,
-    deps: { find: (id) => kb.get(id), ...(kb.annoQuote ? { annoQuote: (id: string) => kb.annoQuote!(id) } : {}) },
-    cursorMarker: marker,
-  })
+  const body = templateBodyOf(kb, raw, ctx)
   const from = Math.min(caret.from, caret.to)
   const to = Math.max(caret.from, caret.to)
   return { blockId: targetId, from, to, body }
@@ -572,20 +579,7 @@ function insertTemplatePlan(
   if (typeDeclOf(target).children === 'none') {
     throw new Error(`automation step: "${parentId}" cannot hold child blocks`)
   }
-  const marker = uuidv7Hex()
-  const text = renderTextTemplate(raw, {
-    nowMs: ctx.nowMs,
-    selectionText: ctx.selectionText,
-    clipboardText: ctx.clipboardText,
-    locale: intlLocale(),
-    cursor: marker,
-  })
-  const body = buildTemplateBody(text, ctx.nowMs, {
-    document: ctx.document === true,
-    deps: { find: (id) => kb.get(id), ...(kb.annoQuote ? { annoQuote: (id: string) => kb.annoQuote!(id) } : {}) },
-    cursorMarker: marker,
-  })
-  return { blockId: parentId, body }
+  return { blockId: parentId, body: templateBodyOf(kb, raw, ctx) }
 }
 
 /** 一个步骤的**前置检查**（只判不写；与执行共用同一份判据——分两份迟早分叉） */

@@ -544,11 +544,11 @@ test('值表达式形状：canonical 把旧 offset 形状归一成表达式，�
     { op: '-', left: { from: 'now' }, right: { from: 'lit', value: 1440 }, unit: 'minute' },
     '写回只留新形状：位移变 op−lit',
   )
-  const badOp = { ...def, branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: 'p', value: { op: '%', left: { from: 'now' }, right: { from: 'lit', value: 1 } } } as AutomationStep['args'] }] }] }
+  const badOp = { ...def, branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: 'p', value: { op: '%', left: { from: 'now' }, right: { from: 'lit', value: 1 } } } }] }] }
   assert.equal(isAutomationDef(badOp), false, '未知运算读不出定义')
   let deep: unknown = { from: 'lit', value: 1 }
   for (let i = 0; i < 10; i++) deep = { op: '+', left: deep, right: { from: 'lit', value: 1 } }
-  const tooDeep = { ...def, branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: 'p', value: deep } as AutomationStep['args'] }] }] }
+  const tooDeep = { ...def, branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: 'p', value: deep } }] }] }
   assert.equal(isAutomationDef(tooDeep), false, '超深嵌套是病态数据，形状闸拒绝')
 })
 
@@ -755,6 +755,7 @@ test('批量运行：目标集由「如果」圈定；每块独立失败、互�
     repaintBlocks: () => {},
     openBlock: () => {},
     toast: (text) => toasts.push(text),
+    proposeAiRecipe: () => assert.fail('固定步骤不应触发 AI 提案'),
   })
   const r = cmd.runAutomationBatch(rule.id)
   assert.ok(r)
@@ -780,6 +781,7 @@ test('批量运行：没有「如果」就拒跑（没有选择器就是全库�
     repaintBlocks: () => {},
     openBlock: () => {},
     toast: (text) => toasts.push(text),
+    proposeAiRecipe: () => assert.fail('无条件拒跑时不应触发 AI 提案'),
   })
   const r = cmd.runAutomationBatch(rule.id)
   assert.equal(r, null, '无条件 ⇒ 拒跑')
@@ -810,6 +812,7 @@ test('批量运行：显式 targetIds（选择器算好的全库目标集）只�
     repaintBlocks: () => {},
     openBlock: () => {},
     toast: () => {},
+    proposeAiRecipe: () => assert.fail('显式目标的固定步骤不应触发 AI 提案'),
   })
   // 只点名 A：B 也在内存里且能命中兜底，但不在目标集里就不该被写
   assert.deepEqual(cmd.runAutomationBatch(rule.id, [a.id]), { ok: 1, failed: 0 })
@@ -1094,7 +1097,7 @@ test('事件保存点：失败规则整条回滚，后续规则仍运行且正�
   assert.equal(r.ops.some((op) => op.e === 'block' && op.id === b.id), false, '失败规则不产生 B 的位置 op')
   assert.equal(r.ops.some((op) => op.e === 'block' && op.id === moved.id), true, '健康规则的移动进入同一批 op')
 
-  store.record(r.undo, null, 'command', 2000)
+  store.record(r.undo, null, 'other', 2000)
   assert.ok(store.undo('test', null))
   assert.equal(kb.get(target.id)?.props?.[trigger.id], undefined, '一次撤销退回用户属性写')
   assert.ok(store.blocks.includes(moved), '一次撤销退回健康规则的移动')
@@ -1175,7 +1178,7 @@ test('事件保存点：同块重复写后失败只回滚规则；一次撤销�
   assert.equal(r.ops.some((op) => op.e === 'block' && op.id === a.id), false)
   assert.equal(r.ops.filter((op) => op.e === 'prop' && op.block === target.id && op.name === trigger.id).length, 1)
 
-  store.record(r.undo, null, 'command', 2000)
+  store.record(r.undo, null, 'other', 2000)
   assert.ok(store.undo('test', null))
   assert.equal(kb.get(target.id)?.props?.[trigger.id], undefined)
   assert.equal(target.children.length, 0)
@@ -1395,7 +1398,7 @@ test('文本动作：替换选区，输入包冻结，最终光标随插入推�
     now: TEXT_NOW,
     caret: { blockId: target.id, from: 0, to: 5 },
     selectionText: 'hello',
-    clipboardText: 'cb',
+    clipboard: { text: 'cb' },
   })
   assert.equal(plainText(kb.get(target.id)!.content), '> 09:05 hello cb')
   assert.deepEqual(r?.caret, { blockId: target.id, from: 16, to: 16 })
@@ -1424,7 +1427,7 @@ test('文本动作：没有光标 / 只读目标 / 空模板都在写之前拒�
       runAutomationSteps(kb3, target.id, [{ cmd: 'core.editor/insert-text', args: { text: '{{clipboard}}' } }], {
         now: TEXT_NOW,
         caret: { blockId: target.id, from: 0, to: 0 },
-        clipboardText: '',
+        clipboard: { text: '' },
       }),
     /text template: empty/,
   )
@@ -1466,7 +1469,7 @@ test('文本动作：渲染结果参与结构（剪贴板里的 Markdown 列表�
     kb,
     target.id,
     [{ cmd: 'core.editor/insert-text', args: { text: '{{clipboard}}' } }],
-    { now: TEXT_NOW, caret: { blockId: target.id, from: 0, to: 2 }, clipboardText: '- 甲\n- 乙' },
+    { now: TEXT_NOW, caret: { blockId: target.id, from: 0, to: 2 }, clipboard: { text: '- 甲\n- 乙' } },
   )
   assert.equal(plainText(kb.get(target.id)!.content), '甲')
   assert.deepEqual(parent.children.slice(1).map((b) => plainText(b.content)), ['乙'])
@@ -1513,9 +1516,10 @@ test('文本动作：空行接管后再写一步仍能 patch 目标块（结构 
 test('文本动作只能手动触发：事件触发器 + insert-text 定义判非法', () => {
   const eventDef: AutomationDef = {
     enabled: true,
-    triggers: [{ on: 'changed', query: { prop: { id: 'p1' } } }],
+    triggers: [{ on: 'changed', query: { prop: { id: 'p1', exists: true } } }],
     branches: [{ steps: [TEXT_STEP] }],
   }
+  assert.equal(isAutomationDef({ ...eventDef, branches: [{ steps: [] }] }), true, '事件触发器本身合法')
   assert.equal(isAutomationDef(eventDef), false)
   assert.equal(isAutomationDef({ ...eventDef, triggers: ['manual'] }), true)
 })
@@ -1605,7 +1609,7 @@ test('光标入口：剪贴板只在模板需要时读，读完同步跑事务�
   const kb = new MemoryKb(store, { now: () => 1000 })
   let reads = 0
   let placed: { id: string; off: number } | null = null
-  const gate = Promise.withResolvers<string>()
+  const gate = Promise.withResolvers<{ text: string }>()
   const cmd = automationCommands({
     kb,
     tx: (fn) => kb.tx(fn),
@@ -1618,6 +1622,7 @@ test('光标入口：剪贴板只在模板需要时读，读完同步跑事务�
       caret: { blockId: target.id, from: 0, to: 0, selectionText: '' },
       revision: store.revision,
       nowMs: 123,
+      document: false,
     }),
     readClipboardText: () => {
       reads++
@@ -1628,7 +1633,7 @@ test('光标入口：剪贴板只在模板需要时读，读完同步跑事务�
     },
   })
   assert.equal(cmd.runAutomationAtCaret(rule.id, target.id), true)
-  gate.resolve('cb')
+  gate.resolve({ text: 'cb' })
   await gate.promise
   await Promise.resolve()
   assert.equal(reads, 1)

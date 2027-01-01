@@ -38,7 +38,9 @@ import {
   type AutomationGuards,
   type AutomationKb,
   type CaretSnapshot,
+  type StepRunInputs,
 } from '../../core/automation/run.ts'
+import type { ClipboardText } from '../../core/infra/clipboard-payload.ts'
 import {
   TextTemplateError,
   textTemplateIssue,
@@ -94,7 +96,7 @@ export interface AutomationDeps {
    */
   snapshot?: () => AutomationRunSnapshot
   /** 读**原始**系统剪贴板（不走「粘贴为块」的引用改写）；只在模板含 clipboard 时调 */
-  readClipboardText?: () => Promise<string>
+  readClipboardText?: () => Promise<ClipboardText>
   /** 区间引用的锚文本（模板里 `((annoId))` 的显示）；缺省 ⇒ 保留字面 */
   annoQuote?: (id: string) => string | undefined
   /** 运行成功后把光标交给那一台编辑器（缺省＝不落光标） */
@@ -116,12 +118,8 @@ export interface AutomationRunSnapshot {
   document: boolean
 }
 
-export interface AutomationRunInputs {
-  caret?: CaretSnapshot
-  selectionText?: string
-  clipboardText?: string
+export interface AutomationRunInputs extends StepRunInputs {
   nowMs: number
-  document?: boolean
 }
 
 export function automationCommands(d: AutomationDeps) {
@@ -261,7 +259,7 @@ export function automationCommands(d: AutomationDeps) {
         now: inputs.nowMs,
         ...(inputs.caret ? { caret: inputs.caret } : {}),
         ...(inputs.selectionText !== undefined ? { selectionText: inputs.selectionText } : {}),
-        ...(inputs.clipboardText !== undefined ? { clipboardText: inputs.clipboardText } : {}),
+        ...(inputs.clipboard ? { clipboard: inputs.clipboard } : {}),
         ...(inputs.document !== undefined ? { document: inputs.document } : {}),
       })
       if (!r) return false
@@ -369,7 +367,7 @@ export function automationCommands(d: AutomationDeps) {
       d.toast(t('ui.automation.clipboardUnavailable'), 'warn')
       return false
     }
-    let pending: Promise<string>
+    let pending: Promise<ClipboardText>
     try {
       pending = read()
     } catch {
@@ -377,13 +375,13 @@ export function automationCommands(d: AutomationDeps) {
       return false
     }
     void pending
-      .then((clipboardText) => {
+      .then(({ text, force }) => {
         const after = d.snapshot?.()
         if (!after || after.revision !== snap.revision || !sameCaret(after.caret, snap.caret)) {
           d.toast(t('ui.automation.caretMoved'), 'warn')
           return
         }
-        executeAutomationRun(resolved.block, resolved.target, branch, { ...inputs, clipboardText })
+        executeAutomationRun(resolved.block, resolved.target, branch, { ...inputs, clipboard: { text, force } })
       })
       .catch(() => d.toast(t('err.clipboardReadFailed'), 'warn'))
     return true

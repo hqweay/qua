@@ -8525,7 +8525,7 @@ const app: App = {
         document: documentMode,
       }
     },
-    readClipboardText: () => app.readText(),
+    readClipboardText: () => app.readFlavors('text'),
     annoQuote: (id) => mainEd.store.index.annos.get(id)?.anno.quote?.exact,
     // 运行完把焦点也交回编辑器：只写选区不聚焦，面板/菜单关掉后光标不画、打字进不去
     placeCaret: (blockId, offset) => ed.placeCaretAndFocus(blockId, offset),
