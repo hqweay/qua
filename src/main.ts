@@ -13,6 +13,7 @@ const PAGE_QUERY = new URLSearchParams(location.search)
 const IS_CAPTURE = PAGE_QUERY.get('capture') === '1'
 if (IS_CAPTURE) document.body.dataset.capture = '1'
 import './styles.css'
+import './styles/split-picker.css'
 // 数学式渲染器的样式与字体：只在有数学内容时真正用到字体；KaTeX 的 CSS 引用 dist/fonts，
 // Vite 会随构建复制（桌面版仍走本地资源，不联网）。
 import 'katex/dist/katex.min.css'
@@ -245,6 +246,7 @@ import { setupDocModeOffer } from './app/wiring/doc-mode.ts'
 import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
 import { setupTabBar } from './app/wiring/tab-bar.ts'
 import { setupSplit } from './app/wiring/split.ts'
+import { setupSplitPicker } from './ui/chrome/split-picker.ts'
 import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
@@ -2091,10 +2093,7 @@ setCardBadgeSource({
 })
 
 const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowTitle, windowPath, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, openAssistantDock, closeAssistantDock, assistantDockActive, clearDockSurface, refreshHistoryState } = setupDocks({
-  assistantAvailable: () => {
-    const entry = assistantHolder.current
-    return Boolean(entry && (LIBRARY_BRIDGE?.saveReviewed || kernelClient) && desktopLibraryId)
-  },
+  assistantAvailable,
   mountAssistantDock: host => assistantHolder.current?.mountDock(host),
   pinBarEl: () => chrome.pinBarEl,
   leftToolsEl: () => chrome.leftToolsEl,
@@ -4858,6 +4857,9 @@ async function createRegionExcerpt(bookId: string, blob: Blob, locator: CiteLoca
 
 /** 助手装配晚于表面宿主（编辑器依赖先就位）：用活引用承接中心表面挂载 */
 const assistantHolder: { current: AssistantEntry | null } = { current: null }
+function assistantAvailable(): boolean {
+  return Boolean(assistantHolder.current && (LIBRARY_BRIDGE?.saveReviewed || kernelClient) && desktopLibraryId)
+}
 
 const surface = setupSurface({
   kb,
@@ -6637,13 +6639,16 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
     dockActive: () => assistantDockActive(),
     openTab: () => app.openSurface({ kind: 'utility', id: 'assistant' }),
     closeTab: () => {
-      const tab = listTabs().find(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant')
-      if (!tab) return
-      if (tab.active) leaveSurface()
-      else closeTab(tab.id)
+      const id = splitTabs.assistantId()
+      if (id === null) return
+      if (id === splitTabs.mainId()) leaveSurface()
+      else closeTab(id)
     },
-    tabExists: () => listTabs().some(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
-    tabActive: () => listTabs().some(entry => entry.active && entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
+    tabExists: () => splitTabs.assistantId() !== null,
+    tabActive: () => {
+      const id = splitTabs.assistantId()
+      return id !== null && splitTabs.shown(id)
+    },
   },
   imagesOf: async (ids) => {
     const images: { url: string; mime: string }[] = []
@@ -6659,15 +6664,7 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
     }))
     return files.filter((f) => f !== null)
   },
-  currentPage: () => {
-    const side = splitView?.focusedBlock()
-    if (side) return side
-    if (!isFeedView()) return ws.activeId
-    const id = ed.caretBlock()
-    let owner = id ? blocks.find(id) : undefined
-    while (owner && !isJournal(owner)) owner = kb.parentOf(owner.id)
-    return owner?.id
-  },
+  currentPage: splitTabs.assistantPage,
   send: LIBRARY_BRIDGE?.saveReviewed, writable: () => !bootState.readOnly,
   ai: () => prefs().ai,
   saveAi: next => {
@@ -9355,7 +9352,7 @@ registry = new Registry(
   // dev.* 的声明与处理器都在各自文件里按编译期判据分叉（见 handlers.ts 与
   // decls.ts 的注释）：产品构建里 ALL_COMMANDS 就是基表、dev 处理器被摇出
   // 产物——这里只管把装配面那一份交出去，不再自己过滤一遍。
-  (LIBRARY_BRIDGE?.saveReviewed || kernelClient) && desktopLibraryId
+  assistantAvailable()
     ? ALL_COMMANDS
     : ALL_COMMANDS.filter(d => d.name !== 'core.ai/batch' && d.name !== 'core.ai/batch-tab'),
 )
@@ -9475,7 +9472,7 @@ ed.events.mounted = (rootIds) => {
 
 /** 桌面助手入口：住第二行编辑器抬头右端（紧贴过滤按钮左侧），只切换同一会话的可见性，开新会话仍走命令入口。 */
 function mountAssistantToggle(): void {
-  if (!(LIBRARY_BRIDGE?.saveReviewed || kernelClient) || !desktopLibraryId) return
+  if (!assistantAvailable()) return
   const head = chrome.centerHeadEl
   const toggle = document.createElement('button')
   toggle.type = 'button'
@@ -9635,12 +9632,24 @@ splitView = setupSplit({
   clearFilter: () => outlineFilter?.clear(),
   layers,
   tabs: splitTabs,
+  mountPicker: setupSplitPicker({
+    open: () => splitView?.openPicker(),
+    assistant: assistantAvailable,
+    assistantId: splitTabs.assistantId,
+    tabs: listTabs,
+    capable: splitTabs.capable,
+    kb,
+    search,
+  }),
   windows: menus.splitWindowsDeps(),
+  mountAssistant: assistant.mountTab,
+  focusAssistant: assistant.focusTab,
   crumbs: {
     onCrumb: (blockId, place) => app.openBlock(blockId, place, { restore: 'saved' }),
     onCrumbSiblings: (parentId, nextId, anchor, trigger) => crumbMenu.open(parentId, nextId, anchor, trigger),
   },
   loadDocThen: ensureDocsLoaded,
+  ensureDocComplete,
   closeTab,
   refreshTabs,
   focusMainEditor: () => {

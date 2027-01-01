@@ -229,7 +229,7 @@ export interface AssistantConfirmOptions {
 interface Deps extends Omit<BatchWriter, 'send'> {
   send?: BatchWriter['send']
   libraryId: string
-  currentPage: () => string | undefined
+  currentPage: (purpose: 'start' | 'follow') => string | undefined
   /** 这些块（含子树）里的图片，读成附件；没有图片返回空 */
   imagesOf?: (ids: readonly string[]) => Promise<AssistantAttachmentRawFile[]>
   ai: () => AiPrefs
@@ -617,8 +617,9 @@ export interface AssistantEntry {
   toggle: () => void
   /** 在中心标签页打开（同一会话；无会话时先按当前页建会话）。 */
   openInTab: () => void
-  /** 中心表面回挂回调：同一会话的中心 tab 独立视图；收起/关闭只销毁这张视图。 */
-  mountTab: (host: HTMLElement) => () => void
+  /** 主副面板共用一张助手页签，换宿主只销毁视图。 */
+  mountTab: (host: HTMLElement, focus?: boolean) => () => void
+  focusTab: () => void
   /** 右槽系统面回挂回调：同一会话的右槽视图，挂进槽给的宿主节点。 */
   mountDock: (host: HTMLElement) => void
   /** 笔记块结构变化后剔除已删除/失效的材料并同步移除草稿里的对应 token。 */
@@ -1299,8 +1300,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     if (transcriptChanged) refreshDelegatedTasks()
   }
 
-  function currentPageMaterials(): Materials | null {
-    const pageId = d.currentPage()
+  function currentPageMaterials(pageId: string | undefined): Materials | null {
     const page = pageId === undefined ? undefined : d.kb.get(pageId)
     if (!page || isDeleted(page) || !d.kb.childrenKnown(page.id)) return null
     const name = blockLabel(page, id => d.kb.get(id)).trim()
@@ -1316,7 +1316,7 @@ export function batchEntry(d: Deps): AssistantEntry {
 
   function defaultMaterials(): { materials: Materials; error: string } {
     // 新会话默认带上当前页（材料条上看得见、可以去掉）；没有可用的页就空着直接聊
-    return { materials: (d.ai().startWithPage === false ? null : currentPageMaterials()) ?? { kind: 'explicit', scope: [] }, error: '' }
+    return { materials: (d.ai().startWithPage === false ? null : currentPageMaterials(d.currentPage('start'))) ?? { kind: 'explicit', scope: [] }, error: '' }
   }
 
   function commitSessionRecord(record: AssistantSessionRecord, error = ''): SessionRuntime | undefined {
@@ -1701,28 +1701,24 @@ export function batchEntry(d: Deps): AssistantEntry {
     publish()
   }
 
-  function attachTabCard(hostEl: HTMLElement): BatchCard | null {
-    closeSideChat(false)
-    if (tabCard) {
-      const old = tabCard
-      tabCard = null
-      old.remove(false)
+  function attachTabCard(hostEl: HTMLElement): BatchCard {
+    if (!tabCard) {
+      closeSideChat(false)
+      tabCard = createView()
     }
-    const card = createView()
-    tabCard = card
     tabHost = hostEl
-    card.mountIn(hostEl, 'tab')
-    return card
+    tabCard.mountIn(hostEl, 'tab')
+    return tabCard
   }
 
-  function mountTab(hostEl: HTMLElement): () => void {
+  function mountTab(hostEl: HTMLElement, focus = true): () => void {
     ensureActiveRuntime()
     const card = attachTabCard(hostEl)
-    if (!card) return () => {}
-    card.focusView()
+    if (focus) card.focusView()
     publish()
     return () => {
-      if (tabCard !== card) return
+      // 主副屏交换时旧宿主可能后拆，不能连同尚未提交的追问回答一起销毁。
+      if (tabCard !== card || tabHost !== hostEl) return
       closeSideChat(false)
       tabCard = null
       tabHost = null
@@ -1743,11 +1739,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         return
       }
       if (tabHost && tabHost.isConnected) {
-        const card = attachTabCard(tabHost)
-        if (card) {
-          card.focusView()
-          publish()
-        }
+        attachTabCard(tabHost).focusView()
+        publish()
         return
       }
     }
@@ -1802,7 +1795,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (!wantSide) expandSide()
       } else if (!tabCard) {
         if (tabHost && tabHost.isConnected && d.placement.tabActive()) {
-          attachTabCard(tabHost)?.focusView()
+          attachTabCard(tabHost).focusView()
           publish()
         } else if (!wantSide) expandSide()
       }
@@ -1829,7 +1822,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     let closed = false
     let materials: Materials = cloneMaterials(record.materials)
     /** 材料还是「当前页」这一档：换页跟着换；用户自己增删过材料就不再动它 */
-    let autoRef = record.messages.length === 0 && materials.refs?.length === 1 && materials.refs[0]!.id === d.currentPage() ? materials.refs[0]!.id : null
+    let autoRef = record.messages.length === 0 && materials.refs?.length === 1 && materials.refs[0]!.id === d.currentPage('start') ? materials.refs[0]!.id : null
     const followsPage = (): boolean =>
       materials.kind === 'page' ? !materials.refs?.length : autoRef !== null && materials.refs?.length === 1 && materials.refs[0]!.id === autoRef
     let attachments: AssistantAttachment[] = cloneAttachments(record.attachments)
@@ -3162,7 +3155,7 @@ export function batchEntry(d: Deps): AssistantEntry {
 
     function followPage(): void {
       if (closed || phase.kind !== 'input' || !followsPage()) return
-      const next = currentPageMaterials()
+      const next = currentPageMaterials(d.currentPage('follow'))
       if (!next || JSON.stringify(next) === JSON.stringify(materials)) return
       materials = next
       autoRef = next.refs?.[0]?.id ?? null
@@ -4843,6 +4836,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     openInTab,
     openSide: () => entry(),
     mountTab,
+    focusTab: () => tabCard?.focusView(),
     mountDock,
     blocksChanged,
     refresh,

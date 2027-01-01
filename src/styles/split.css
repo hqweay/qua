@@ -12,39 +12,94 @@
   min-block-size: 0;
   overflow: hidden;
   container-type: inline-size;
+  transform-origin: top left;
 }
-/* 这一屏太窄，路径和命令条放不下：留路径，命令仍可从命令面板调用 */
-@container (max-width: 340px) {
-  .split-head > .topbar-pins {
-    display: none;
-  }
+.center-stage[data-split]:not([data-split='1']) > .split-pane {
+  --split-inset: var(--ui-gap-2);
+  background: var(--ui-surface);
+  border-radius: var(--ui-radius-float);
 }
-/* 当前屏：顶缘一道细线。分屏才有「哪一屏」的问题，单屏不画 */
-.split-pane[data-focused='1']::before {
+.center-stage[data-split]:not([data-split='1']) > .split-pane > :is(#scroll, .split-scroll, .center-surface) {
+  margin-inline-end: calc(var(--split-inset) + var(--ui-sep));
+  margin-block-end: calc(var(--split-inset) + var(--ui-sep));
+}
+.center-stage[data-split]:not([data-split='1']) > .split-pane::after {
   content: '';
   position: absolute;
-  inset: 0 0 auto;
+  inset: var(--split-inset);
   z-index: var(--ui-z-resize);
-  block-size: 2px;
-  background: var(--ui-accent);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  box-shadow: 0 0 0 var(--split-inset) var(--ui-surface-sunken);
   pointer-events: none;
 }
-.split-head {
+.center-stage[data-split] > .split-pane[data-focused='1']::after {
+  border-color: var(--ui-focus-ring-color);
+}
+.split-pane[data-lifted],
+.split-pane[data-flying] {
+  z-index: var(--ui-z-cards);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-float);
+}
+.split-pane[data-lifted] {
+  pointer-events: none;
+}
+.split-pane[data-flying][hidden] {
+  display: flex !important;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* 全局减动效仍有 1ms 过渡，指针连续移动时每一帧都会从旧几何起步。 */
+  .split-pane,
+  .split-divider,
+  .split-drop {
+    transition-property: none;
+  }
+}
+.split-head,
+.split-surface-head {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   flex: 0 0 auto;
   gap: var(--ui-gap-2);
+  margin-inline: auto;
+  block-size: var(--ui-topbar-btn);
+}
+.split-surface-head {
+  inline-size: var(--center-doc-w);
+}
+.split-head {
   /* 与主屏第二行同一条 measure（反向 zoom 下乘回页面缩放）：路径左缘与正文栏对齐 */
   inline-size: min(
     calc(var(--ui-editor-w) * var(--qua-page-zoom, 1)),
     calc(100% - var(--ui-doc-pad) * 2 * var(--qua-page-zoom, 1))
   );
-  margin-inline: auto;
-  block-size: var(--ui-topbar-btn);
   zoom: var(--qua-page-zoom-inv, 1);
+}
+.split-grip.topbar-btn {
+  position: absolute;
+  inset-inline-start: var(--ui-gap-3);
+  inset-block-start: var(--ui-gap-1);
+  inline-size: var(--ui-btn-h);
+  block-size: var(--ui-row-h);
+  touch-action: none;
   cursor: grab;
+}
+.split-pane:has(> .split-grip:not([hidden])) > :is(.split-head, .center-head, .split-surface-head) {
+  cursor: grab;
+}
+.split-label {
+  cursor: default;
+  min-inline-size: 0;
+  margin-inline-end: auto;
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-secondary);
+}
+.split-label:empty {
+  display: none;
 }
 .split-head .topbar-btn:disabled {
   opacity: var(--ui-quiet);
@@ -57,21 +112,68 @@
   scrollbar-gutter: stable;
   padding-block-end: var(--ui-gap-7);
 }
+.split-scroll:has(> :is(.assistant-face, .split-picker)) {
+  overflow: hidden;
+  padding-block-end: 0;
+  scrollbar-gutter: auto;
+}
 .split-doc {
   inline-size: min(var(--ui-editor-w), 100% - var(--ui-doc-pad) * 2);
   margin-inline: auto;
   padding-block-start: var(--ui-gap-6);
 }
-@container (max-width: 340px) {
-  /* 窄屏仍是正文 measure 的左缘：同一条窄 pad 给抬头与正文，路径才装得下 4 颗按钮 */
-  .split-head {
-    inline-size: min(
-      calc(var(--ui-editor-w) * var(--qua-page-zoom, 1)),
-      calc(100% - var(--ui-gap-5) * 2 * var(--qua-page-zoom, 1))
-    );
+@container (max-width: 480px) {
+  .split-pane:has(> .split-grip) > :is(.center-head, .split-head, .split-surface-head) {
+    inline-size: 100%;
+    padding-inline: max(var(--ui-doc-pad) * var(--qua-page-zoom, 1), var(--ui-topbar-btn)) var(--ui-gap-3);
+    gap: var(--ui-gap-1);
   }
-  .split-doc {
-    inline-size: min(var(--ui-editor-w), 100% - var(--ui-gap-5) * 2);
+  .split-pane:has(> .split-grip) > :is(.center-head, .split-head) > .topbar-pins {
+    display: none;
+  }
+}
+@container (max-width: 340px) {
+  .split-pane:has(> .split-grip) > :is(.center-head, .split-head, .split-surface-head) {
+    padding-inline-start: max(var(--ui-btn-h), var(--ui-btn-h) * var(--qua-page-zoom, 1));
+  }
+  .split-grip.topbar-btn {
+    inline-size: var(--ui-gap-5);
+  }
+  .split-pane:has(> .split-grip) > :is(.center-head, .split-head, .split-surface-head) > :is(.topbar-btn, .center-filter) {
+    inline-size: var(--ui-btn-h);
+  }
+  .split-pane:has(> .split-grip) > :is(#scroll, .split-scroll) {
+    --center-doc-w: min(var(--ui-editor-w), 100% - var(--ui-gap-5) * 2);
+  }
+  .split-scroll > .split-doc {
+    inline-size: var(--center-doc-w);
+  }
+}
+@container (max-width: 240px) {
+  .split-head .split-history {
+    display: none;
+  }
+  .split-pane:has(> .split-grip) #editor .blk[data-subject-root='1'][data-alias='1'] {
+    --subject-title-fs: var(--ui-fs-lg);
+  }
+}
+@container (max-width: 194px) {
+  .split-pane:has(> .split-grip) > :is(.center-head, .split-head) > :is(.center-filter, [data-assistant-toggle], .split-more),
+  .split-pane:has(> .split-grip) :is(.split-crumbs, #crumbs-trail) .crumb-ico {
+    display: none;
+  }
+  .split-pane:has(> .split-grip) :is(.split-crumbs, #crumbs-trail) .crumb {
+    min-inline-size: 0;
+    padding-inline: var(--ui-gap-1);
+  }
+  .split-pane:has(> .split-grip) > :is(#scroll, .split-scroll) {
+    --center-doc-w: calc(100% - var(--ui-gap-3) * 2);
+  }
+  .split-pane:has(> .split-grip) .blk[data-subject-root='1'] > .blk-alias > .blk-alias-acts {
+    position: absolute;
+    inset-inline-end: 0;
+    background: var(--ui-surface);
+    border-radius: var(--ui-radius-md);
   }
 }
 /* 副面板借窗口卡的身体，不要它的壳：抬头由面板自己画 */
@@ -97,8 +199,43 @@
   margin-inline: calc(var(--ui-blk-gutter) - var(--ui-gutter-shift)) 0;
   padding-inline: var(--ui-marker-slot);
 }
-.split-main-close {
-  flex: 0 0 auto;
+.split-tray {
+  position: absolute;
+  z-index: var(--ui-z-notice);
+  inset-inline-end: var(--ui-gap-4);
+  inset-block-end: var(--ui-gap-4);
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-gap-2);
+  max-inline-size: calc(100% - 2 * var(--ui-gap-4));
+}
+.split-tray:empty {
+  display: none;
+}
+.split-restore {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  max-inline-size: 14em;
+  block-size: var(--ui-row-h);
+  gap: var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-float);
+  padding-inline: var(--ui-gap-4);
+  box-shadow: var(--ui-shadow-low);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  cursor: pointer;
+}
+.split-restore:hover {
+  color: var(--ui-text);
+  border-color: var(--ui-border);
+  box-shadow: var(--ui-shadow-mid);
+}
+.split-restore > :first-child {
+  display: inline-flex;
+  color: var(--ui-accent);
 }
 .split-divider {
   position: absolute;
@@ -122,7 +259,7 @@
 .split-divider::before {
   content: '';
   position: absolute;
-  background: var(--ui-border);
+  background: transparent;
   transition: background-color var(--ui-dur-1) linear;
 }
 .split-divider[data-dir='row']::before {
@@ -148,6 +285,10 @@
   border-radius: var(--ui-radius-lg);
   background: var(--ui-accent-soft);
   pointer-events: none;
+}
+.split-drop[data-reorder] {
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--ui-gap-2) var(--ui-accent-soft);
 }
 /* 在别的面板里露着的页签：底边一道短线，区别于键盘所在的当前页 */
 .center-tab[data-shown='1']:not([data-active='1']) {

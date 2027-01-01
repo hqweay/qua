@@ -79,14 +79,17 @@ import { promptRefName } from './ref-name.ts'
 import type { PageDeps } from '../commands-impl.ts'
 import type { TxRun } from '../commands/types.ts'
 
+const isAssistantSurface = (ref: SurfaceRef): boolean => ref.kind === 'utility' && ref.face === 'assistant'
+
 /**
  * 分屏给页签状态层的口：页签只有一份状态，副面板只是「某张页签露在屏上的哪一格」。
- * 主面板的页签恒为 `activeTabId`，不经这里。
  */
 export interface SplitPort {
-  /** 这张页签此刻露在某个副面板里 */
+  /** 副面板占用的页签，最小化也不能重复分配 */
   hasTab: (tabId: string) => boolean
-  /** 露在副面板里 ⇒ 把键盘交给那一格并返回 true */
+  /** 主副面板都只算未最小化的页签 */
+  shown: (tabId: string) => boolean
+  /** 聚焦副面板或恢复已最小化的面板 */
   focusTab: (tabId: string) => boolean
   /** 当前屏是副面板 ⇒ 它的页签 id；当前屏是主面板 ⇒ null */
   focusedTab: () => string | null
@@ -376,13 +379,38 @@ export function setupPages(deps: PagesDeps) {
   }
   const currentTab = (): TabState | undefined => tabs.find((x) => x.id === activeTabId)
   const split = (): SplitPort | null => deps.split?.() ?? null
+  const tabShown = (id: string): boolean => split()?.shown(id) ?? id === activeTabId
   /** 键盘所在那一屏的页签：没点名对象的页签命令都作用在它上 */
   const focusedTabId = (): string => split()?.focusedTab() ?? activeTabId
-  /** 焦点在副面板时那张块页签（副面板只承载块页签） */
   const paneTab = (): TabState | null => {
     const id = split()?.focusedTab() ?? null
-    const tab = id === null ? undefined : tabs.find((x) => x.id === id)
-    return tab?.place.kind === 'block' ? tab : null
+    return id === null ? null : tabs.find((x) => x.id === id) ?? null
+  }
+  const focusedHistory = (): TabNav | undefined => {
+    const pane = paneTab()
+    return !pane ? currentTab()?.nav : pane.place.kind === 'block' ? pane.nav : undefined
+  }
+  const assistantId = (): string | null =>
+    tabs.find(tab => tab.place.kind === 'surface' && isAssistantSurface(tab.place.ref))?.id ?? null
+  function assistantPage(purpose: 'start' | 'follow'): string | undefined {
+    const pane = paneTab()
+    if (pane?.place.kind === 'block') return pane.place.id
+    const main = currentTab()
+    if (!main || !tabShown(main.id)) return undefined
+    // 新会话可取旁边可见的主屏。回到助手输入框不算换页，发送前也不能替换已选材料。
+    if (purpose === 'follow' && (pane || main.place.kind !== 'block')) return undefined
+    if (!isFeedView()) return deps.getWs().activeId
+    const id = (pane ? deps.getMainEd() : deps.getEd()).caretBlock()
+    let owner = id ? kb.get(id) : undefined
+    while (owner && !isJournal(owner)) owner = kb.parentOf(owner.id)
+    return owner?.id
+  }
+  function focusExistingAssistant(ref: SurfaceRef): boolean {
+    if (!isAssistantSurface(ref)) return false
+    const id = assistantId()
+    if (id === null) return false
+    activateTab(id)
+    return true
   }
   // 同一轮历史回写后的连续按键只核对一次来处，首个按键引起的换页不能取消紧随其后的按键。
   let waitingNav: { wait: Promise<boolean>; current: () => boolean; calls: (() => boolean)[] } | null = null
@@ -411,6 +439,7 @@ export function setupPages(deps: PagesDeps) {
   /** 同一视图只开一张 tab 的唯一去重口径：块页签按（id，feed 形态）认视图 */
   const tabShowsView = (tab: TabState, id: string, feed: boolean): boolean =>
     tab.place.kind === 'block' && sameCenterView({ id: tab.place.id, feed: tab.place.feed }, { id, feed })
+  const blockTab = (id: string): TabState | undefined => tabs.find(tab => tabShowsView(tab, id, false))
 
   /** 所有打开着的 tab 还留着的段根（会话缓存只许留这些） */
   function liveRootIds(): Set<string> {
@@ -505,7 +534,7 @@ export function setupPages(deps: PagesDeps) {
         ...(names.length > 0 ? { names } : {}),
         active: tab.id === activeTabId,
         current: tab.id === focusedTabId(),
-        shown: tab.id === activeTabId || split()?.hasTab(tab.id) === true,
+        shown: tabShown(tab.id),
         pinned: tab.pinned === true,
         blockId: place.kind === 'block' ? place.id : null,
         feed: place.kind === 'block' && place.feed,
@@ -888,9 +917,10 @@ export function setupPages(deps: PagesDeps) {
     return true
   }
 
-  /** 副面板放得下的页签：一个块的大纲面。日记流／面落点／阅读与播放都要主编辑器或表面宿主 */
+  /** 日记流、阅读与播放要主编辑器，助手可直接挂进副面板。 */
   function paneCapable(tab: TabState | undefined): boolean {
     const place = tab?.place
+    if (place?.kind === 'surface') return isAssistantSurface(place.ref)
     if (!tab || !place || place.kind !== 'block' || place.feed) return false
     const view = tab.view
     if (!view || view.face !== 'outline' || view.shells.length > 0 || folderOf(tab) !== null) return false
@@ -957,7 +987,7 @@ export function setupPages(deps: PagesDeps) {
     const s = split()
     if (!s || !b || !tab || tab.place.kind !== 'block') return
     const place = tab.place
-    const existing = tabs.find((x) => tabShowsView(x, id, false))
+    const existing = blockTab(id)
     if (existing) {
       activateTab(existing.id, zoomMotion(place, existing.place))
       return
@@ -1333,6 +1363,7 @@ export function setupPages(deps: PagesDeps) {
    */
   function openSurfacePlace(ref: SurfaceRef): boolean {
     initTabs()
+    if (focusExistingAssistant(ref)) return true
     split()?.focusMain()
     const tab = currentTab()
     if (!tab) return false
@@ -1364,6 +1395,7 @@ export function setupPages(deps: PagesDeps) {
    * 那一处（后退一步）；没有来路（空白页签直接变成的面）才关掉这张页签。
    */
   function leaveSurface(): boolean {
+    split()?.focusMain()
     const tab = currentTab()
     if (tab?.place.kind === 'surface' && tab.nav.back.length > 0) return historyGo('back')
     return closeTab()
@@ -1833,10 +1865,15 @@ export function setupPages(deps: PagesDeps) {
        */
       initTabs()
       const feed = view?.feed === true
-      // 键盘在副面板 ⇒ 这一跳属于那一格；日记流只有主面板放得下，跳转跟着过去
-      const inPane = split()?.focusedTab() ?? null
-      if (inPane !== null && !feed) {
-        navigatePane(inPane, id)
+      const inPane = paneTab()
+      if (inPane?.place.kind === 'block' && !feed) {
+        navigatePane(inPane.id, id)
+        return false
+      }
+      const active = currentTab()
+      if (!active) return false
+      if (inPane && tabShowsView(active, id, feed)) {
+        activateTab(active.id)
         return false
       }
       split()?.focusMain()
@@ -1859,8 +1896,6 @@ export function setupPages(deps: PagesDeps) {
        * 返回 `false` ⇒ 已切到承载目标视图的既存页签：调用方的 `loadPage` 与后续刷新必须跳过，
        * 否则会把那张页签的文档/位置重新装载一遍。
        */
-      const active = currentTab()
-      if (!active) return false
       const existing = tabs.find((tab) => tab.id !== activeTabId && tabShowsView(tab, id, feed))
       if (active.place.kind === 'blank' || tabGone(active)) {
         if (!consumeVacantTab(active, existing, id, feed)) return false
@@ -1917,7 +1952,7 @@ export function setupPages(deps: PagesDeps) {
     // 面／空白落点不是块视图：隐藏编辑器里的上一份根不作数（否则「聚焦同一块」会早退成没反应）
     rootIds: () => {
       const inPane = paneTab()
-      if (inPane && inPane.place.kind === 'block') return [inPane.place.id]
+      if (inPane) return inPane.place.kind === 'block' ? [inPane.place.id] : []
       const cur = currentTab()
       if (cur && cur.place.kind !== 'block') return []
       return deps.getMainEd().doc.roots.map((b) => b.id)
@@ -2130,6 +2165,7 @@ export function setupPages(deps: PagesDeps) {
       scheduleBadge()
     }
     const replaySurface = (point: SurfaceNavPoint): void => {
+      if (focusExistingAssistant(point.ref)) return
       if (pinned) {
         // 钉住页签的历史栈只读：回放出的目标另开一张未钉住的页签，自带一份空历史
         const made = makeSurfaceTab(point.ref, point.state)
@@ -2204,7 +2240,7 @@ export function setupPages(deps: PagesDeps) {
       deps.loadDocThen([id], whenDocLoaded(kb, id, () => void openReader(id, locator)))
       return true
     }
-    const existing = tabs.find((tab) => tabShowsView(tab, id, false))
+    const existing = blockTab(id)
     split()?.focusMain()
     if (existing) bringToMain(existing.id)
     else if (!openInNewTab(id, false)) return false
@@ -2246,7 +2282,7 @@ export function setupPages(deps: PagesDeps) {
       return true
     }
     pendingPlay = { blockId: id, ...(at !== undefined ? { at } : {}) }
-    const existing = tabs.find((tab) => tabShowsView(tab, id, false))
+    const existing = blockTab(id)
     split()?.focusMain()
     if (existing) {
       bringToMain(existing.id)
@@ -2311,21 +2347,27 @@ export function setupPages(deps: PagesDeps) {
     openPlayer,
     nextTab: () => cycleTab(1),
     prevTab: () => cycleTab(-1),
-    canGoBack: () => {
-      const tab = paneTab() ?? currentTab()
-      return (tab?.nav.back.length ?? 0) > 0
-    },
-    canGoForward: () => {
-      const tab = paneTab() ?? currentTab()
-      return (tab?.nav.forward.length ?? 0) > 0
-    },
+    canGoBack: () => (focusedHistory()?.back.length ?? 0) > 0,
+    canGoForward: () => (focusedHistory()?.forward.length ?? 0) > 0,
     /** 分屏装配要的页签面（状态仍只在这里，分屏只读它、换它露在哪） */
     splitTabs: {
       mainId: () => activeTabId,
+      assistantId,
+      assistantPage,
+      isAssistant: (id: string) => assistantId() === id,
+      ensureAssistant: (): string => {
+        const existing = assistantId()
+        if (existing !== null) return existing
+        const tab = makeSurfaceTab({ kind: 'utility', face: 'assistant' })
+        tabs.push(tab)
+        return tab.id
+      },
+      shown: tabShown,
+      existingBlock: (blockId: string) => blockTab(blockId)?.id ?? null,
       restoreSide: (blockId: string): string | null => {
         const b = kb.get(blockId)
         if (!b || isDeleted(b)) return null
-        const existing = tabs.find(tab => tabShowsView(tab, blockId, false))
+        const existing = blockTab(blockId)
         if (existing) return existing.id !== activeTabId && paneCapable(existing) ? existing.id : null
         const tab = makeTabWithRoots(blockId, false, rootsFor(b))
         if (!tab || !paneCapable(tab)) return null
@@ -2335,7 +2377,7 @@ export function setupPages(deps: PagesDeps) {
       ids: () => tabs.map((tab) => tab.id),
       info: (id: string): TabInfo | null => listTabs().find((tab) => tab.id === id) ?? null,
       capable: (id: string) => paneCapable(tabs.find((tab) => tab.id === id)),
-      /** 副面板只承载块落点的页签：以下读写口只对它们有效（否则 null / no-op） */
+      /** 以下文档读写口只对块落点有效。 */
       blockIdOf: (id: string): string | null => {
         const tab = tabs.find((x) => x.id === id)
         return tab?.place.kind === 'block' ? tab.place.id : null

@@ -629,7 +629,8 @@ export class BatchCard {
   constructor(_count: number, focusEditor: () => void, locate: (id: string) => void) {
     this.focusEditor = focusEditor
     this.locate = id => {
-      if (this.root.hidden) {
+      // 副屏助手不占主屏，点材料直接定位原文，保留对话所在的分屏。
+      if (this.root.hidden || this.root.closest('.split-scroll')) {
         locate(id)
         return
       }

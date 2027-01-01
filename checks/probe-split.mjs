@@ -1,9 +1,9 @@
 /**
- * 探针：**分屏**——拖拽落区、方向与三屏上限、独立编辑／撤销、副面板内导航与历史、
+ * 探针：**分屏**——拖拽落区、四屏上限、选页、整屏换位与恢复、独立编辑／撤销、副面板内导航与历史、
  * 主面板换位（日记流）、收起与收编、长页窗口化、删除与重置。
  *
  * 跑法：`pnpm build:test` 后 `QUA_NO_DEV=1 QUA_CHROME=... node checks/probe-split.mjs`；`QUA_SHOT_DIR=…` 落截图。
- * `QUA_SPLIT_ELECTRON=1` 在真 Electron 里跑同一套（库按需装载、撤销走库宿主；先 `pnpm build:electron`）。
+ * `QUA_SPLIT_ELECTRON=1` 在真 Electron 里跑同一套（先 `pnpm build:electron`），`QUA_SHOW=1` 显示窗口。
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,9 +26,11 @@ const browser = ELECTRON ? null : await launch()
 const openPage = async () => {
   if (!ELECTRON) return freshPage(browser, base)
   const dir = mkdtempSync(join(tmpdir(), 'qua-split-'))
-  const env = { ...process.env }
+  const env = { ...process.env, QUA_EPHEMERAL_API: '1' }
   delete env.ELECTRON_RUN_AS_NODE
-  const app = await _electron.launch({ args: [ROOT, `--user-data-dir=${dir}`, '--no-sandbox', '--disable-gpu', '--lang=zh-CN'], env })
+  delete env.KB_DEV_SERVER_URL
+  const quiet = process.env.QUA_SHOW ? [] : ['-r', join(ROOT, 'checks/quiet-window.cjs')]
+  const app = await _electron.launch({ args: [...quiet, ROOT, `--user-data-dir=${dir}`, '--no-sandbox', '--disable-gpu', '--lang=zh-CN'], env })
   const page = await app.firstWindow()
   const errors = []
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
@@ -44,6 +46,9 @@ const scenario = async (name, fn) => {
     page,
     invoke: (n, a = {}) => page.evaluate(([x, y]) => window.__qua.invoke(x, y), [n, a]),
     settle: (ms = 260) => page.waitForTimeout(ms),
+    frame: () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve))),
+    settledPanes: () => page.waitForFunction(() => [...document.querySelectorAll('.split-pane')]
+      .every(el => el.getAnimations().every(a => a.playState !== 'running')), null, { polling: 50 }),
     shot: async (n) => {
       if (SHOTS) await page.screenshot({ path: join(SHOTS, `${n}.png`) })
     },
@@ -54,12 +59,13 @@ const scenario = async (name, fn) => {
     panes: () => page.evaluate(() => {
       const s = document.querySelector('#center-stage').getBoundingClientRect()
       const r2 = (n) => Math.round(n * 100) / 100
-      return [...document.querySelectorAll('.split-pane')].map((el) => {
+      return [...document.querySelectorAll('.split-pane:not([hidden])')].map((el) => {
         const r = el.getBoundingClientRect()
         const main = el.dataset.pane === 'main'
         const surface = main && !document.querySelector('#center-surface').hidden
+        const root = el.querySelector('.blk[data-depth="0"][data-block-id]')
         const title = surface ? `[${document.querySelector('#center-surface').dataset.face}]`
-          : (main ? (window.__qua.isFeed?.() ?? null) : null) ?? (el.querySelector('.blk[data-depth="0"] .blk-alias-name, .blk[data-depth="0"] .blk-alias')?.textContent?.trim() || el.querySelector('.blk[data-depth="0"] .tx')?.textContent || '')
+          : root?.querySelector('.blk-alias-name, .blk-alias')?.textContent?.trim() || root?.querySelector('.tx')?.textContent || ''
         return { pane: main ? 'main' : 'side', title, focused: el.dataset.focused === '1', x: r2((r.left - s.left) / s.width), y: r2((r.top - s.top) / s.height), w: r2(r.width / s.width), h: r2(r.height / s.height) }
       }).sort((a, b) => a.x - b.x || a.y - b.y)
     }),
@@ -81,34 +87,44 @@ const scenario = async (name, fn) => {
       await page.waitForTimeout(300)
       return zone
     },
-    make: (names, lines = 6) => page.evaluate(({ names: ns, lines: n }) => {
+    dragGrip: async (source, target) => {
+      const grip = await source.locator('.split-grip').boundingBox()
+      const dest = await target.boundingBox()
+      await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(dest.x + dest.width / 10, dest.y + dest.height / 10, { steps: 4 })
+    },
+    make: (pages) => page.evaluate((entries) => {
       const q = window.__qua
       q.quiet(true)
       const ids = {}
-      for (const name of ns) {
+      for (const [name, lines] of entries) {
         q.invoke('core.tab/new')
         q.invoke('core.page/create', { name })
         ids[name] = q.__editor.doc.roots[0].id
         const first = q.__editor.doc.roots[0].children[0].id
         q.focusBlock(first, 0)
-        q.invoke('core.editor/insert-text', { text: `${name}-0` })
+        q.invoke('core.editor/insert-text', { text: lines[0] })
         let at = first
-        for (let i = 1; i < n; i++) {
-          q.invoke('core.editor/insert-block', { blockId: at, text: `${name}-${i}` })
+        for (const text of lines.slice(1)) {
+          q.invoke('core.editor/insert-block', { blockId: at, text })
           at = q.__editor.sel.aBlock
         }
       }
       return ids
-    }, { names, lines }),
+    }, Array.isArray(pages) ? pages.map(name => [name, Array.from({ length: 6 }, (_, i) => `${name}-${i}`)]) : Object.entries(pages)),
     text: (id) => page.evaluate((x) => window.__qua.allBlocks().find((b) => b.id === x)?.text, id),
     child: (id, i) => page.evaluate(([x, n]) => window.__qua.__editor.store.find(x).children.filter((c) => !c.props?._deletedAt)[n]?.id, [id, i]),
   }
   try {
+    const before = failed
     await fn(h)
     check(errors.length === 0, `${name}：页面报错 ${errors.join(' | ')}`)
+    if (before === failed) console.log(`PASS ${name}`)
   } catch (e) {
     failed++
     console.error(`FAIL ${name}：${String(e).slice(0, 400)}`)
+    await h.shot(`failure-${name}`)
   } finally {
     await ctx.close()
   }
@@ -122,8 +138,27 @@ const drain = () => Promise.all(Array.from({ length: LANES }, async () => {
 }))
 const has = (panes, title) => panes.find((p) => p.title.includes(title))
 
-later('拖拽与三屏', async (h) => {
-    const ids = await h.make(['甲页', '乙页', '丙页', '丁页'])
+async function checkPaperGaps(page, count = 3) {
+  // 面板占满整格，纸面边界在内侧，分隔条的命中区另算。
+  const gaps = await page.evaluate(() => {
+    const panes = [...document.querySelectorAll('.split-pane:not([hidden])')].map(el => ({
+      rect: el.getBoundingClientRect(), edge: getComputedStyle(el, '::after'),
+    }))
+    const result = []
+    for (const { rect: a, edge: x } of panes) for (const { rect: b, edge: y } of panes) {
+      if (Math.abs(a.right - b.left) < 1 && a.top < b.bottom && a.bottom > b.top)
+        result.push(b.left - a.right + parseFloat(x.right) + parseFloat(y.left))
+      if (Math.abs(a.bottom - b.top) < 1 && a.left < b.right && a.right > b.left)
+        result.push(b.top - a.bottom + parseFloat(x.bottom) + parseFloat(y.top))
+    }
+    return result
+  })
+  check(gaps.length === count && gaps.every(g => Math.abs(g - 8) < 0.1), `相邻纸面间距应为 8px：${gaps}`)
+  console.log('  纸面间距', gaps.join(' / '), 'px')
+}
+
+later('拖拽与四屏', async (h) => {
+    const ids = await h.make(['甲页', '乙页', '丙页', '戊页', '丁页'])
     await h.settle()
     const zone = await h.drag('甲页', 0.95, 0.5, { shot: 'split-drag' })
     check(zone !== null, '拖到右缘应出现落区预览')
@@ -134,13 +169,17 @@ later('拖拽与三屏', async (h) => {
     await h.drag('乙页', 0.75, 0.96)
     p = await h.panes()
     check(p.length === 3 && has(p, '乙页')?.y === 0.5 && has(p, '乙页')?.x === 0.5, `右半再拖到下缘应上下分：${JSON.stringify(p)}`)
+    await checkPaperGaps(h.page)
     await h.shot('split-three')
-    const refused = await h.drag('丙页', 0.02, 0.5)
+    await h.drag('戊页', 0.25, 0.96)
     p = await h.panes()
-    check(refused === null && p.length === 3, `满三屏时边缘不给落区：${JSON.stringify(p)}`)
+    check(p.length === 4 && has(p, '戊页')?.x === 0 && has(p, '戊页')?.y === 0.5, `左半也能上下分：${JSON.stringify(p)}`)
+    const refused = await h.drag('丙页', 0.02, 0.25)
+    p = await h.panes()
+    check(refused === null && p.length === 4, `满四屏时边缘不给落区：${JSON.stringify(p)}`)
     await h.drag('丙页', 0.75, 0.25)
     p = await h.panes()
-    check(p.length === 3 && has(p, '丙页')?.x === 0.5 && !has(p, '甲页'), `满屏时放中间＝换这一屏的内容：${JSON.stringify(p)}`)
+    check(p.length === 4 && has(p, '丙页')?.x === 0.5 && !has(p, '甲页'), `满屏时放中间＝换这一屏的内容：${JSON.stringify(p)}`)
     // 已露着的互换
     await h.drag('丁页', 0.75, 0.25)
     p = await h.panes()
@@ -148,20 +187,377 @@ later('拖拽与三屏', async (h) => {
     // 没有把页签 id 当文字插进笔记
     const leaked = await h.page.evaluate(() => window.__qua.allBlocks().some((b) => /^tab-\d+/.test(b.text ?? '')))
     check(!leaked, '拖放不许把页签 id 写进笔记')
-    // 分隔条
-    const d = await h.page.locator('.split-divider[data-dir="row"]').boundingBox()
-    await h.page.mouse.move(d.x + 4, d.y + 100)
-    await h.page.mouse.down()
-    await h.page.mouse.move(d.x - 200, d.y + 100, { steps: 5 })
-    await h.page.mouse.up()
-    await h.settle()
+    const divider = h.page.locator('.split-divider[data-dir="row"]')
+    const d = await divider.boundingBox()
+    const { mouse, keyboard } = h.page
+    await mouse.move(d.x + 4, d.y + 100)
+    await mouse.down()
+    await mouse.move(d.x - 60, d.y + 100, { steps: 3 })
+    await h.frame()
+    check((await divider.boundingBox()).x < d.x - 50, '调宽过程中应预览新的分界')
+    await keyboard.press('Escape')
+    await mouse.move(d.x + 44, d.y + 100)
+    await mouse.up()
+    await h.frame()
+    check(Math.abs((await divider.boundingBox()).x - d.x) < 1, 'Esc 应还原比例，随后移动和松手不能重新提交')
+    const stage = await h.page.locator('#center-stage').boundingBox()
+    const x = Math.round(stage.x + stage.width * 0.3)
+    await mouse.move((await divider.boundingBox()).x + 4, d.y + 100)
+    await mouse.down()
+    await mouse.move(x, d.y + 100, { steps: 5 })
+    await mouse.up()
+    await mouse.move(d.x + 44, d.y + 100)
+    await h.frame()
     p = await h.panes()
-    check(p[0].w < 0.4 && Math.abs(p[0].w + p[1].w - 1) < 0.02, `拖分隔条应改比例：${JSON.stringify(p)}`)
-    await h.page.locator('.split-divider[data-dir="row"]').dblclick({ position: { x: 3, y: 90 } })
+    check(p[0].w === 0.3 && Math.abs(p[0].w + p[2].w - 1) < 0.02, `分隔条应停在松手位置：${JSON.stringify(p)}`)
+    await divider.dblclick({ position: { x: 3, y: 90 } })
     await h.settle()
     check((await h.panes())[0].w === 0.5, '双击分隔条平分')
     check(Boolean(ids['甲页']), '')
   })
+
+later('空白抬头、越界回拖与编辑焦点', async (h) => {
+  const { page } = h
+  const { mouse, keyboard } = page
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await h.make(['右页', '左页'])
+  await h.invoke('core.split/place', { tabId: await h.tabId('右页'), side: 'right' })
+  const main = page.locator('#center-main')
+  const side = page.locator('.split-pane:not([data-pane="main"])')
+  const mainLine = main.locator('.tx', { hasText: '左页-1' })
+  const line = side.locator('.tx', { hasText: '右页-1' })
+  await mainLine.click()
+  await keyboard.press('End')
+  await line.click()
+  await keyboard.press('End')
+  const left = await main.boundingBox()
+  const right = await side.boundingBox()
+  const edge = Math.round(right.x)
+  const zone = page.locator('.split-drop')
+  const blank = (pane) => pane.locator('.center-head, .split-head').evaluate(head => {
+    const r = head.getBoundingClientRect()
+    const y = Math.round(r.top + r.height / 2)
+    for (let x = Math.floor(r.right - 6); x > r.left; x -= 4) {
+      const target = document.elementFromPoint(x, y)
+      if (target === head || target?.id === 'topbar-pins') return { x, y }
+    }
+    throw new Error('抬头没有能拖动的空白')
+  })
+  const press = async (pane) => {
+    const point = await blank(pane)
+    await mouse.move(point.x, point.y)
+    await mouse.down()
+    return point
+  }
+  const release = async () => {
+    await mouse.up()
+    await h.settledPanes()
+    check(!await zone.isVisible(), '手势结束应收起落区')
+  }
+
+  const start = await press(main)
+  const y = start.y + 48
+  await mouse.move(edge + 2, y, { steps: 3 })
+  await h.frame()
+  const lifted = await main.boundingBox()
+  const grabX = lifted.x + (start.x - left.x) * lifted.width / left.width
+  const grabY = lifted.y + (start.y - left.y) * lifted.height / left.height
+  check(Math.hypot(grabX - edge - 2, grabY - y) < 2, `提起后抓点应跟手：${grabX},${grabY}`)
+  check(!await zone.isVisible(), '指针越界 2px 不应切换落区')
+  await release()
+  check((await main.boundingBox()).x === left.x, '轻微越界松手不换位')
+
+  await press(main)
+  await mouse.move(edge + 80, y, { steps: 3 })
+  await h.frame()
+  const landing = await zone.boundingBox()
+  check(landing && Math.abs(landing.x + landing.width / 2 - right.x - right.width / 2) < 1 &&
+    Math.abs(landing.y + landing.height / 2 - right.y - right.height / 2) < 1 &&
+    Math.abs(landing.width - right.width) <= 10 && Math.abs(landing.height - right.height) <= 10,
+    `深入右栏时轮廓应标出整栏：${JSON.stringify(landing)}`)
+  await h.shot('split-head-preview')
+  await mouse.move(edge - 2, y)
+  check(await zone.isVisible(), '指针反向越界 2px 时仍应保持上一个落点')
+  await release()
+  check((await main.boundingBox()).x === right.x, '松手应按预览换位，不能按指针所在格重新判断')
+  await keyboard.type('x')
+  check(await h.current() === '右页' && await line.textContent() === '右页-1x', '搬动其他栏后继续在原光标处打字')
+
+  const point = await blank(main)
+  await mouse.click(point.x, point.y)
+  await keyboard.type('y')
+  check(await h.current() === '左页' && await mainLine.textContent() === '左页-1y', '只点空白应回到该屏原光标处输入')
+  await press(side)
+  await mouse.move(edge + 80, y, { steps: 3 })
+  check(await zone.isVisible(), '副屏空白也能起拖')
+  await mouse.move(edge - 80, y)
+  check(!await zone.isVisible(), '明确拖回自己一侧应撤掉换位预览')
+  await mouse.move(edge + 80, y)
+  await keyboard.press('Escape')
+  await release()
+  await keyboard.type('z')
+  check((await main.boundingBox()).x === right.x && await h.current() === '左页' &&
+    await mainLine.textContent() === '左页-1yz', '取消后位置和原输入焦点应保持不变')
+})
+
+later('两屏拖到四边、取消和手柄菜单换向', async (h) => {
+  const { page } = h
+  const { mouse, keyboard } = page
+  const ids = await h.make(['乙页', '甲页'])
+  await h.invoke('core.split/place', { tabId: await h.tabId('乙页'), side: 'right' })
+  const side = page.locator('.split-pane:not([data-pane="main"])')
+  const grip = side.locator('.split-grip')
+  const zone = page.locator('.split-drop')
+  const stage = await page.locator('#center-stage').boundingBox()
+  const tabs = await h.tabs()
+  const rect = { 左: [0, 0, 0.5, 1], 右: [0.5, 0, 0.5, 1], 上: [0, 0, 1, 0.5], 下: [0, 0.5, 1, 0.5] }
+  const pair = async (edge) => {
+    await h.settledPanes()
+    const p = await h.panes()
+    const [x, y, w, height] = rect[edge]
+    const at = (r, left, top) => r?.x === left && r.y === top && r.w === w && r.h === height
+    check(p.length === 2 && at(has(p, '乙页'), x, y) && at(has(p, '甲页'), 1 - w - x, 1 - height - y),
+      `乙页应在${edge}半屏：${JSON.stringify(p)}`)
+    check(!await zone.isVisible() && !await page.getByText(/^改为(上下|左右)分屏$/).isVisible(), '换向后应收起轮廓和菜单')
+  }
+  const drag = async (edge, fx, fy, cancel = false) => {
+    const start = await grip.boundingBox()
+    const y0 = start.y + start.height / 2
+    await mouse.move(start.x + start.width / 2, y0)
+    await mouse.down()
+    // 手柄就在上沿或左沿，先离开再回来才是明确选择这一侧。
+    if (edge === '上' || edge === '左') await mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2, { steps: 3 })
+    await mouse.move(stage.x + stage.width * fx, fy == null ? y0 : stage.y + stage.height * fy, { steps: 5 })
+    await h.frame()
+    const r = await zone.boundingBox()
+    const [x, y, w, height] = rect[edge]
+    check(r && Math.abs(r.x - stage.x - stage.width * x) < 6 && Math.abs(r.y - stage.y - stage.height * y) < 6 &&
+      Math.abs(r.width - stage.width * w) < 10 && Math.abs(r.height - stage.height * height) < 10,
+      `应预览整块${edge}半屏：${JSON.stringify(r)}`)
+    if (edge === '下' && !cancel) await h.shot('split-bottom-preview')
+    if (cancel) await keyboard.press('Escape')
+    await mouse.up()
+    await pair(cancel ? '右' : edge)
+  }
+
+  await side.locator('.tx', { hasText: '乙页-1' }).click()
+  await keyboard.press('End')
+  await keyboard.press('ArrowLeft')
+  await drag('下', 0.45, 0.9)
+  await keyboard.type('x')
+  check(await h.text(await h.child(ids['乙页'], 1)) === '乙页-x1', '换向后输入应落在原栏原光标处')
+  await checkPaperGaps(page, 1)
+  await h.shot('split-stacked')
+  await drag('右', 0.93, 0.48)
+  await checkPaperGaps(page, 1)
+  await drag('上', 0.45, 0.08)
+  await drag('左', 0.07, 0.48)
+  await drag('右', 0.75) // 沿上缘横移只换位
+  await drag('下', 0.45, 0.9, true)
+  for (const [label, edge] of [['改为上下分屏', '下'], ['改为左右分屏', '右']]) {
+    await grip.click()
+    await page.getByText(label, { exact: true }).click()
+    await pair(edge)
+  }
+  check((await h.tabs()).join() === tabs.join(), '换方向不应增减或重排页签')
+})
+
+for (const light of [true, false]) later(`回弹时再次抓起，${light ? '轻移不换位' : '继续拖到首栏'}`, async (h) => {
+  const { page } = h
+  const { mouse, keyboard } = page
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.setViewportSize({ width: 1800, height: 820 })
+  const ids = await h.make(['中栏', '右栏', '左栏'])
+  for (const name of ['中栏', '右栏']) {
+    await h.invoke('core.split/place', { tabId: await h.tabId(name), side: 'right' })
+  }
+  const pane = name => page.locator(`.split-pane:has(.blk[data-block-id="${ids[name]}"])`)
+  const left = await pane('左栏').boundingBox()
+  const middle = await pane('中栏').boundingBox()
+  const grip = pane('右栏').locator('.split-grip')
+  const point = () => grip.evaluate(el => {
+    const r = el.getBoundingClientRect()
+    const x = Math.round(r.left + r.width / 2)
+    const y = Math.round(r.top + r.height / 2)
+    return { x, y, hit: el.contains(document.elementFromPoint(x, y)) }
+  })
+  const start = await point()
+  await mouse.move(start.x, start.y)
+  await mouse.down()
+  await mouse.move(left.x + left.width / 2, start.y + 8)
+  await h.settledPanes()
+  await keyboard.press('Escape')
+  // 固定回弹进度，让指针对准正在经过中栏的右栏手柄，不能靠机器快慢碰运气。
+  await page.evaluate(() => {
+    for (const a of document.querySelector('#center-stage').getAnimations({ subtree: true })) {
+      if (a.id !== 'qua-split') continue
+      a.pause()
+      a.currentTime = a.effect.getTiming().duration / 8
+    }
+  })
+  await mouse.up()
+  const grab = await point()
+  if (!grab.hit || grab.x <= middle.x || grab.x >= middle.x + middle.width) {
+    throw new Error(`右栏手柄应在中栏范围内且能被命中：${JSON.stringify({ grab, middle })}`)
+  }
+  await mouse.move(grab.x, grab.y)
+  await mouse.down()
+  await mouse.move(light ? grab.x + 6 : left.x + left.width / 2, grab.y)
+  check(await page.locator('.split-drop').isVisible() === !light, '轻移不应预览换位，明确拖到首栏才预览')
+  await mouse.up()
+  await h.settledPanes()
+  const order = (await h.panes()).map(p => p.title).join()
+  check(order === (light ? '左栏,中栏,右栏' : '右栏,左栏,中栏'), `接抓后的顺序不对：${order}`)
+  check(!await page.locator('.split-drop').isVisible() && !await page.locator('.drag-shield').count(), '二次松手后不残留落区或遮罩')
+})
+
+later('顶栏选页、四栏换位与恢复', async (h) => {
+  const { page } = h
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.setViewportSize({ width: 1600, height: 920 })
+  await page.locator('#dock-left-collapse').click()
+  await page.locator('#dock-right-collapse').click()
+  const ids = await h.make({
+    调研笔记: ['整理访谈录音', '对照原始记录', '标出待确认的问题'],
+    设计方案: ['展示首页草图', '讨论结果', '补充窄屏布局'],
+    会议纪要: ['确认试用范围', '周五下午评审', '同步下一版时间'],
+    本周计划: ['完成用户访谈', '整理两版草图', '准备评审材料'],
+  })
+  const pane = (title) => page.locator(`.split-pane:has(.blk[data-block-id="${ids[title]}"])`)
+  const add = page.locator('#topbar-split')
+  const picker = page.locator('.split-picker')
+  const input = picker.locator('input')
+  const columns = async (titles, widths = titles.map(() => 1 / titles.length)) => {
+    await h.settledPanes()
+    const panes = await h.panes()
+    console.log('  分栏', panes.map(p => `${p.title} ${Math.round(p.w * 100)}%`).join(' | '))
+    let x = 0
+    const expected = titles.every((title, i) => {
+      const p = panes[i]
+      const left = x
+      x += widths[i]
+      return p?.title.includes(title) && Math.abs(p.x - left) < 0.01 &&
+        Math.abs(p.w - widths[i]) < 0.01 && p.y === 0 && p.h === 1
+    })
+    check(panes.length === titles.length && expected, `应按顺序显示 ${titles}，宽度 ${widths}：${JSON.stringify(panes)}`)
+    if (titles.length > 1) check(panes.filter((p) => p.focused).length === 1, `只有一栏获得焦点：${JSON.stringify(panes)}`)
+    else check(await h.current() === titles[0], '取消选择后回到原页签')
+  }
+
+  await add.click()
+  await input.waitFor()
+  check(await input.evaluate((el) => el === document.activeElement), '分屏选择器打开后能直接搜索')
+  await add.click()
+  check(await picker.count() === 1, '再次点分屏只保留一个选择器')
+  await h.shot('split-picker')
+  await page.keyboard.press('Escape')
+  await picker.waitFor({ state: 'hidden' })
+  await columns(['本周计划'])
+
+  for (const title of ['调研笔记', '设计方案', '会议纪要']) {
+    await add.click()
+    await input.waitFor()
+    await page.keyboard.insertText(title)
+    const option = picker.locator(`[data-block-id="${ids[title]}"]`)
+    await option.waitFor()
+    if (title === '调研笔记') await page.keyboard.press('Enter')
+    else await option.click()
+    await picker.waitFor({ state: 'hidden' })
+    await pane(title).waitFor()
+  }
+  const original = ['本周计划', '调研笔记', '设计方案', '会议纪要']
+  await columns(original)
+  await checkPaperGaps(page)
+  await h.shot('split-four')
+  if (await add.isEnabled()) await add.click()
+  check(!await picker.isVisible(), '四栏时不再增加选择器')
+  const tabs = await h.tabs()
+  check(original.every((name) => tabs.filter((t) => t === name).length === 1), `已开页签应复用：${tabs}`)
+
+  const main = page.locator('.split-pane[data-pane="main"]')
+  const notes = pane('调研笔记')
+  const end = pane('会议纪要')
+  const start = await main.boundingBox()
+  const neighbor = await notes.boundingBox()
+  await h.dragGrip(main, end)
+  await h.settledPanes()
+  const floating = await main.boundingBox()
+  check(floating.x > neighbor.x && floating.width < start.width, `拖动时整栏缩小并跟随鼠标：${JSON.stringify(floating)}`)
+  check((await notes.boundingBox()).x < neighbor.x, '拖过相邻栏时为主屏让位')
+  await h.shot('split-reordering')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await columns(original)
+  await h.dragGrip(main, end)
+  await page.mouse.up()
+  const moved = ['调研笔记', '设计方案', '会议纪要', '本周计划']
+  await columns(moved)
+  check(JSON.stringify(await h.tabs()) === JSON.stringify(tabs), '手柄只移动整栏，不重排页签')
+
+  const design = pane('设计方案')
+  const line = design.locator('.tx', { hasText: '讨论结果' })
+  await line.click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('已记录')
+  await design.locator('.split-minimize').click()
+  await columns(['调研笔记', '会议纪要', '本周计划'], [0.25, 0.5, 0.25])
+  await h.shot('split-first-minimized')
+  await main.locator('.split-minimize').click()
+  await columns(['调研笔记', '会议纪要'], [0.25, 0.75])
+  const chips = page.locator('.split-restore')
+  check(await chips.count() === 2, '连续最小化主副屏后应保留两个恢复入口')
+  await h.shot('split-minimized')
+  await chips.filter({ hasText: '设计方案' }).click()
+  await columns(['调研笔记', '设计方案', '会议纪要'], [0.25, 0.25, 0.5])
+  check(await line.textContent() === '讨论结果已记录' && await h.current() === '设计方案', '恢复后保留编辑内容并聚焦原页签')
+  await h.shot('split-first-restored')
+  await chips.filter({ hasText: '本周计划' }).click()
+  await columns(moved)
+  check(await chips.count() === 0 && await h.current() === '本周计划', '主屏恢复到换位后的位置并获得焦点')
+  await h.shot('split-restored')
+
+  await page.setViewportSize({ width: 900, height: 760 })
+  await columns(moved)
+  for (const title of moved) {
+    await pane(title).locator('.split-grip').click({ trial: true })
+    await pane(title).locator('.split-minimize').click({ trial: true })
+  }
+  await page.mouse.move(10, 750)
+  await h.shot('split-narrow')
+})
+
+if (ELECTRON) later('日记旁的助手换位、最小化与草稿', async (h) => {
+  const { page } = h
+  await page.setViewportSize({ width: 1500, height: 900 })
+  const main = page.locator('.split-pane[data-pane="main"]')
+  await page.locator('#topbar-split').click()
+  await page.locator('.split-picker [data-target="assistant"]').click()
+  const assistant = page.locator('.split-pane:has(.assistant-face .ai-batch[data-view="tab"])')
+  const input = assistant.locator('textarea.batch-question')
+  const newChat = assistant.locator('.batch-no-sessions .batch-empty-action')
+  await input.or(newChat).first().waitFor()
+  if (await newChat.isVisible()) await newChat.click()
+  const draft = '汇总今天的笔记，先保留草稿'
+  await input.click()
+  await page.keyboard.insertText(draft)
+  check((await assistant.boundingBox()).x > (await main.boundingBox()).x, '助手应在日记右边打开')
+  await h.shot('split-assistant')
+  await h.dragGrip(assistant, main)
+  await page.mouse.up()
+  await h.settledPanes()
+  check((await assistant.boundingBox()).x < (await main.boundingBox()).x, '手柄将助手移到日记左边')
+  await assistant.locator('.split-minimize').click()
+  await assistant.waitFor({ state: 'hidden' })
+  await page.locator('.split-restore').click()
+  await input.waitFor()
+  await h.settledPanes()
+  check((await assistant.boundingBox()).x < (await main.boundingBox()).x && await input.inputValue() === draft, '恢复到日记左边，保留未发送的草稿')
+  await h.shot('split-assistant-restored')
+  await page.locator('#topbar-split').click()
+  await page.locator('.split-picker [data-target="assistant"]').click()
+  await page.locator('.split-picker').waitFor({ state: 'hidden' })
+  check(await page.locator('.ai-batch[data-view="tab"]').count() === 1 && await input.inputValue() === draft, '再次选择助手沿用同一份草稿')
+})
 
 later('独立编辑、撤销与导航', async (h) => {
     const ids = await h.make(['左页', '右页', '第三页'])
@@ -353,13 +749,12 @@ later('长页窗口化与滚动', async (h) => {
     const first = await count()
     check(total >= 1400 && first < 300, `长页在副面板里只挂可见行：共 ${total} 行，挂了 ${first}`)
     await h.page.evaluate(() => { document.querySelector('.split-scroll').scrollTop = 20000 })
-    await h.settle(500)
-    const mid = await h.page.evaluate(() => {
+    const mid = await (await h.page.waitForFunction(() => {
       const s = document.querySelector('.split-scroll')
       const r = s.getBoundingClientRect()
-      const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.blk')
+      const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.blk[data-block-id]')
       return el?.querySelector('.tx')?.textContent ?? null
-    })
+    }, null, { polling: 50 })).jsonValue()
     check(/第 [2-9]\d\d 行/.test(mid ?? ''), `滚下去应有真实内容：${mid}`)
     check((await count()) < 300, `滚动后仍只挂窗口内的行：${await count()}`)
     // 位置跟着页签：收起再切回来
@@ -501,8 +896,9 @@ later('钉住页签在副面板里后退不改原页签', async (h) => {
     check(has(p, '钉页-2')?.pane === 'side', `钉住页签自己的内容应原样保留：${JSON.stringify(p)}`)
 })
 
+const total = queue.length
 await drain()
 await browser?.close()
 server?.close()
-console.log(failed ? `${failed} 条失败` : '分屏探针全部通过')
+console.log(failed ? `${failed} 条失败` : `分屏探针全部通过（${total} 组）`)
 process.exitCode = failed ? 1 : 0

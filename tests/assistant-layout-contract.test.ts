@@ -9,6 +9,7 @@ test('助手是槽的系统面（surface）：占满整槽（页签条让位）�
   const rail = read('src/styles/assistant-rail.css')
   const dockRail = read('src/styles/dock-rail.css')
   const surface = read('src/app/wiring/surface.ts')
+  const pages = read('src/app/wiring/pages.ts')
   const wiring = read('src/app/wiring/ai-batch.ts')
   const main = read('src/main.ts')
   const docks = read('src/app/wiring/docks.ts')
@@ -46,7 +47,9 @@ test('助手是槽的系统面（surface）：占满整槽（页签条让位）�
   assert.match(wiring, /function collapseSide[\s\S]*?d\.placement\.closeDock\(\)/, '退出助手＝收起系统面回到卡片面')
   assert.match(wiring, /function backToSidebar[\s\S]*?d\.placement\.closeTab\(\)/, '返回侧栏才关闭中心助手 tab 并保留侧面会话')
   assert.match(wiring, /function createView[\s\S]*?card\.bindAssistant\(controls\)/, '两个落点共享同一会话控制器与规范快照')
-  assert.match(main, /entry\.surface\?\.kind === 'utility' && entry\.surface\.face === 'assistant'/, '中心助手 tab 的开关与切回按表面身份定位')
+  assert.match(pages, /ref\.kind === 'utility' && ref\.face === 'assistant'/, '主副屏都按表面身份定位助手页签')
+  assert.match(main, /tabExists: \(\) => splitTabs\.assistantId\(\) !== null/, '助手开关查询同一张页签')
+  assert.match(main, /mountAssistant: assistant\.mountTab,/, '副屏复用同一个助手页签宿主入口')
 })
 
 test('助手系统面与槽开关共用同一条写路径：点页签/加卡自动切回卡片面，收起时把顺带打开的槽收回', () => {
