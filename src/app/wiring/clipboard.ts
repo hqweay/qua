@@ -1,24 +1,30 @@
-/**
- * **剪贴板五件**（copy／copyFlavors／confirmGrab／readFlavors／readText）＋
- * 「同会话里刚才复制的是哪一块」的会话账。
- *
- * 为什么会话账不放剪贴板：自定义 MIME 在 Chromium 的 copy 事件里写不进去（实测读回只有
- * text/plain + text/html）；改纯文本又会让外部应用看到协议串。文本对得上才用，
- * 对不上就退回纯文本——宁可给一句实话，也不插错块。
- * 块复制（⌘C／⌘X）的正式通道是 `text/html` 尾部的载荷注释（跨窗口、跨应用都在），
- * 这份会话账是 clipboard.read() 不可用时的兜底对账。
- */
-import { inlinePayloadFromHtml, mdFromHtml, refsFromHtml } from '../../view/editor/clipboard-flavor.ts'
+/** Chromium 的复制事件不保留自定义 MIME，块身份随 HTML 注释跨窗口传递。只有缺少格式时才用会话记录补回。 */
+import { buildCopyHtml, readClipboardPayload } from '../../view/editor/clipboard-flavor.ts'
 import { clipboardLinkFromExtras, pasteLinkAnchorHtml, type PasteLinkCandidate } from '../../view/editor/clipboard-link.ts'
 import { t } from '../../core/infra/msg.ts'
 import { isImageMime } from '../../core/infra/assets.ts'
+import { isBlocksPayload, isInlinePayload, isMdPayload, MD_PAYLOAD_MAX_CHARS, type ClipboardPayload, type ClipboardRefs } from '../../core/infra/clipboard-payload.ts'
+import { markdownOutlineOfRoots, plainOutlineOfRoots } from '../../core/markdown/render.ts'
+import type { Block } from '../../core/model/model.ts'
 import type { App } from '../../core/infra/ports.ts'
+
+type Flavors = Parameters<App['copyFlavors']>[0]
+type Receipt = { text: string; refs: ClipboardRefs; format: 'html' | 'plain' | 'selection' }
+
+function matchesFormat({ format, refs }: Receipt, html: string, payload: ClipboardPayload | null): boolean {
+  if (format === 'plain') return !html
+  if (format === 'selection') return !payload || isInlinePayload(payload)
+  return isBlocksPayload(payload) && payload.move === refs.move && payload.anchor === refs.anchor &&
+    payload.ids.length === refs.ids.length && payload.ids.every((id, i) => id === refs.ids[i])
+}
 
 export interface ClipboardDeps {
   /** 用户可见提示（App 门面的 toast） */
   toast: App['toast']
   /** 活动编辑器（确认抓取的行抖走它） */
   getEd: () => import('../../view/editor/editor.ts').BlockEditor
+  loadSubtreesForExport: (ids: readonly string[]) => Promise<Block[]>
+  find: (id: string) => Block | undefined
   /**
    * macOS 浏览器私有带标题链接格式（Edge `titled-hyperlink` / `link-preview`）：
    * 标准 `text/html` 读不到，由桌面壳从系统剪贴板补读。
@@ -28,17 +34,19 @@ export interface ClipboardDeps {
 
 export function setupClipboard(deps: ClipboardDeps): Pick<
   App,
-  'copy' | 'copyFlavors' | 'writeImage' | 'confirmGrab' | 'readFlavors' | 'readText' | 'readRawText'
+  'copy' | 'copyBlocks' | 'copyFlavors' | 'writeImage' | 'readFlavors' | 'readText'
 > & {
-  /** 块选区路径直接记会话账（⌘C 走命令层，块选区的复制从事件表来） */
-  remember: (c: { ids: string[]; text: string; move?: boolean; anchor?: string }) => void
+  /** 原生选区的复制事件已经把内容交给系统。 */
+  remember: (c: { ids: readonly string[]; text: string }) => void
   /**
    * 光标粘贴用的链接候选补读：标准 `text/html` 为空时取系统私有带标题链接；
    * 没有私有格式或读取失败回原候选（自动取标题开关仍由写回路径决定）。
    */
   resolvePastedLink?: (fallback: PasteLinkCandidate) => Promise<PasteLinkCandidate>
 } {
-  let copiedClip: { ids: string[]; text: string; move?: boolean; anchor?: string } | null = null
+  let copiedClip: Receipt | null = null
+  // 子树补读、HTML 降级和写入都可能晚于下一次复制。旧请求不能再写入或认领同文的剪贴板。
+  let revision = 0
 
   const readExtras = deps.readLinkExtras
     ? async (): Promise<PasteLinkCandidate | null> => {
@@ -54,61 +62,81 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
       }
     : undefined
 
-  const clipToRefs = (c: NonNullable<typeof copiedClip>): { ids: string[]; move?: boolean; anchor?: string } => ({
-    ids: [...c.ids],
-    ...(c.move ? { move: true } : {}),
-    ...(c.anchor ? { anchor: c.anchor } : {}),
-  })
+  const writeSystem = async (data: Flavors | { png: Blob }, request: number): Promise<Receipt | null> => {
+    const clip = navigator.clipboard
+    if (!clip) throw new Error('clipboard unavailable')
+    if ('png' in data) {
+      await clip.write([new ClipboardItem({ 'image/png': data.png })])
+      return null
+    }
+    const { text, html } = data
+    const refs = data.clip && { ...data.clip, ids: [...data.clip.ids] }
+    if ((html || !clip.writeText) && typeof ClipboardItem !== 'undefined' && clip.write) {
+      try {
+        await clip.write([new ClipboardItem({
+          'text/plain': new Blob([text], { type: 'text/plain' }),
+          ...(html ? { 'text/html': new Blob([html], { type: 'text/html' }) } : {}),
+        })])
+        return refs ? { text, refs, format: html ? 'html' : 'plain' } : null
+      } catch (err) {
+        if (!clip.writeText) throw err
+        if (request !== revision) return null
+      }
+    }
+    await clip.writeText(text)
+    return refs ? { text, refs, format: 'plain' } : null
+  }
+
+  const write = async (data: Flavors | { png: Blob }, label: string, request = ++revision, pulse?: readonly string[]) => {
+    let receipt: Receipt | null
+    try {
+      receipt = await writeSystem(data, request)
+    } catch {
+      if (request === revision) deps.toast(t('err.clipboardFailed'), 'warn')
+      return
+    }
+    if (request !== revision) return
+    copiedClip = receipt
+    if (pulse && !matchMedia('(prefers-reduced-motion: reduce)').matches) deps.getEd().pulseBlocks(pulse)
+    else deps.toast(label)
+  }
+
+  const readText = async (): Promise<string> => {
+    const clip = navigator.clipboard
+    if (!clip?.readText) throw new Error('clipboard unavailable')
+    return clip.readText()
+  }
 
   return {
-    copy: (text, label) => {
-      void navigator.clipboard?.writeText(text).then(
-        () => deps.toast(label ?? t('ui.toast.copied')),
-        () => deps.toast(t('err.clipboardFailed'), 'warn'),
-      )
-    },
-    /**
-     * 多味载体：`text` 给外部应用，`html` 尾部的注释载荷给本应用；`clip` 同时更新会话账
-     * （「粘贴为…」的对账仍然成立）。`ClipboardItem` 不可用 ⇒ 退回纯文本——
-     * 软内软外都拿到正文，只损失引用味，不损失数据。
-     */
-    copyFlavors: (f, label) => {
-      if (f.clip) copiedClip = { ids: [...f.clip.ids], text: f.text, ...(f.clip.move ? { move: true } : {}), ...(f.clip.anchor ? { anchor: f.clip.anchor } : {}) }
-      const write = typeof ClipboardItem !== 'undefined' && f.html ? navigator.clipboard?.write?.([new ClipboardItem({
-        'text/plain': new Blob([f.text], { type: 'text/plain' }),
-        'text/html': new Blob([f.html], { type: 'text/html' }),
-      })]) : undefined
-      const done = () => {
-        // label 为 null ⇒ 调用方已另给画面反馈（如剪切抖动），不叠一句重复的话
-        if (label !== null) deps.toast(label ?? t('ui.toast.copied'))
+    copy: (text, label) => write({ text }, label ?? t('ui.toast.copied')),
+    copyFlavors: (f, label) => write(f, label ?? t('ui.toast.copied')),
+    writeImage: (png, label) => write({ png }, label ?? t('ui.toast.imageCopied')),
+    copyBlocks: async (ids, opts) => {
+      const roots = [...new Set(ids)]
+      if (!roots.length) return
+      const request = ++revision
+      const refs = opts?.refs && { ...opts.refs, ids: [...opts.refs.ids] }
+      try {
+        const loaded = await deps.loadSubtreesForExport(roots)
+        if (request !== revision) return
+        if (!loaded.length) return deps.toast(t('err.exportEmpty'), 'warn')
+        const options = { find: deps.find }
+        const md = refs ? '' : markdownOutlineOfRoots(loaded, options)
+        if (!refs && !md.trim()) return deps.toast(t('err.exportEmpty'), 'warn')
+        if (opts?.markdown) return write({ text: md }, t('ui.toast.markdownCopied'), request)
+        const text = plainOutlineOfRoots(loaded, options)
+        const data = refs
+          ? { text, html: buildCopyHtml(text, refs), clip: refs }
+          : md.length <= MD_PAYLOAD_MAX_CHARS
+            ? { text, html: buildCopyHtml(text, { kind: 'blocks-md', md }) }
+            : { text }
+        const label = t(refs?.move ? 'ui.toast.cutBlocks' : refs ? 'ui.toast.blockRefCopied' : 'ui.toast.blocksCopied')
+        return write(data, label, request, roots)
+      } catch (err) {
+        if (request !== revision) return
+        console.warn('[copy] export failed:', err instanceof Error ? err.message : String(err))
+        deps.toast(t('err.exportFailed'), 'warn')
       }
-      if (!write) {
-        void navigator.clipboard?.writeText(f.text).then(done, () => deps.toast(t('err.clipboardFailed'), 'warn'))
-        return
-      }
-      void write.then(done, () => deps.toast(t('err.clipboardFailed'), 'warn'))
-    },
-    /**
-     * 一张 PNG 进剪贴板：`ClipboardItem` 允许的格式里有 `image/png`（不加味、不混文本——
-     * 混了文本味，有的聊天应用会贴文本而不是图）。
-     */
-    writeImage: (png, label) => {
-      const clip = navigator.clipboard
-      if (typeof ClipboardItem === 'undefined' || !clip?.write) {
-        deps.toast(t('err.clipboardFailed'), 'warn')
-        return
-      }
-      void clip.write([new ClipboardItem({ 'image/png': png })]).then(
-        () => deps.toast(label ?? t('ui.toast.imageCopied')),
-        () => deps.toast(t('err.clipboardFailed'), 'warn'),
-      )
-    },
-    confirmGrab: (ids, label) => {
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        deps.toast(label)
-        return
-      }
-      deps.getEd().pulseBlocks(ids)
     },
     /**
      * 读剪贴板的引用味、正文味与 HTML 原文（块选区态的 ⌘V：那边没有 paste 事件可读）。
@@ -116,26 +144,25 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
      * clipboard.read() 不可用（权限／旧 webview）⇒ 退回 readText 那条会话对账，HTML 为空。
      */
     readFlavors: async () => {
-      let refs: { ids: string[]; move?: boolean; anchor?: string } | null = null
-      let text = ''
-      let html = ''
+      const receipt = copiedClip
+      let text: string | undefined
+      // 空串代表确认没有 HTML，undefined 代表无法检查格式。只有后者可为富文本剪切补回移动意图。
+      let html: string | undefined
       let uriList = ''
       const files: File[] = []
-      let got = false
       try {
-        const items = (await navigator.clipboard?.read?.()) ?? []
+        const items = await navigator.clipboard.read()
+        html = ''
         for (const [i, it] of items.entries()) {
           const type = it.types.find(isImageMime)
           if (type !== undefined) files.push(new File([await it.getType(type)], `image-${i + 1}.${type.slice(6)}`, { type }))
         }
         const item = items[0]
         if (item) {
-          got = true
           if (item.types.includes('text/html')) {
             html = await (await item.getType('text/html')).text()
-            refs = refsFromHtml(html)
           }
-          if (item.types.includes('text/plain')) text = await (await item.getType('text/plain')).text()
+          text = item.types.includes('text/plain') ? await (await item.getType('text/plain')).text() : ''
           if (item.types.includes('text/uri-list')) {
             try {
               uriList = await (await item.getType('text/uri-list')).text()
@@ -143,60 +170,31 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
               uriList = ''
             }
           }
-        }
+        } else if (!navigator.clipboard.readText) text = ''
       } catch {
-        got = false
+        // 不能把未读完的旧 HTML 载荷拼到另一次读取的纯文本上。
+        if (html !== undefined) html = ''
+        files.length = 0
       }
-      if (!got) text = (await navigator.clipboard?.readText?.().catch(() => '')) ?? ''
-      /**
-       * 空正文不参与对账：账里「复制过一块空正文的块」与「剪贴板是空的」在纯文本上
-       * 长得一样，对上去就会插错块。空正文的块靠 text/html 载荷认（复制端总会写），
-       * read() 不可用就照实报「没有这一库的块」——不猜。
-       */
-      const inline = inlinePayloadFromHtml(html)
-      if (!refs && !inline && copiedClip && text !== '' && copiedClip.text === text) refs = clipToRefs(copiedClip)
-      // 「复制块正文」：text/plain 是纯文本大纲，结构化源在 HTML 注释里——换回源走结构化粘贴
-      let fromMd = false
+      text ??= await readText()
       if (!html && readExtras) {
         const extra = await readExtras()
-        if (extra) {
-          html = pasteLinkAnchorHtml(extra)
-          refs ??= refsFromHtml(html)
-        }
+        if (extra) html = pasteLinkAnchorHtml(extra)
       }
-      if (!refs) {
-        const md = mdFromHtml(html)
-        if (md) {
-          text = md
-          fromMd = true
-        }
+      const payload = readClipboardPayload(html)
+      let refs = isBlocksPayload(payload) ? payload : null
+      if (receipt && receipt === copiedClip) {
+        if (receipt.text !== text || (html !== undefined && !matchesFormat(receipt, html, payload))) copiedClip = null
+        // 空正文与空剪贴板在纯文本上无法区分，只允许 HTML 载荷认领。
+        else if (text && !payload) refs = { ...receipt.refs, ids: [...receipt.refs.ids] }
       }
-      return { refs, text, html, fromMd, uriList, files }
+      const fromMd = isMdPayload(payload)
+      return { refs, text: fromMd ? payload.md : text, html: html ?? '', fromMd, uriList, files }
     },
-    /**
-     * 读剪贴板文本：命令层不直接碰浏览器全局（与 `copy` 对称）。
-     *
-     * **同会话里复制过一块时**，把那段文本对一遍：对得上就补回 `((id))`，
-     * 「粘贴为…」不必要求用户先点「复制为块引用」。对不上（在别处复制过）就只给纯文本，
-     * 命令层会给一句「剪贴板里没有这一库的块」——不猜、不插错块。
-     */
-    readText: async () => {
-      const text = (await navigator.clipboard?.readText?.().catch(() => '')) ?? ''
-      if (text === '') return ''
-      if (copiedClip && copiedClip.text === text) return copiedClip.ids.map((id) => `((${id}))`).join('\n')
-      return text
-    },
-    /**
-     * 字面文本动作要的那份：不把「同会话复制过的块」对上 `((id))`。
-     * 失败**抛出**，让调用方说「读不到剪贴板」；空串是合法结果（剪贴板为空）。
-     */
-    readRawText: async () => {
-      const clip = navigator.clipboard
-      if (!clip?.readText) throw new Error('clipboard unavailable')
-      return await clip.readText()
-    },
-    remember: (c) => {
-      copiedClip = { ids: [...c.ids], text: c.text, ...(c.move ? { move: true } : {}), ...(c.anchor ? { anchor: c.anchor } : {}) }
+    readText,
+    remember: ({ ids, text }) => {
+      revision++
+      copiedClip = { text, refs: { ids: [...ids] }, format: 'selection' }
     },
     ...(resolvePastedLink ? { resolvePastedLink } : {}),
   }

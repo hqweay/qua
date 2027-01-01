@@ -249,11 +249,11 @@ import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
 import { t, type MsgId } from './core/infra/msg.ts'
-import { buildCopyHtml, tagPayloadFromHtml } from './view/editor/clipboard-flavor.ts'
-import { MD_PAYLOAD_MAX_CHARS, type ClipboardTagPayload } from './core/infra/clipboard-payload.ts'
+import { tagPayloadFromHtml } from './view/editor/clipboard-flavor.ts'
+import type { ClipboardTagPayload } from './core/infra/clipboard-payload.ts'
 import { propValueIssue } from './app/commands/props.ts'
 import { parseMarkdown } from './core/markdown/parse.ts'
-import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, plainOutlineOfRoots, readBlockTree, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode, type ReadLimits } from './core/index.ts'
+import { ensurePageInTx, isDeleted, readBlockTree, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode, type ReadLimits } from './core/index.ts'
 import { citeOf, type CiteLocator } from './core/relations/cite.ts'
 import { ASSET_PROP, blockTypeOf, isAssetRefValue, assetSourceOf, type AssetRef, type AssetSource } from './core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
@@ -6236,6 +6236,8 @@ const pasteTagPayload = (payload: ClipboardTagPayload, targetIds: readonly strin
 const clipboard = setupClipboard({
   toast: (text, kind) => app.toast(text, kind),
   getEd: () => ed,
+  loadSubtreesForExport,
+  find: (id) => kb.get(id),
   ...(LIBRARY_BRIDGE?.clipboardLinkExtras && LIBRARY_BRIDGE.platform === 'darwin'
     ? { readLinkExtras: () => LIBRARY_BRIDGE!.clipboardLinkExtras!() }
     : {}),
@@ -7818,16 +7820,7 @@ const app: App = {
       }
       pending.fill({
         text,
-        onCopy: () => {
-          const writing = navigator.clipboard?.writeText(text)
-          if (!writing) {
-            app.toast(t('ui.ai.text.copyFailed'), 'warn')
-            return
-          }
-          void writing
-            .then(() => app.toast(t('ui.toast.copied'), 'ok'))
-            .catch(() => app.toast(t('ui.ai.text.copyFailed'), 'warn'))
-        },
+        onCopy: () => app.copy(text),
         onInsert: () => {
           insertAiTextAsChild(parentId, text)
         },
@@ -8315,7 +8308,7 @@ const app: App = {
     layers.closeAll()
   },
   showPanel: (kind) => popovers.openDrawerFor(kind),
-  /* —— 剪贴板五件住 `wiring/clipboard.ts`：多味载体与会话账的产地 —— */
+  /* —— 剪贴板 —— */
   ...clipboard,
   pasteTag: (targetIds, payload) => {
     if (payload) {
@@ -8331,7 +8324,7 @@ const app: App = {
         }
         pasteTagPayload(parsed, targetIds)
       },
-      () => app.toast(t('err.tagPayloadMissing'), 'warn'),
+      () => app.toast(t('err.clipboardReadFailed'), 'warn'),
     )
   },
   copyDiagnostics: () => {
@@ -8350,47 +8343,6 @@ const app: App = {
       },
       () => app.toast(t('err.diagFailed'), 'warn'),
     )
-  },
-  copyBlocks: (ids, opts) => {
-    const roots = [...new Set(ids)]
-    if (roots.length === 0) return
-    void loadSubtreesForExport(roots)
-      .then((loaded) => {
-        if (loaded.length === 0) return
-        // 显式 Markdown 档：只写 Markdown 大纲纯文本（目标是 Markdown 应用时用）
-        if (opts?.markdown) {
-          const mdOnly = markdownOutlineOfRoots(loaded, { find: (x) => kb.get(x) })
-          if (mdOnly.trim() === '') {
-            app.toast(t('err.exportEmpty'), 'warn')
-            return
-          }
-          app.copy(mdOnly, t('ui.toast.markdownCopied'))
-          return
-        }
-        const plain = plainOutlineOfRoots(loaded, { find: (x) => kb.get(x) })
-        const refs = opts?.refs
-        // 引用味不需要 Markdown 源（载荷自带块 id）；正文味的结构化往返靠它
-        const md = refs ? '' : markdownOutlineOfRoots(loaded, { find: (x) => kb.get(x) })
-        if (!refs && md.trim() === '') return
-        /**
-         * 三味：`text/plain` 是纯文本大纲（外部应用直接读的正文）；`text/html` 正文同源
-         * 纯文本、尾部载荷注释给软内——引用味贴成引用，正文味的 Markdown 源贴成结构化块。
-         * Markdown 源超限就不带（退回只有纯文本的 writeText，软内贴成逐行块，不猜）。
-         * `refs.ids` 由调用方给（露面复制要落源 id）。
-         */
-        app.copyFlavors(
-          refs
-            ? { text: plain, html: buildCopyHtml(plain, { ids: [...refs.ids], ...(refs.move ? { move: true } : {}), ...(refs.anchor ? { anchor: refs.anchor } : {}) }), clip: { ...refs, ids: [...refs.ids] } }
-            : md.length <= MD_PAYLOAD_MAX_CHARS
-              ? { text: plain, html: buildCopyHtml(plain, { kind: 'blocks-md', md }) }
-              : { text: plain },
-          opts?.label === undefined ? t('ui.toast.blocksCopied') : opts.label,
-        )
-      })
-      .catch((err: unknown) => {
-        console.warn('[copy] markdown failed:', err instanceof Error ? err.message : String(err))
-        app.toast(t('err.clipboardFailed'), 'warn')
-      })
   },
   copyMarkdown: (id, format) => {
     void loadSubtreesForExport([id])
@@ -8534,7 +8486,7 @@ const app: App = {
         document: documentMode,
       }
     },
-    readClipboardText: () => app.readRawText(),
+    readClipboardText: () => app.readText(),
     annoQuote: (id) => mainEd.store.index.annos.get(id)?.anno.quote?.exact,
     // 运行完把焦点也交回编辑器：只写选区不聚焦，面板/菜单关掉后光标不画、打字进不去
     placeCaret: (blockId, offset) => ed.placeCaretAndFocus(blockId, offset),

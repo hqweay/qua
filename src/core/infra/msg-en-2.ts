@@ -263,7 +263,7 @@ export const EN2 = {
   'ui.automation.insertTextNeedManual': '“Insert text at caret” runs manually only — remove event/icon-click triggers first',
   'ui.automation.caretMoved': 'The caret or content changed while reading the clipboard — try again',
   'ui.automation.clipboardUnavailable': 'This environment cannot read the clipboard',
-  'err.clipboardReadFailed': 'Could not read the clipboard (permission not granted)',
+  'err.clipboardReadFailed': 'Could not read the clipboard. Check clipboard permissions and try again.',
   'ui.automation.on': 'On',
   'ui.automation.off': 'Off',
   'ui.automation.run': 'Run…',

@@ -82,7 +82,7 @@ export const EMBED_HANDLERS: Record<string, Handler> = {
         }
         app.insertEmbed(at, id, view)
       })
-      .catch(() => app.toast(t('err.clipboardFailed'), 'warn'))
+      .catch(() => app.toast(t('err.clipboardReadFailed'), 'warn'))
     return true
   },
 

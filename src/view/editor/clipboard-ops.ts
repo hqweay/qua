@@ -353,10 +353,11 @@ export class ClipboardOps {
    * 空块接管第一块，块选区态插在选区后面；只读行与查询抬头拒绝。
    * 整次动作只开一个撤销条目——结构插入与首块改写同笔。
    */
-  pasteMarkdown(markdown: string): { applied: boolean; unsupported: string[]; refused: boolean } {
+  pasteMarkdown(markdown: string, expected?: PasteTarget): { applied: boolean; unsupported: string[]; refused: boolean } {
+    if (expected && !this.pasteTargetMatches(expected)) return { applied: false, unsupported: [], refused: false }
     const cand = clipboardCandidates({ refs: null, text: markdown }, 'markdown')
     if (!cand.markdown) return { applied: false, unsupported: [], refused: false }
-    return this.pasteParsed(cand.markdown.blocks, cand.markdown.unsupported)
+    return this.pasteParsed(cand.markdown.blocks, cand.markdown.unsupported, { targetId: expected?.blockId })
   }
 
   /** Structured paste 的唯一写入路径：落点、空行让位、一笔撤销与只读拒绝都在这里判。 */

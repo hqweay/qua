@@ -33,6 +33,52 @@ import { openAskRow } from '../../view/editor/code-projections/ask-row.ts'
 import type { AdjacentMove } from '../../view/editor/block-selection.ts'
 import { curBlock, idsOfThisCall, S, selectionOwns, targetBlock, targetIdsOf, targetsOfThisCall } from './shared.ts'
 
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, i) => id === b[i])
+}
+
+/** 读取剪贴板可能跨过切页、换编辑器和改选。正文的区间与内容指纹由 ClipboardOps 在落笔时复核。 */
+function pendingPaste(app: App) {
+  const ed = app.ed
+  const viewEpoch = ed.viewEpoch
+  const destination = ed.bsel.hasBlockSelection()
+    ? { kind: 'blocks' as const, ed, ids: ed.bsel.selectedRootIds() }
+    : { kind: 'text' as const, ed, target: ed.clip.pasteTarget() }
+  return () => {
+    if (app.ed !== ed || ed.viewEpoch !== viewEpoch) return null
+    if (destination.kind === 'text') return ed.bsel.hasBlockSelection() ? null : destination
+    return ed.bsel.hasBlockSelection() && sameIds(destination.ids, ed.bsel.selectedRootIds()) ? destination : null
+  }
+}
+
+function pasteText(app: App, format: 'markdown' | 'plain'): boolean {
+  const current = pendingPaste(app)
+  void app.readText().then((text) => {
+    const destination = current()
+    if (!destination) return
+    if (text.trim() === '') {
+      app.toast(t('err.markdownEmpty'), 'warn')
+      return
+    }
+    const { clip } = destination.ed
+    const target = destination.kind === 'text' ? destination.target : undefined
+    if (target === null) {
+      app.toast(t('err.markdownRefused'), 'warn')
+      return
+    }
+    if (format === 'markdown') {
+      const r = clip.pasteMarkdown(text, target)
+      if (r.refused) app.toast(t('err.markdownRefused'), 'warn')
+      else if (r.unsupported.length > 0) app.toast(t('ui.toast.markdownPartial'), 'info')
+    } else if (target) {
+      clip.pasteAt(target.blockId, target.offset, text, target.cut, { expectedTarget: target })
+    } else if (clip.pasteIntoSelection(null, text, '', { force: 'plain' }) === 'gone') {
+      app.toast(t('ui.toast.moveSourceGone'), 'warn')
+    }
+  }).catch(() => app.toast(t('err.clipboardReadFailed'), 'warn'))
+  return true
+}
+
 /**
  * 块复制的多味载体（引用意图）：正文味给外部应用，HTML 载荷给本应用
  * （软内 ⌘V 贴成引用）。
@@ -40,9 +86,9 @@ import { curBlock, idsOfThisCall, S, selectionOwns, targetBlock, targetIdsOf, ta
  * 正文与序列化都交给门面（`copyBlocks`）：它先按 `needsDoc` 把子树补读全，
  * 再用导出的那个 Markdown 序列化器——同步读会静默少一截子树，那是复制不能接受的。
  * 引用味的 id 落**源**（露面复制不拿镜子自己当目标）。
- * 确认不弹话：被抄的行抖一下（`confirmGrab`，reduced-motion 退回提示）。
+ * 确认由剪贴板写入方在成功后给出。
  */
-const copyRefs = (app: App, ids: readonly string[], opts?: { move?: boolean; anchor?: string; plain?: boolean }): void => {
+const copyRefs = (app: App, ids: readonly string[], opts?: { move: true }): void => {
   const find = (id: string) => app.ed.store.find(id)
   /**
    * 引用味的 `ids` ＝**粘贴后新引用指向谁**（露面块落到源）；
@@ -50,15 +96,7 @@ const copyRefs = (app: App, ids: readonly string[], opts?: { move?: boolean; anc
    * 两个角色不能共用一个 id：镜像宿主与它的源不是同一块。
    */
   const refs = opts?.move ? [...ids] : ids.map((id) => copySourceIdOf(find(id), find)).filter((id) => id !== '')
-  if (opts?.plain || refs.length === 0) {
-    app.copyBlocks(ids)
-    return
-  }
-  app.copyBlocks(ids, {
-    refs: { ids: refs, ...(opts?.move ? { move: true } : {}), ...(opts?.anchor ? { anchor: opts.anchor } : {}) },
-    label: null,
-  })
-  app.confirmGrab([...ids], t(opts?.move ? 'ui.toast.cutBlocks' : 'ui.toast.blockRefCopied'))
+  app.copyBlocks(ids, refs.length ? { refs: { ids: refs, ...opts } } : undefined)
 }
 /**
  * 方向键三态 → 命令的「处理了吗」。
@@ -474,9 +512,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/copy-block-text': (a, app) => {
     const ids = idsOfThisCall(a, app)
     if (!ids) return false
-    // 与 ⌘C 同一条确认通道（行抖，reduced-motion 退回提示）——抓的是同一块，不按味分通道
     app.copyBlocks(ids)
-    app.confirmGrab(ids, t('ui.toast.blocksCopied'))
     return true
   },
   /** 划选 ⌘⇧C：块引＋静态锚文本（划选文本是这一处的显示名；源块改文锚不跟） */
@@ -494,7 +530,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    * 剪切块（块选区 ⌘X；光标态 ⌘X 与 ⌘C 同判据——塌缩光标下原生文本剪切无事可做，
    * 剪整块才是有用的那一个）：引用味＋移动意图。⌘X 本身不动文档——移动发生在
    * 粘贴那一刻（一笔事务，id 不变、可反复贴）；划选态键位不命中 ⇒ 原生文本剪切照旧。
-   * 成功不弹提示：被抓的行抖一下（`confirmGrab`）就是反馈；失败照常有警告。
+   * 写入成功后被抓的行抖一下，失败照常有警告。
    */
   'core.editor/cut-blocks': (a, app) => {
     /**
@@ -510,90 +546,32 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
   /** 块选区态的 ⌘V：没有光标，粘贴的东西作为新块落在选区后面（与 paste 事件同一份编辑器实现） */
   'core.editor/paste-into-selection': (_a, app) => {
+    if (!app.ed.bsel.hasBlockSelection()) return false
+    const current = pendingPaste(app)
+    const tagTargets = app.ed.selectionTargetIds()
     void app.readFlavors().then(({ refs, text, html, fromMd, uriList, files }) => {
-      /**
-       * 块选区态的 ⌘V 走键位命令，不派 paste 事件 ⇒ 标签载荷必须在这里先分流。
-       * 目标就是这批选中的块，不再落新块；其余载荷照旧走块粘贴。
-       */
+      const destination = current()
+      if (destination?.kind !== 'blocks') return
+      // 标签逐行生效。即使最上层根没变，选中的子行也可能已改变。
       const tag = tagPayloadFromHtml(html)
       if (tag) {
-        app.pasteTag(app.ed.selectionTargetIds(), tag)
+        if (sameIds(tagTargets, destination.ed.selectionTargetIds())) app.pasteTag(tagTargets, tag)
         return
       }
       // 与 paste 事件同序：有文件先收文件（只读文字会让截图静默消失）
-      const last = app.ed.bsel.selectedRootIds().at(-1)
+      const last = destination.ids.at(-1)
       if (files.length > 0 && last !== undefined) {
         void app.insertDroppedFiles(files, undefined, { afterBlock: last })
         return
       }
-      const r = app.ed.clip.pasteIntoSelection(refs, text, html, fromMd ? { force: 'markdown', uriList } : { uriList })
+      const r = destination.ed.clip.pasteIntoSelection(refs, text, html, fromMd ? { force: 'markdown', uriList } : { uriList })
       if (r === 'gone') app.toast(t('ui.toast.moveSourceGone'), 'warn')
-    }).catch(() => app.toast(t('err.clipboardFailed'), 'warn'))
+    }).catch(() => app.toast(t('err.clipboardReadFailed'), 'warn'))
     return true
   },
 
-  /**
-   * 显式 Markdown 粘贴：无条件结构化（弱信号文本也管用，这正是它与默认 ⌘V 的分工——
-   * 默认链只认整段演示了语法的强信号文档，判据在 core）。
-   * 剪贴板文本由门面读，落点与一笔撤销在编辑器里判；不支持的语法只给一句实话。
-   */
-  'core.editor/paste-markdown': (_a, app) => {
-    void app
-      .readText()
-      .then((text) => {
-        if (text.trim() === '') {
-          app.toast(t('err.markdownEmpty'), 'warn')
-          return
-        }
-        const r = app.ed.clip.pasteMarkdown(text)
-        if (r.refused) app.toast(t('err.markdownRefused'), 'warn')
-        else if (r.unsupported.length > 0) app.toast(t('ui.toast.markdownPartial'), 'info')
-      })
-      .catch(() => app.toast(t('err.clipboardFailed'), 'warn'))
-    return true
-  },
-  /**
-   * 字面逃生口：默认 ⌘V 对强信号 Markdown 升级结构化，这条命令强制走字面链
-   * （`pasteAt` 与打字同档，含区间替换与按行拆块）。无默认键位——它是
-   * 智能档的对偶出口，不是日常动作；需要时在设置里自配键。
-   */
-  'core.editor/paste-plain': (_a, app) => {
-    const ed = app.ed
-    const viewEpoch = ed.viewEpoch
-    const destination = ed.bsel.hasBlockSelection()
-      ? { kind: 'blocks' as const, ids: [...ed.bsel.selectedRootIds()] }
-      : { kind: 'text' as const, target: ed.clip.pasteTarget() }
-    void app
-      .readText()
-      .then((text) => {
-        if (app.ed !== ed || ed.viewEpoch !== viewEpoch) return
-        if (text.trim() === '') {
-          app.toast(t('err.markdownEmpty'), 'warn')
-          return
-        }
-        // 块选区态与 ⌘V 同落点（选区后逐行字面块），不走光标拼接——两态共用同一条「字面」语义。
-        if (destination.kind === 'blocks') {
-          const currentIds = ed.bsel.hasBlockSelection() ? ed.bsel.selectedRootIds() : []
-          if (
-            currentIds.length !== destination.ids.length ||
-            currentIds.some((id, i) => id !== destination.ids[i])
-          ) return
-          if (ed.clip.pasteIntoSelection(null, text, '', { force: 'plain' }) === 'gone') {
-            app.toast(t('ui.toast.moveSourceGone'), 'warn')
-          }
-          return
-        }
-        if (ed.bsel.hasBlockSelection()) return
-        if (!destination.target) {
-          app.toast(t('err.markdownRefused'), 'warn')
-          return
-        }
-        const { target } = destination
-        ed.clip.pasteAt(target.blockId, target.offset, text, target.cut, { expectedTarget: target })
-      })
-      .catch(() => app.toast(t('err.clipboardFailed'), 'warn'))
-    return true
-  },
+  'core.editor/paste-markdown': (_a, app) => pasteText(app, 'markdown'),
+  'core.editor/paste-plain': (_a, app) => pasteText(app, 'plain'),
   /**
    * 批量复制：`text` ＝大纲 Markdown（子树随块、可回粘成树）；`refs` ＝引用味。
    *

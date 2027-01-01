@@ -461,25 +461,16 @@ export interface App {
   showEmbedPicker(at: string): void
   /** 选一种看法来插（`core.view/insert` 不带 `kind` 时）：只列 children 源兼容的非缺省看法 */
   showViewPicker(at: string): void
-  /** 读剪贴板文本（粘贴为… 用；命令层不直接碰浏览器全局） */
+  /** 字面文本供纯文本、Markdown 与文本动作使用；读失败抛错，引用意图只由 readFlavors 返回。 */
   readText(): Promise<string>
   /**
-   * 读**原始**系统剪贴板文本（文本动作的 `{{clipboard}}` 用）。
-   *
-   * 与 `readText` 分家：后者会把「同会话复制过的块」对上 `((id))`，那是「粘贴为块」的语义；
-   * 文本动作插的是字面文本，不能把用户复制的正文悄悄改写成引用。
-   */
-  readRawText(): Promise<string>
-  /**
    * 写剪贴板的多味载体：`text` 给外部应用，`html` 尾部的注释载荷给本应用
-   * （引用/剪切意图），`clip` 同时更新会话账。命令层不直接碰浏览器全局。
-   * `label` 传 `null` ＝ 成功不弹提示——反馈由画面上的其它通道给（如剪切抖动）；
-   * 写入失败的那句警告不受它影响，照弹。
+   * （引用/剪切意图）。写入成功才按 `clip` 替换会话记录。
    */
   copyFlavors(
     f: { text: string; html?: string; clip?: { ids: readonly string[]; move?: boolean; anchor?: string } },
-    label?: string | null,
-  ): void
+    label?: string,
+  ): Promise<void>
   /**
    * **把一块（或一组）复制成图片**：装载补齐子树 → 读态投影 → 栅格化 → 写剪贴板。
    * 命令 handler 只报目标（与调用那一刻的呈现快照：折叠＋筛选，仅正文面调用有编辑器在场时给）；
@@ -493,13 +484,7 @@ export interface App {
    * **把一张 PNG 写进系统剪贴板**（图片出口的底层：与 `copy`／`copyFlavors` 同一个家）。
    * `label` 是成功那句；不可用/被拒时由实现说失败，不静默。
    */
-  writeImage(png: Blob, label?: string): void
-  /**
-   * **「抓进剪贴板」的确认反馈**：正常动效＝被抓的行抖一下（编辑器画，view 层管 DOM）；
-   * reduced-motion ＝ 无动画，退回 `label` 那句提示——那是此刻唯一的反馈，不可省。
-   * 判据住在门面（`matchMedia` 是浏览器全局，命令层不碰）。
-   */
-  confirmGrab(ids: readonly string[], label: string): void
+  writeImage(png: Blob, label?: string): Promise<void>
   /**
    * 读剪贴板的引用味、正文味与 HTML 原文（块选区态的粘贴用：那边没有光标，走命令路径）。
    * 解析链与 paste 事件同序：文件 → HTML 注释载荷 → 结构化 HTML →（没有就）纯文本。
@@ -1624,7 +1609,7 @@ export interface App {
   showPopover(render: (host: HTMLElement) => void, anchor: (() => DOMRect | null) | null): void
   closeLayers(): void
   showPanel(kind: PanelKind): void
-  copy(text: string, label?: string): void
+  copy(text: string, label?: string): Promise<void>
   /** 取一份纯形状的诊断报告并写进剪贴板（用户手动贴进 Issue/QQ/微信） */
   copyDiagnostics(): void
   /**
@@ -1638,8 +1623,8 @@ export interface App {
    */
   copyBlocks(
     ids: readonly string[],
-    opts?: { refs?: { ids: readonly string[]; move?: boolean; anchor?: string }; label?: string | null; markdown?: boolean },
-  ): void
+    opts?: { refs: { ids: readonly string[]; move?: boolean; anchor?: string }; markdown?: never } | { markdown: true; refs?: never },
+  ): Promise<void>
   /**
    * **把一块（通常是一页）读成 Markdown 并写进剪贴板**。
    *

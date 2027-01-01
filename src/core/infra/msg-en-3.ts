@@ -1001,7 +1001,7 @@ export const EN3 = {
   'err.cmd.failed': 'Command failed: {name} | {message}',
   'err.cmd.missingArgs': 'Command is missing required arguments: {name} | {args}',
   'err.cmd.notGroupable': 'Command cannot be batched (must be synchronous and declared undoable): {name}',
-  'err.clipboardFailed': 'Copy failed (clipboard permission not granted)',
+  'err.clipboardFailed': 'Copy failed. Check clipboard permissions and try again.',
   'err.diagUnavailable': 'Diagnostics are unavailable here',
   'err.diagEmpty': 'No diagnostic report is available',
   'err.diagFailed': 'Could not read the diagnostic report',
