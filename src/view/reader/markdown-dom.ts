@@ -124,7 +124,7 @@ class MarkdownDomBuilder {
         }
         for (const item of node.children) {
           const li = document.createElement('li')
-          const task = taskItemOf(item.children as DecodedBlock[])
+          const task = typeof item.checked === 'boolean' ? taskItemOf(item.children as DecodedBlock[]) : null
           if (task) {
             li.className = 'md-task-item'
             const p = document.createElement('p')

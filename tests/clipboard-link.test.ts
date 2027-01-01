@@ -61,6 +61,13 @@ test('HTML 作者自定义链接文字保留：即使 plain 是 URL 也不自动
   )
 })
 
+test('单链接图片的备用文字用作作者标题，空 alt 仍自动取标题', () => {
+  const url = 'https://example.test/a'
+  const candidate = (alt: string) => clipboardLinkCandidate({ text: url, html: `<a href="${url}"><img alt="${alt}"></a>` })
+  assert.deepEqual(candidate('甲'), { url, text: '甲', autoTitle: false })
+  assert.deepEqual(candidate(''), { url, text: '', autoTitle: true })
+})
+
 test('text/uri-list：仅 URL（含注释/CRLF）自动取标题；多枚交给文本回退按行落链', () => {
   assert.deepEqual(clipboardLinkCandidate({ text: '', uriList: 'https://Example.com/a\r\n' }), {
     url: 'https://example.com/a',

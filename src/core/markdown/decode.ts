@@ -15,6 +15,7 @@ import MarkdownIt, { type Token } from 'markdown-it'
 import { tex } from '@mdit/plugin-tex'
 import { fenceOfLine } from './fence.ts'
 import { normalizeOrderedMarkerChars } from './input-rule.ts'
+import { taskMarkerOf } from './task-marker.ts'
 import { SourcePositions } from './source-position.ts'
 import type { SourceSegment } from './source-map.ts'
 import { installPositionedParsing, shiftTokenSpans } from './token-spans.ts'
@@ -78,8 +79,11 @@ MD.inline.ruler.before('emphasis', 'mark', (state, silent) => {
   const start = state.pos
   const src = state.src
   if (src.charCodeAt(start) !== 0x3d || src.charCodeAt(start + 1) !== 0x3d) return false
-  const end = src.indexOf('==', start + 2)
-  if (end < 0) return false
+  let end = start + 2
+  while (end + 1 < state.posMax && !src.startsWith('==', end)) {
+    end += src[end] === '\\' ? 2 : 1
+  }
+  if (end + 1 >= state.posMax) return false
   const inner = src.slice(start + 2, end)
   if (inner.trim() === '' || inner.includes('\n')) return false
   if (!silent) {
@@ -439,7 +443,13 @@ function readList(
     const token = tokens[i]!
     if (token.type === 'list_item_open') {
       const inner = readBlocks(tokens, i + 1, sentinel, positions)
-      children.push({ type: 'listItem', spread: false, children: inner.nodes as ListItem['children'] })
+      // 转义或加粗的 [x] 解码后与任务长得一样，只有首段的原文能声明任务。
+      const first = tokens[i + 1]?.type === 'paragraph_open' ? tokens[i + 2] : undefined
+      const task = first?.type === 'inline' ? taskMarkerOf(first.content) : null
+      children.push({
+        type: 'listItem', spread: false, children: inner.nodes as ListItem['children'],
+        ...(task ? { checked: task.checked } : {}),
+      })
       i = inner.next + 1
       continue
     }

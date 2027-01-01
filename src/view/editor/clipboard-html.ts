@@ -116,11 +116,15 @@ function parseNodes(html: string): HtmlChild[] {
     const name = /^\/?\s*([A-Za-z][A-Za-z0-9:-]*)/.exec(raw)
     if (!name) continue
     const tag = name[1]!.toLowerCase()
-    if (raw.startsWith('/')) {
+    const closing = raw.startsWith('/')
+    if (closing || tag === 'li') {
       for (let k = stack.length - 1; k >= 0; k--) {
-        if (stack[k]!.tag === tag) { stack.length = k; break }
+        const open = stack[k]!.tag
+        // 省略 </li> 时，新项只结束同一列表的上一项，不能弹掉外层列表项。
+        if (!closing && LIST.test(open)) break
+        if (open === tag) { stack.length = k; break }
       }
-      continue
+      if (closing) continue
     }
     if (tag === 'script' || tag === 'style') {
       const close = html.toLowerCase().indexOf(`</${tag}`, i)
@@ -151,14 +155,19 @@ function hasStructure(nodes: readonly HtmlChild[]): boolean {
   return false
 }
 
+function imageAlt(node: HtmlNode, note?: (kind: string) => void): string {
+  note?.('image')
+  return node.attrs.alt ?? ''
+}
 
-function textOfNodes(nodes: readonly HtmlChild[], pre = false): string {
+function textOfNodes(nodes: readonly HtmlChild[], pre = false, note?: (kind: string) => void): string {
   let out = ''
   for (const node of nodes) {
     if (typeof node === 'string') out += node
     else if (node.tag === 'br') out += pre ? '\n' : ' '
+    else if (node.tag === 'img' && !pre) out += imageAlt(node, note)
     else if (node.tag === 'script' || node.tag === 'style') continue
-    else out += textOfNodes(node.kids, pre)
+    else out += textOfNodes(node.kids, pre, note)
   }
   return out
 }
@@ -185,19 +194,18 @@ function inlineOfNodes(
     if (node.tag === 'script' || node.tag === 'style') continue
     if (node.tag === 'a') {
       const url = node.attrs.href ?? ''
-      if (checkExternalUrl(url).ok) out.push({ t: 'link', url, v: textOfNodes(node.kids) })
+      if (checkExternalUrl(url).ok) out.push({ t: 'link', url, v: textOfNodes(node.kids, false, note) })
       else inlineOfNodes(node.kids, marks, out, note)
       continue
     }
     if (node.tag === 'img') {
-      note?.('image')
-      const alt = node.attrs.alt
+      const alt = imageAlt(node, note)
       if (alt) pushInline(out, ` ${alt}`, hasMarks(marks) ? marks : undefined)
       continue
     }
     if (node.tag === 'table') {
       note?.('table')
-      const value = textOfNodes(node.kids).trim()
+      const value = textOfNodes(node.kids, false, note).trim()
       if (value) pushInline(out, ` ${value}`, hasMarks(marks) ? marks : undefined)
       continue
     }
@@ -239,18 +247,6 @@ function cellLines(nodes: readonly HtmlChild[], note?: (kind: string) => void): 
         continue
       }
       if (node.tag === 'script' || node.tag === 'style') continue
-      if (node.tag === 'table') {
-        note?.('table')
-        const value = textOfNodes(node.kids).trim()
-        if (value) pushInline(cur, ` ${value}`)
-        continue
-      }
-      if (node.tag === 'img') {
-        note?.('image')
-        const alt = node.attrs.alt
-        if (alt) pushInline(cur, ` ${alt}`)
-        continue
-      }
       if (node.tag === 'ul' || node.tag === 'ol') {
         flushBlock()
         for (const kid of node.kids) {
@@ -339,37 +335,37 @@ function tableRowsOf(node: HtmlNode, note?: (kind: string) => void): ParsedBlock
   return rows
 }
 
-function listBlocks(node: HtmlNode, note: (kind: string) => void): ParsedBlock[] {
-  const out: ParsedBlock[] = []
-  const items = node.kids.filter((c): c is HtmlNode => typeof c !== 'string' && c.tag === 'li')
-  items.forEach((item, index) => {
-    const inline: ParsedInline[] = node.tag === 'ol' ? [text(`${index + 1}. `)] : []
-    const children: ParsedBlock[] = []
-    let afterStructure = false
-    let segment: ParsedInline[] = []
-    const flushSegment = () => {
-      if (segment.length === 0) return
-      if (afterStructure) children.push({ inline: segment, children: [] })
-      else inline.push(...segment)
-      segment = []
-    }
-    for (const child of item.kids) {
+// 引文和列表项的开头可放行内内容。遇到结构后，后续文字必须留在该结构之后。
+function containerBlock(node: HtmlNode, note: (kind: string) => void): ParsedBlock {
+  const quote = node.tag === 'blockquote'
+  const block: ParsedBlock = { inline: [], children: [], ...(quote ? { kind: 'quote' } : {}) }
+  const sections: Section[] = []
+  let segment: ParsedInline[] = []
+  const flush = () => {
+    const inline = segment
+    segment = []
+    if (inline.every(it => it.t === 'text' && !it.v.trim())) return
+    if (!block.inline.length && !block.children.length) block.inline = inline
+    else (sections.at(-1)?.block.children ?? block.children).push({ inline, children: [] })
+  }
+  const visit = (nodes: readonly HtmlChild[]) => {
+    for (const child of nodes) {
       if (typeof child === 'string') pushInline(segment, child)
-      // 表格嵌在行内位置没有容器落点：沿既有口径压成行内文本（顶层表格在 convert 里成容器）
-      else if (STRUCTURE_TAGS[child.tag] !== true || child.tag === 'table') inlineOfNodes([child], {}, segment, note)
-      else {
-        flushSegment()
-        afterStructure = true
-        if (LIST.test(child.tag)) children.push(...listBlocks(child, note))
-        else convert([child], children, [], note)
-      }
+      // 列表项内的表格沿用行内降级，引文中的表格仍是独立结构。
+      else if (!quote && child.tag === 'table') inlineOfNodes([child], {}, segment, note)
+      else if (STRUCTURE_TAGS[child.tag] === true) {
+        flush()
+        convert([child], block.children, quote ? sections : [], note)
+      } else if (child.tag === 'p' || child.tag === 'div' || hasStructure(child.kids)) {
+        flush()
+        visit(child.kids)
+        flush()
+      } else inlineOfNodes([child], {}, segment, note)
     }
-    const block: ParsedBlock = { inline, children: [] }
-    flushSegment()
-    block.children = children
-    out.push(block)
-  })
-  return out
+  }
+  visit(node.kids)
+  flush()
+  return block
 }
 
 function convert(
@@ -401,20 +397,17 @@ function convert(
       continue
     }
     if (LIST.test(tag)) {
-      for (const block of listBlocks(node, note)) attach(block)
+      let index = 0
+      for (const child of node.kids) {
+        if (typeof child === 'string' || child.tag !== 'li') continue
+        const item = containerBlock(child, note)
+        if (tag === 'ol') item.inline.unshift(text(`${++index}. `))
+        attach(item)
+      }
       continue
     }
     if (tag === 'blockquote') {
-      const inlineNodes = node.kids.filter((c) => typeof c === 'string' || STRUCTURE_TAGS[c.tag] !== true)
-      const block: ParsedBlock = {
-        kind: 'quote',
-        inline: inlineOfNodes(inlineNodes, {}, [], note),
-        children: [],
-      }
-      attach(block)
-      const nested = node.kids.filter((c): c is HtmlNode => typeof c !== 'string' && STRUCTURE_TAGS[c.tag] === true)
-      const quoteChildren = block.children
-      convert(nested, quoteChildren, [], note)
+      attach(containerBlock(node, note))
       continue
     }
     if (tag === 'pre') {

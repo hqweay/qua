@@ -416,30 +416,22 @@ function listItemBlockOf(item: ListItem, style: BlockStyle, unsupported: string[
   const children: ParsedBlock[] = []
   let checklist: boolean | undefined
   if (first?.type === 'paragraph') {
-    inline = inlineOf(asMdInline(first.children), unsupported)
-    const task = stripTaskMarker(inline)
-    if (task) {
-      inline = task.inline
-      checklist = task.checked
+    let nodes = asMdInline(first.children)
+    const head = nodes[0]
+    // 并格会把下一行中文紧贴到记号之后，必须先去掉原文声明的任务前缀。
+    if (typeof item.checked === 'boolean' && head?.type === 'text') {
+      const marker = taskMarkerOf(head.value)
+      if (marker) {
+        checklist = item.checked
+        nodes = [{ type: 'text', value: head.value.slice(marker.length) }, ...nodes.slice(1)]
+      }
     }
+    inline = inlineOf(nodes, unsupported)
     children.push(...sectionBlocks(asMdBlock(item.children.slice(1)), unsupported))
   } else {
     children.push(...sectionBlocks(asMdBlock(item.children), unsupported))
   }
   return { inline, style, ...(checklist !== undefined ? { checklist } : {}), children }
-}
-
-/** 去掉行首 GFM 任务记号 `[ ] `／`[x] `；只认第一段纯文本开头。 */
-function stripTaskMarker(inline: readonly ParsedInline[]): { checked: boolean; inline: ParsedInline[] } | null {
-  const first = inline[0]
-  if (!first || first.t !== 'text') return null
-  const marker = taskMarkerOf(first.v)
-  if (!marker) return null
-  const rest = first.v.slice(marker.length)
-  const next = inline.slice()
-  if (rest === '') next.shift()
-  else next[0] = { ...first, v: rest }
-  return { checked: marker.checked, inline: next }
 }
 
 /** 格内全文（块连同子块逐行拍平）：只服务表格出口 `<br>` 拼接，不作正文投影 */

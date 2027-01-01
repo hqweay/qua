@@ -6,7 +6,7 @@ export interface TaskMarker {
 }
 
 export function taskMarkerOf(text: string): TaskMarker | null {
-  const m = /^\[([ xX])\](?:[ \t]+|$)/.exec(text)
+  const m = /^\[([ xX])\](?:[ \t]+|(?=\n|$))/.exec(text)
   if (!m) return null
   return { checked: m[1] !== ' ', length: m[0].length }
 }

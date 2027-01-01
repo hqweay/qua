@@ -99,6 +99,11 @@ const optionsFor = (tight: boolean, textMode: MarkdownTextMode = 'literal'): Opt
   ruleRepetition: 3,
   setext: false,
   handlers: textMode === 'raw' ? RAW_HANDLERS : HANDLERS,
+  // 黄底的 == 由 html 节点写出，正文末尾的单个等号也可能与它拼成新记号。
+  unsafe: [
+    { character: '=', before: '=', inConstruct: 'phrasing' },
+    { character: '=', after: '$', afterNode: 'html', inConstruct: 'phrasing' },
+  ],
   extensions: [gfmToMarkdown()],
   // 紧凑档沿用旧出口的两处间距：分割线后不空行；页标题与描述相邻（`# 页\n描述`）
   join: tight
@@ -106,9 +111,11 @@ const optionsFor = (tight: boolean, textMode: MarkdownTextMode = 'literal'): Opt
         (left, right, parent) => {
           if (left.type === 'thematicBreak') return 0
           if (left.type === 'heading' && right.type === 'paragraph') return 0
-          // 引文里「抬头段 + 紧随列表」同旧出口：列表可以打断段落，不需要空行；
-          // 其余子块之间必须有空行，否则相邻两段读回来会并成一段。
-          if (parent.type === 'blockquote' && left.type === 'paragraph' && right.type === 'list') return 0
+          // 非 1 起的有序列表和空首项不能打断段落，单独的短横线还会把前段变成 Setext 标题。
+          if (parent.type === 'blockquote' && left.type === 'paragraph' && right.type === 'list' && (right.start ?? 1) === 1) {
+            const first = right.children[0]
+            if (first && (typeof first.checked === 'boolean' || firstParagraphOf(first)?.children.length)) return 0
+          }
           return undefined
         },
       ]

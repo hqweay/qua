@@ -30,6 +30,20 @@ test('lists become blocks and nested lists become children', () => {
   assert.equal(body(r.blocks[1]!), 'three')
 })
 
+test('省略 li 结束标签时仍按同一列表的兄弟项分块，空项不消失', () => {
+  const rows = parsed('<ul><li>甲<li><li>乙</ul>').blocks
+  assert.deepEqual(rows.map(body), ['甲', '', '乙'])
+})
+
+test('内层 li 只结束本层上一项，显式与省略闭合得到相同树和编号', () => {
+  const short = parsed('<blockquote><ul><li>甲<ol><li>乙<li>丙</ol><li>丁</li></ul></blockquote>')
+  const full = parsed('<blockquote><ul><li>甲<ol><li>乙</li><li>丙</li></ol></li><li>丁</li></ul></blockquote>')
+  assert.deepEqual(short, full)
+  const outer = short.blocks[0]!.children
+  assert.deepEqual(outer.map(body), ['甲', '丁'])
+  assert.deepEqual(outer[0]!.children.map(body), ['1. 乙', '2. 丙'])
+})
+
 test('list items retain nested structural content and its order', () => {
   const r = parsed('<ul><li>before<blockquote>quoted</blockquote>between<h3>heading</h3><pre>code</pre>after</li></ul>')
   const item = r.blocks[0]!
@@ -68,6 +82,36 @@ test('quote, preformatted code and divider keep their block shapes', () => {
   assert.equal(r.blocks[2]!.kind, 'divider')
 })
 
+test('引文的段落和列表保持来源顺序，列表后的尾段不并回开头', () => {
+  const quote = parsed('<blockquote>甲<ul><li>乙</li></ul>丙</blockquote>').blocks[0]!
+  assert.equal(body(quote), '甲')
+  assert.deepEqual(quote.children.map(body), ['乙', '丙'])
+  const startsWithList = parsed('<blockquote>\n<ul><li>甲</li><li>乙</li></ul>\n<p>丙</p></blockquote>').blocks[0]!
+  assert.equal(body(startsWithList), '')
+  assert.deepEqual(startsWithList.children.map(body), ['甲', '乙', '丙'])
+})
+
+test('引文和列表内的 div 包装不吞列表层级，空项与行内格式保留', () => {
+  const quote = parsed(
+    '<blockquote><div><p><strong>甲<em>乙</em></strong></p><ul><li><div>丙<ol><li>丁</li><li>戊</li></ol>己</div></li><li></li></ul><p><code>庚</code></p></div></blockquote>',
+  ).blocks[0]!
+  assert.deepEqual(quote.inline, [
+    { t: 'text', v: '甲', marks: { bold: true } },
+    { t: 'text', v: '乙', marks: { bold: true, italic: true } },
+  ])
+  assert.deepEqual(quote.children.map(body), ['丙', '', '庚'])
+  assert.deepEqual(quote.children[0]!.children.map(body), ['1. 丁', '2. 戊', '己'])
+  assert.deepEqual(quote.children[2]!.inline, [{ t: 'text', v: '庚', marks: { code: true } }])
+})
+
+test('引文内多个段落、嵌套引文和代码按顺序保留，源码缩进不生成空项', () => {
+  const quote = parsed('<blockquote>\n<p>甲</p>\n<p>乙</p>\n<blockquote>丙</blockquote>\n<div><pre>丁\n戊</pre></div>\n<p>己</p>\n</blockquote>').blocks[0]!
+  assert.equal(body(quote), '甲')
+  assert.deepEqual(quote.children.map(b => [b.kind, b.code ?? body(b)]), [
+    [undefined, '乙'], ['quote', '丙'], ['fence', '丁\n戊'], [undefined, '己'],
+  ])
+})
+
 test('inline marks and http links land as runs', () => {
   const r = parsed('<ul><li><strong>bold</strong><em>italic</em><del>strike</del><code>code</code><a href="https://a.b/x">link</a></li></ul>')
   assert.deepEqual(r.blocks[0]!.inline, [
@@ -77,6 +121,16 @@ test('inline marks and http links land as runs', () => {
     { t: 'text', v: 'code', marks: { code: true } },
     { t: 'link', v: 'link', url: 'https://a.b/x' },
   ])
+})
+
+test('链接内的图片按原序贡献备用文字，保留 URL 并提示图片降级', () => {
+  const url = 'https://example.test/a'
+  const r = parsed(`<blockquote><a href="${url}"><img alt="甲"></a><a href="${url}">乙<span><img alt="丙&amp;丁"></span>戊</a></blockquote>`)
+  assert.deepEqual(r.blocks[0]!.inline, [
+    { t: 'link', v: '甲', url },
+    { t: 'link', v: '乙丙&丁戊', url },
+  ])
+  assert.deepEqual(r.unsupported, ['image'])
 })
 
 test('paragraph breaks flatten and unsupported tags keep their text', () => {

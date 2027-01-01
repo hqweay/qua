@@ -62,6 +62,63 @@ test('嵌套强调：粗体里的斜体都在', () => {
   assert.equal(body(f[0]!), 'bold nested bold')
 })
 
+test('复制块正文时清单长相的普通文字往返不丢字、不改成任务', () => {
+  const rows = ['[x]', '[ ] 内容', '[X] 完成'].map((s) => mkBlock(s))
+  const md = markdownOutlineOfRoots(rows)
+  assert.deepEqual(forestOf(md).map(project), rows.map(project), md)
+})
+
+test('复制块时正文里的连续等号与黄底分开往返，代码和 Markdown 原文仍按原样写出', () => {
+  const literal = mkBlock('甲==乙==')
+  const highlight = mkBlock([...textRuns('甲'), ...textRuns('乙', { bg: 'yellow' })])
+  const code = mkBlock(textRuns('甲==乙==', { code: true }))
+  const rows = [
+    literal, mkBlock('==乙=='), mkBlock('甲 ==乙== 丙'), highlight, code,
+    mkBlock(textRuns('a==b 且 c==d', { bg: 'yellow' })),
+  ]
+  const md = markdownOutlineOfRoots(rows)
+  assert.deepEqual(forestOf(md).map(project), rows.map(project), md)
+  assert.equal(markdownInlineOf(highlight.content), '甲==乙==')
+  assert.equal(markdownInlineOf(literal.content, { textMode: 'raw' }), '甲==乙==')
+  assert.equal(markdownInlineOf(code.content), '`甲==乙==`')
+})
+
+test('黄底边界与字面等号、反斜杠相接时，转义字符不抢闭合记号', () => {
+  const rows = ['==甲==', '乙=', '丙\\'].map((s) =>
+    mkBlock([...textRuns('左='), ...textRuns(s, { bg: 'yellow' }), ...textRuns('=右')]),
+  )
+  const md = markdownOutlineOfRoots(rows)
+  assert.deepEqual(forestOf(md).map(project), rows.map(project), md)
+})
+
+test('列表项开头的转义、实体、代码与强调里写的 [x] 都是正文', () => {
+  const rows = forestOf('> - \\[x] 转义\n> - &#91;x] 实体\n> - `[x]`\n> - **[x]**\n> - ***[ ] 甲***\n> - [x]**乙**')[0]!.children
+  assert.deepEqual(rows.map(body), ['[x] 转义', '[x] 实体', '[x]', '[x]', '[ ] 甲', '[x]乙'])
+  assert.ok(rows.every((b) => !isChecklistBlock(b)))
+  assert.deepEqual(rows.slice(2, 5).map((b) => b.content), [
+    textRuns('[x]', { code: true }), textRuns('[x]', { bold: true }), textRuns('[ ] 甲', { bold: true, italic: true }),
+  ])
+})
+
+test('真正的任务记号只剥一份，保留紧跟的格式和嵌套清单', () => {
+  const rows = forestOf('- [x] **完成**\n  - [ ] `[x]`\n- [X]\n- [ ]')
+  assert.deepEqual(rows.map(body), ['完成', '', ''])
+  assert.deepEqual(rows.map(checklistCheckedOf), [true, true, false])
+  assert.ok(rows.every(isChecklistBlock))
+  assert.deepEqual(rows[0]!.content, textRuns('完成', { bold: true }))
+  const child = rows[0]!.children[0]!
+  assert.ok(isChecklistBlock(child))
+  assert.deepEqual(child.content, textRuns('[x]', { code: true }))
+  assert.deepEqual(forestOf(markdownOutlineOfRoots(rows)).map(project), rows.map(project))
+})
+
+test('任务记号独占首行时，下一行中英文正文在并格前认清单', () => {
+  const rows = forestOf('- [x]\n  ABC\n- [ ]\n  下一行')
+  assert.deepEqual(rows.map(body), ['ABC', '下一行'])
+  assert.ok(rows.every(isChecklistBlock))
+  assert.deepEqual(rows.map(checklistCheckedOf), [true, false])
+})
+
 test('硬换行是规范语法：默认并格成一个空格、记未建模的 hardbreak', () => {
   const r = parseMarkdown('line one  \nline two')
   assert.equal(r.blocks.length, 1)
@@ -271,6 +328,13 @@ test('单行引文往返不再多出项目符号', () => {
   assert.equal(body(forestOf(out)[0]!.children[0]!), 'hello')
 })
 
+test('引文里的普通列表和任务仍可紧接正文', () => {
+  for (const item of ['- 乙', '1. 乙', '- [ ]', '- [x] 乙']) {
+    const rows = forestOf('> 甲\n>\n> ' + item)
+    assert.equal(markdownOutlineOfRoots(rows), '> 甲\n> ' + item)
+  }
+})
+
 test('嵌套引文保持嵌套', () => {
   const f = forestOf('> outer\n> > inner')
   const inner = f[0]!.children.find((c) => blockTypeOf(c) === QUOTE_TYPE)
@@ -301,6 +365,12 @@ const CORPUS: string[] = [
   '- item\n\n  second paragraph',
   '> quote\n> > nested',
   '> - list in quote',
+  '> 甲\n>\n> 2. 乙',
+  '> 甲\n>\n> 3. 乙\n> 4. 丙\n>\n> 丁',
+  '> 甲\n>\n> -\n> - 乙',
+  '> 甲\n>\n> 1.\n> 2. 乙',
+  '> > 甲\n> >\n> > -\n> > - 乙\n> >   - 丙',
+  '> 甲\n> 乙\n>\n>\n> 丙\n>\n>\n> - 丁\n> - 戊',
   '```ts\nconst x = 1\n```',
   '    indented code',
   '---',
