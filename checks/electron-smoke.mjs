@@ -21,6 +21,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { requireElectronDesktop } from './electron-desktop.mjs'
 import { runProbe } from './run-probe.mjs'
 import { DOC_TREE_BLOCK_ID, DOC_TREE_PROP } from '../src/core/doctree/doc-tree.ts'
 import { stampTimeMs } from '../src/core/views/time-display.ts'
@@ -29,6 +30,8 @@ import { mkBlock } from '../src/core/model/model.ts'
 import { mkPropDef } from '../src/core/props/props.ts'
 import { ordsBetween } from '../src/core/model/order.ts'
 import { LIBRARY_ROOT_ID, mkLibraryDoc } from '../src/core/library/library.ts'
+
+requireElectronDesktop()
 
 // Windows 下带尾反斜杠的参数会转义 Playwright 添加的结束引号，吞掉后面的测试库路径。
 const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
@@ -66,9 +69,15 @@ async function check(name, fn) {
     log(`\x1b[32mPASS\x1b[0m  ${name}`)
     if (msg) log(`      ${msg}`)
   } catch (e) {
-    results.push({ name, ok: false, msg: e?.message ?? String(e) })
+    const msg = e?.message ?? String(e)
+    results.push({ name, ok: false, msg })
     log(`\x1b[31mFAIL\x1b[0m  ${name}`)
     log(`      ${e?.stack ?? e}`)
+    // Playwright 直接启动和子探针都保留这个前缀。壳起不来时继续逐例启动会反复弹系统错误窗。
+    if (/\belectron\.launch:/.test(msg)) {
+      log('Electron 启动失败，已停止后续检查。')
+      finish()
+    }
   }
 }
 
@@ -6050,11 +6059,14 @@ await check('E39 目录只用封面替换页的默认图标，重排、清空和
 })
 
 /* ═══════════════════════════════════════════════════ 汇总 */
-const passed = results.filter((r) => r.ok).length
-log(`\n${passed}/${results.length} 通过\n`)
-for (const r of results.filter((x) => !x.ok)) log(`  FAIL ${r.name}：${r.msg}`)
+finish()
 
-writeFileSync(join(CACHE, 'electron-smoke.log'), transcript.join('\n') + '\n')
-console.log(`证据全文：${join(CACHE, 'electron-smoke.log')}`)
+function finish() {
+  const passed = results.filter((r) => r.ok).length
+  log(`\n${passed}/${results.length} 通过\n`)
+  for (const r of results.filter((x) => !x.ok)) log(`  FAIL ${r.name}：${r.msg}`)
 
-process.exit(passed === results.length ? 0 : 1)
+  writeFileSync(join(CACHE, 'electron-smoke.log'), transcript.join('\n') + '\n')
+  console.log(`证据全文：${join(CACHE, 'electron-smoke.log')}`)
+  process.exit(passed === results.length ? 0 : 1)
+}

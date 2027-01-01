@@ -11,6 +11,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron } from 'playwright-core'
+import { requireElectronDesktop } from './electron-desktop.mjs'
+
+requireElectronDesktop()
 
 const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
 const dir = mkdtempSync(join(tmpdir(), 'qua-popover-scroll-'))

@@ -547,6 +547,11 @@ page.evaluate: TypeError: port.postMessage is not a function
 
 ## ⑤ 怎么跑（三行）
 
+Windows 下，Codex 受限测试账户启动 Electron 44.9.0 时可能无法读取 `icudtl.dat`，
+触发 `install_dir_access.cc` 与系统错误窗（`0x80000003`）。在正常桌面会话使用独立用户目录，
+先用 `QUA_SMOKE_ONLY` 筛选 `E1 启动`。不要给整个项目改权限。
+`check:electron` 会在已知受限会话启动前失败，其他会话的启动错误也会终止后续用例并保留日志。
+
 ```bash
 cd qua
 pnpm i                    # 装依赖（不下 Electron 二进制；它第一次被用到时才下，见 §2.1）
