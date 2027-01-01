@@ -87,6 +87,7 @@ import { citeChipOf } from '../../core/views/cite-chip.ts'
 import { t } from '../../core/infra/msg.ts'
 import { appendTouchesExisting } from './append-guard.ts'
 import { LayoutEpoch } from './layout-epoch.ts'
+import { refTargetLoader } from './ref-target-load.ts'
 import {
   JOURNAL_SECTION_GAP_H,
   appendJournalSectionGaps,
@@ -178,6 +179,7 @@ const OFFSCREEN_BUDGET_MS = 5
 const MAX_IDLE_BATCH = 64
 
 export class RenderOps {
+  private readonly loadMissingRef: (id: string) => void
   private readonly epoch: LayoutEpoch
   private readonly mountObserver: ResizeObserver | null
   private readonly observedMountSlots = new Set<HTMLElement>()
@@ -187,6 +189,7 @@ export class RenderOps {
   private readonly shellHeights = new Map<string, number>()
 
   constructor(private readonly ed: BlockEditor) {
+    this.loadMissingRef = refTargetLoader(ed)
     this.epoch = new LayoutEpoch({
       isActive: () => this.ed.virtualize && this.ed.layout === 'column',
       widthSettled: (width) => this.applyWidthChange(width),
@@ -2711,6 +2714,7 @@ export class RenderOps {
         this.ed.events.assetView ?? assetViewOf,
         this.ed.events.onAssetError ?? markAssetMissing,
         refMeta,
+        this.loadMissingRef,
       )
     }
     // 标签槽在同一 inline 流中，删空后的 br 会把它挤到下一行；与 makeBlockEl 的空行锚保持一致。
@@ -3018,6 +3022,7 @@ export class RenderOps {
           this.ed.events.assetView ?? assetViewOf,
           this.ed.events.onAssetError ?? markAssetMissing,
           refMeta,
+          trackMounted && !embedRefOf(r.block) ? this.loadMissingRef : undefined,
         ),
       {
         tailRow: this.tailRows.has(r.block.id),

@@ -529,21 +529,23 @@ export function fillBlockText(
    * 闲置时按阶梯显状态图标/块标脸/待命 chevron（见 `makeRunEl`）。
    */
   refMeta?: (targetId: string) => Pick<RefView, 'fields' | 'statusIcon'> | undefined,
+  loadMissingRef?: (targetId: string) => void,
 ): void {
   tx.textContent = ''
   const refRuns = refRunsOf(b.content)
   const views = find ? resolveRefs(find, refRuns) : undefined
-  if (views && refMeta) {
+  if (views && (refMeta || loadMissingRef)) {
     /**
      * 合并而不是重算：`resolveRefs` 已经解析了名字/身份/色/脸，元信息只补两格。
      * 按 run id 写回，同一目标被引用多次时各枚都拿到同一份派生（不走第二套缓存）。
      */
     for (const r of refRuns) {
       if (r.t !== 'ref' || !r.to) continue
-      const meta = refMeta(r.to)
-      if (!meta) continue
       const v = views.get(r.id)
-      if (v) views.set(r.id, { ...v, ...meta })
+      if (v?.state === 'dangling') loadMissingRef?.(r.to)
+      if (v?.state !== 'resolved') continue
+      const meta = refMeta?.(r.to)
+      if (meta) views.set(r.id, { ...v, ...meta })
     }
   }
 

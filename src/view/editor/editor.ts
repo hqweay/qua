@@ -4838,14 +4838,14 @@ export class BlockEditor {
     }
   }
 
-  /** 兼容入口：按目标 id 查入向表并重画已挂载源行（新写路径走 store 的 labelSources） */
-  renderRefSources(id: string): void {
+  /** 补读期间可能撤销或改指，按当前入向表去重，整批只修补一次仍挂载的源行。 */
+  renderRefSources(ids: readonly string[]): void {
     const sources = new Set<string>()
-    for (const e of relationsTo(this.store.index, id)) {
-      if (e.kind === 'inline' || e.kind === 'tagMention' || e.kind === 'tag' || e.kind === 'cites' || e.kind === 'property')
-        sources.add(e.from)
+    for (const id of ids) {
+      for (const e of relationsTo(this.store.index, id)) {
+        if ((e.kind === 'inline' || e.kind === 'tagMention') && this.mounted.has(e.from)) sources.add(e.from)
+      }
     }
-    sources.delete(id)
     this.renderLabelSources([...sources])
   }
 

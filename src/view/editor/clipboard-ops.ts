@@ -69,6 +69,7 @@ import { shiftAnnos, splitAnnos } from '../../core/model/annos.ts'
 import { parsedHasChecklist } from '../../core/markdown/parsed.ts'
 import { ensureTodoCheckInTx, todoCheckTrashed } from '../../core/kb/ensure-todo-check.ts'
 import { copySourceIdOf, outlineRootsOf } from './copy-text.ts'
+import { isUnloadedRefTarget } from './ref-target-load.ts'
 import type { BlockEditor } from './editor.ts'
 
 export interface PasteTarget {
@@ -503,17 +504,20 @@ export class ClipboardOps {
     return plainOutlineOfRoots(roots, { find })
   }
 
-  /** 造一枚指向 `rid` 的行内引用原子；目标不在（已删/别库）⇒ dangling，照实显示 */
-  private refRunTo(rid: string, anchor?: string): InlineRun {
-    const t = this.ed.store.find(rid)
-    const alive = Boolean(t) && !isDeleted(t!)
-    return {
-      id: uuidv7Hex(),
-      t: 'ref',
-      to: alive ? rid : undefined,
-      label: t ? blockLabel(t, (id) => this.ed.store.find(id)) : undefined,
-      ...(anchor ? { anchor } : {}),
-    }
+  private refRunsTo({ ids, anchor }: ClipboardRefs): InlineRun[] {
+    const { store } = this.ed
+    return ids.map((id): InlineRun => {
+      const block = store.find(id)
+      // 局部工作集缺席不等于删除，保留原 ID 才能在显示引用时补读。
+      const unloaded = !block && isUnloadedRefTarget(store, id)
+      return {
+        id: uuidv7Hex(),
+        t: 'ref',
+        to: unloaded || (block && !isDeleted(block)) ? id : undefined,
+        label: block ? blockLabel(block, (key) => store.find(key)) : undefined,
+        ...(anchor ? { anchor } : {}),
+      }
+    })
   }
 
   /**
@@ -613,8 +617,8 @@ export class ClipboardOps {
     // 只读行不落内容（与 `pasteTarget`／`pasteAt` 同一判据）
     if (!canWriteText(loc.block)) return 'refused'
     const selection = this.crossSelection(target.selection)
-    if (selection && !refs.move && refs.ids.length === 1) {
-      const runs = refs.ids.map((rid) => this.refRunTo(rid, refs.anchor))
+    const runs = this.refRunsTo(refs)
+    if (selection && runs.length === 1) {
       return this.replaceCrossSelection(runs, selection) ? 'pasted' : 'refused'
     }
     /**
@@ -622,10 +626,9 @@ export class ClipboardOps {
      * 单个 id 仍是行内引用（往句子里放一枚引用）；非空划选仍走「替换选区」——
      * 用户明确在替这段字，拆成新块会把选区文字留在原地。
      */
-    if (refs.ids.length > 1 && !target.cut && this.ed.structuralScope !== 'roots') {
-      return this.pasteRefBlocks(loc, refs)
+    if (runs.length > 1 && !target.cut && this.ed.structuralScope !== 'roots') {
+      return this.pasteRefBlocks(loc, runs)
     }
-    const runs = refs.ids.map((rid) => this.refRunTo(rid, refs.anchor))
     const at = target.cut ? Math.min(target.cut.from, target.cut.to) : target.offset
     const cutTo = target.cut ? Math.max(target.cut.from, target.cut.to) : target.offset
     const next = spliceRuns(loc.block.content, at, cutTo, runs)
@@ -651,8 +654,8 @@ export class ClipboardOps {
    * section 根没有兄弟位 ⇒ 余下成为它的子块，与多行纯文本粘贴的落点规则同源。
    * 整组一笔事务、一步撤销。
    */
-  private pasteRefBlocks(loc: Located, refs: ClipboardRefs): 'pasted' {
-    const blocks = refs.ids.map((rid) => mkBlock([this.refRunTo(rid, refs.anchor)]))
+  private pasteRefBlocks(loc: Located, runs: InlineRun[]): 'pasted' {
+    const blocks = runs.map((run) => mkBlock([run]))
     const blank = isBlankPlaceholder(loc.block)
     const rest = blank ? blocks.slice(1) : blocks
     const touched: string[] = []
@@ -715,7 +718,7 @@ export class ClipboardOps {
       const blocks = moveFallbackLines(text).map((line) => mkBlock(line))
       return this.insertBlocksAfter(lastId, blocks) === 'pasted' ? 'gone' : 'refused'
     } else if (cand.refs) {
-      return this.insertBlocksAfter(lastId, cand.refs.ids.map((rid) => mkBlock([this.refRunTo(rid, cand.refs!.anchor)])))
+      return this.insertBlocksAfter(lastId, this.refRunsTo(cand.refs).map((run) => mkBlock([run])))
     }
     if (cand.link) {
       const run = linkRunOf(cand.link.url, cand.link.text)
