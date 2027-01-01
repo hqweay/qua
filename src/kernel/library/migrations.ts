@@ -21,7 +21,8 @@ import { entryParentsToDocs, folderBodyId } from '../../core/migrations/library-
 import { derivedId } from '../../core/model/ids.ts'
 import { ordBetween } from '../../core/model/order.ts'
 import { mergeLegacyRefFlavor } from '../../core/migrations/ref-flavor-legacy.ts'
-import { BASE_DDL, CAND_DDL, CONTENT_DDL, DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
+import { migrateContentHash } from '../../core/migrations/sync-content-hash.ts'
+import { BASE_DDL, CAND_DDL, CONTENT_DDL, DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL, SYNC_BASELINE_DDL } from './schema.ts'
 import { writeMeta } from './meta.ts'
 
 type Db = DatabaseSync
@@ -729,6 +730,31 @@ export const MIGRATIONS: Migration[] = [
       db.exec(`delete from ${DB_TABLES.blockFtsMap}`)
       writeMeta(db, META_KEYS.ftsState, 'pending')
       writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+    },
+  },
+  {
+    to: 41,
+    up: (db) => {
+      db.exec(SYNC_BASELINE_DDL)
+      // CROSS JOIN 固定从簿记出发。无同步记录的库无需读正文，属性名中的 #content 也不能算正文格。
+      const page = db.prepare(`
+        select v.cell_key, v.value_hash, b.content, b.modified
+        from ${DB_TABLES.syncCellVersion} v cross join ${DB_TABLES.block} b
+          on b.id = substr(v.cell_key, 3, instr(v.cell_key, '#') - 3)
+        where v.cell_key > ? and v.cell_key < 'b;' and v.value_hash is not null
+          and substr(v.cell_key, instr(v.cell_key, '#')) = '#content'
+        order by v.cell_key limit 128`)
+      const update = db.prepare(`update ${DB_TABLES.syncCellVersion} set value_hash = ? where cell_key = ? and value_hash = ?`)
+      let after = 'b:'
+      for (;;) {
+        const rows = page.all(after) as { cell_key: string; value_hash: string; content: string; modified: number }[]
+        if (!rows.length) break
+        for (const row of rows) {
+          after = row.cell_key
+          const hash = migrateContentHash(row.content, row.modified, row.value_hash)
+          if (hash !== null) update.run(hash, row.cell_key, row.value_hash)
+        }
+      }
     },
   },
 ]

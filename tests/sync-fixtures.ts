@@ -7,6 +7,8 @@
  *
  * 两者都只服务测试，不进产品构建。
  */
+import assert from 'node:assert/strict'
+import { forestFingerprint } from '../src/core/kb/diff.ts'
 import { walkForest } from '../src/core/model/walk.ts'
 import type { BlockStore } from '../src/core/model/store.ts'
 import type { Hlc } from '../src/core/sync/cells.ts'
@@ -40,6 +42,19 @@ export function allEntries(store: BlockStore): { blockIds: string[]; blocks: Syn
 export function pushAll(engine: SyncEngine, store: BlockStore, tick: () => Hlc) {
   const { blockIds, blocks } = allEntries(store)
   return engine.push(tick, { blockIds, blocks })
+}
+
+/** 纯属性编辑的 modified 只在本机更新。推前取两端原值，拉后分别验时间与整树其余字段。 */
+export function checkAfterPropSync(a: BlockStore, b: BlockStore, rootId: string): () => void {
+  const modified = (store: BlockStore) => store.undoLookup().get(rootId)!.modified
+  const left = modified(a)
+  const right = modified(b)
+  return () => {
+    assert.equal(modified(a), left, 'A 的属性编辑时间不能被同步覆盖')
+    assert.equal(modified(b), right, 'B 的属性编辑时间不能被同步覆盖')
+    const aligned = b.blocks.map((block) => block.id === rootId ? { ...block, modified: left } : block)
+    assert.equal(forestFingerprint(a.blocks), forestFingerprint(aligned), '除本机的属性编辑时间外，两端整树必须相同')
+  }
 }
 
 /** 快照分页的假实现：DFS 序、按 id 游标切页（夹具都很小，现算即可） */

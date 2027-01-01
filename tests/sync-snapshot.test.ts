@@ -7,7 +7,23 @@
  *   ③ 没被覆盖的包**不能**删（否则丢数据）；
  *   ④ 宽限期内一个都不删（防「刚上传就被另一个客户端删掉」）。
  */
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pushFullPass } from '../src/app/sync/read-face.ts'
+import { DB_TABLES } from '../src/core/identity/library.ts'
+import { createIpcBookkeeping, type SyncBridge } from '../src/core/sync/ipc-ports.ts'
+import { DDL } from '../src/kernel/library/schema.ts'
+import { replaceContentRows } from '../src/kernel/library/sqlite.ts'
+import { workspaceToRowWrites } from '../src/core/storage/db-rows.ts'
+import { DEFAULT_PREFS } from '../src/core/infra/workspace.ts'
+import { libraryStateOf, type LibraryState } from '../src/core/storage/state-subject.ts'
+import { STATE_SNAPSHOT_FALLBACK_VERSION } from '../src/core/sync/state-cells.ts'
+import { bookFlush, bookLoad, changesTake, hashes, snapshotState, stateHashesRead, versions } from '../src/kernel/library/sync-book.ts'
+import { clearBookkeeping, readOwnSeq, writeOwnSeq, writeStartCursors } from '../src/kernel/library/sync-store.ts'
+import { beginFull, markDirty, markSnapshotDirty, orphanHashes, readDirtyState, setDirtyAll, takeDirty, takeSnapshotRoots } from '../src/kernel/library/dirty.ts'
 import assert from 'node:assert/strict'
 import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
@@ -16,7 +32,7 @@ import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import type { Op } from '../src/core/kb/types.ts'
-import type { CellVersion } from '../src/core/sync/cells.ts'
+import type { CellValue, CellVersion } from '../src/core/sync/cells.ts'
 import {
   SyncEngine,
   type BookkeepingDelta,
@@ -233,6 +249,10 @@ class MemoryBook implements SyncBookkeeping {
     return out
   }
 
+  async stateHashes() {
+    return new Map([...this.hashes].filter(([key]) => key.startsWith('l:')))
+  }
+
   async flush(delta: BookkeepingDelta): Promise<void> {
     for (const p of delta.packs) this.ctx.set(`${p.dev}:${p.seq}`, p.cur)
     for (const v of delta.versions) this.versions.set(v.key, v.v)
@@ -260,7 +280,7 @@ class MemoryBook implements SyncBookkeeping {
 }
 
 
-function localOf(store: BlockStore): LocalLibrary & { rootPageCalls: string[]; failFlush?: boolean; failFlushAfter?: number; flushCalls?: number } {
+function localOf(store: BlockStore, state?: LibraryState): LocalLibrary & { rootPageCalls: string[]; failFlush?: boolean; failFlushAfter?: number; flushCalls?: number } {
   const rootPageCalls: string[] = []
   const lib: LocalLibrary & { rootPageCalls: string[]; failFlush?: boolean; failFlushAfter?: number; flushCalls?: number } = {
     place: (id) => {
@@ -296,6 +316,13 @@ function localOf(store: BlockStore): LocalLibrary & { rootPageCalls: string[]; f
       return true
     },
   }
+  if (state) {
+    lib.libraryState = () => state
+    lib.applyLibraryState = (next) => {
+      Object.assign(state, next)
+      for (const key of Object.keys(state)) if (!(key in next)) Reflect.deleteProperty(state, key)
+    }
+  }
   lib.rootPageCalls = rootPageCalls
   return lib
 }
@@ -315,11 +342,12 @@ function device(args: {
   rootKey: Uint8Array
   forest: BlockStore
   book?: MemoryBook
+  state?: LibraryState
   now?: () => number
 }) {
   const book = args.book ?? new MemoryBook()
   const clock = new HlcClock(args.dev, { wall: 0, counter: 0 })
-  const lib = localOf(args.forest)
+  const lib = localOf(args.forest, args.state)
   const engine = new SyncEngine({
     store: args.store,
     sealer: realSealer(args.rootKey),
@@ -866,6 +894,709 @@ test('快照构建：版本查询按窗口批量，不按 root/页逐次查', as
   book.versionCalls.length = 0
   await a.engine.snapshot()
   assert.equal(book.versionCalls.length, 2, `40 个 root 应按窗口查 2 次，实际 ${book.versionCalls.length} 次`)
+})
+
+function initialSnapshot(t: TestContext, forest = seed(), persistent = false, state?: LibraryState) {
+  const dir = persistent ? mkdtempSync(join(tmpdir(), 'qua-first-snapshot-')) : null
+  const file = dir ? join(dir, 'test.db') : ':memory:'
+  let db = new DatabaseSync(file)
+  t.after(() => {
+    db.close()
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  })
+  const reopen = () => {
+    db.close()
+    db = new DatabaseSync(file)
+  }
+  const position = () => (changesTake(db) as { fullAfter: string | null }).fullAfter
+  db.exec(DDL)
+  setDirtyAll(db)
+  if (forest.blocks.length) markDirty(db, [forest.blocks[0]!.id], 1)
+  const batches: number[] = []
+  const book = createIpcBookkeeping({
+    syncBookLoad: async () => bookLoad(db),
+    syncBookFlush: async (raw) => {
+      const delta = raw as BookkeepingDelta
+      if (delta.baseline?.kind === 'stage') batches.push(delta.baseline.rows.length)
+      if (delta.baseline?.kind === 'adopt') {
+        assert.equal(delta.versions.length, 0)
+        assert.equal(delta.valueHashes.length, 0)
+      }
+      return bookFlush(db, raw)
+    },
+    syncHashes: async (ids) => hashes(db, ids),
+    syncStateHashes: async () => stateHashesRead(db),
+    syncVersions: async (keys) => versions(db, keys),
+    syncSnapshotState: async () => snapshotState(db),
+  } as SyncBridge)
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const engine = () => new SyncEngine({
+    store: remote, sealer: realSealer(rootKey), lib: localOf(forest, state), book,
+    opts: { dev: 'dev-a', schema: 19, epoch: 1, now: () => 1000 },
+  })
+  const publish = () => engine().snapshot({ ack: { dirtySeq: takeDirty(db).watermark, finishFull: true } })
+  const count = () => Number(db.prepare(`select count(*) as n from ${DB_TABLES.syncCellVersion}`).get()!.n)
+  return { book, batches, engine, forest, remote, rootKey, get db() { return db }, publish, count, reopen, position }
+}
+
+function pendingCounts(db: DatabaseSync) {
+  return [DB_TABLES.syncBaselineBatch, DB_TABLES.syncBaselineCell]
+    .map((table) => Number(db.prepare(`select count(*) as n from ${table}`).get()!.n))
+}
+
+function replaceFixture(f: ReturnType<typeof initialSnapshot>) {
+  const writes = workspaceToRowWrites({ blocks: f.forest.blocks, activeId: f.forest.blocks[0]?.id ?? '', savedAt: 1 })
+  replaceContentRows(f.db, writes.filter((w) => ['Block', 'BlockAlias', 'BlockList', 'BlockProperty'].includes(w.table)))
+}
+
+async function retryFullSync(f: ReturnType<typeof initialSnapshot>) {
+  const { db, forest } = f
+  const sender = f.engine()
+  const plan = await sender.prepareFullPush(f.position())
+  const all = allEntries(forest)
+  const clock = new HlcClock('dev-a', { wall: Date.now() + 10_000, counter: 0 })
+  const sent: number[] = []
+  if (plan.emptyRemote) {
+    await sender.snapshot({ ack: { finishFull: true, dirtySeq: takeDirty(db).watermark } })
+  } else {
+    await pushFullPass({
+      order: async () => all.blockIds,
+      readEntries: async (ids) => all.blocks.filter((entry) => ids.includes(entry.block.id)),
+      beginFull: async () => {
+        beginFull(db)
+        return true
+      },
+      orphanHashes: async () => orphanHashes(db),
+      push: async (tick, input) => {
+        const result = await sender.push(tick, input)
+        if (result.pushed) sent.push(result.cells)
+        return result
+      },
+    }, () => clock.tick(), plan.fullAfter)
+  }
+  await sender.pull()
+  return sent
+}
+
+for (const mode of ['旧序号', '旧游标', '清单被删', '后继快照', '只剩他机日志', '未发且他机另拍']) {
+  test(`首拍断点重开（${mode}）三端保留正文、清空图标和新属性`, async (t) => {
+    const f = initialSnapshot(t, seed(), true)
+    const { remote, rootKey, forest } = f
+    const kb = new MemoryKb(forest)
+    kb.tx((tx) => tx.setProp('b1', '_icon', 'lucide:star'))
+    if (mode === '旧序号') writeOwnSeq(f.db, 6)
+    if (mode === '旧游标') writeStartCursors(f.db, { 'dev-old': 3 })
+    replaceFixture(f)
+    const unpublished = mode === '未发且他机另拍'
+    const put = remote.put.bind(remote)
+    if (unpublished) {
+      remote.put = async (name, bytes) => {
+        if (name.endsWith('/manifest')) throw new Error('manifest failed')
+        await put(name, bytes)
+      }
+    } else {
+      f.db.exec(`create temp trigger fail_ack before update on ${DB_TABLES.syncState}
+        when new.dirty_all = 0 begin select raise(abort, 'ack failed'); end;`)
+    }
+    await assert.rejects(f.publish(), /failed/)
+    remote.put = put
+    f.reopen()
+    const old = remote.snaps()[0]
+    assert.equal(f.count(), 0)
+    assert.equal(readOwnSeq(f.db), mode === '旧序号' ? 6 : 0)
+    const fresh = { ...mkBlock('另一台的内容'), id: 'other' }
+    normalizeOrds([fresh])
+    const b = device({ dev: 'dev-b', store: remote, rootKey, forest: new BlockStore(unpublished ? [fresh] : []), now: () => 10000 })
+    if (!unpublished) await b.engine.bootstrap()
+    const edited = mode === '后继快照' || mode === '只剩他机日志'
+    if (edited) {
+      b.kb.tx((tx) => tx.patch('b1', (block) => writeBlockContent(block, textRuns('另一台改过正文'))))
+      await pushAll(b.engine, b.forest, () => b.clock.tick())
+    }
+    if (mode === '后继快照' || unpublished) await b.engine.snapshot()
+    if (mode === '清单被删' || edited) {
+      await b.engine.deleteSnapshot(old!)
+      await b.engine.collect({ graceMs: 0 })
+    }
+    kb.tx((tx) => {
+      tx.clearProp('b1', '_icon')
+      tx.setProp('b1', '_fill', 'blue')
+    })
+    markDirty(f.db, ['b1'], 2)
+    const sent = await retryFullSync(f)
+    await b.engine.pull()
+    const c = device({ dev: 'dev-c', store: remote, rootKey, forest: new BlockStore([]) })
+    await c.engine.bootstrap()
+    const values = [kb, b.kb, c.kb].map((k) => {
+      const block = k.get('b1')
+      return [block && plainText(block.content), block?.props?._icon, block?.props?._fill]
+    })
+    t.diagnostic(JSON.stringify({ mode, sent, logs: remote.packs(), values }))
+    assert.deepEqual(values, Array.from({ length: 3 }, () => [edited ? '另一台改过正文' : '第一块', undefined, 'blue']))
+    if (unpublished) {
+      for (const k of [kb, b.kb, c.kb]) assert.equal(plainText(k.get('other')!.content), '另一台的内容')
+    }
+    if (mode === '旧序号' || mode === '旧游标' || mode === '后继快照') assert.deepEqual(sent, [2])
+    assert.ok(readOwnSeq(f.db) > (mode === '旧序号' ? 7 : 1))
+    assert.equal(takeDirty(f.db).all, false)
+    assert.deepEqual(pendingCounts(f.db), [0, 0])
+  })
+}
+
+for (const size of [0, 201]) {
+  test(`首拍重建库设置（${size} 块）首批送出搜索删除、保留他机新模式，续页不重发`, async (t) => {
+    const state = () => libraryStateOf({ prefs: structuredClone(DEFAULT_PREFS), folded: {}, bodyFolded: {} })
+    const a = state()
+    a.savedSearches = [{ id: 's0', query: '写作' }]
+    const blocks = Array.from({ length: size }, (_, i) => mkBlock(String(i), { created: 1, modified: 2 }))
+    normalizeOrds(blocks)
+    const f = initialSnapshot(t, new BlockStore(blocks), true, a)
+    replaceFixture(f)
+    const { remote, rootKey } = f
+    f.db.exec(`create temp trigger fail_ack before update on ${DB_TABLES.syncState}
+      when new.dirty_all = 0 begin select raise(abort, 'ack failed'); end;`)
+    await assert.rejects(f.publish(), /failed/)
+    f.reopen()
+    const b = state()
+    const second = device({ dev: 'dev-b', store: remote, rootKey, forest: new BlockStore([]), state: b })
+    await second.engine.bootstrap()
+    assert.deepEqual(b.savedSearches, a.savedSearches)
+    await second.engine.deleteSnapshot(remote.snaps()[0]!)
+    b.pageMode = 'document'
+    assert.equal((await pushAll(second.engine, second.forest, () => second.clock.tick())).cells, 1)
+    a.savedSearches = []
+    if (size > 0) {
+      const put = remote.put.bind(remote)
+      remote.put = async (name, bytes) => {
+        if (name.endsWith('000000000003')) throw new Error('page failed')
+        await put(name, bytes)
+      }
+      await assert.rejects(retryFullSync(f), /page failed/)
+      f.reopen()
+      assert.equal(readOwnSeq(f.db), 2)
+      assert.equal(takeDirty(f.db).all, true)
+      remote.put = put
+      assert.deepEqual(await retryFullSync(f), [4])
+    } else {
+      assert.equal((await retryFullSync(f)).length, 1)
+    }
+    const stateCells = remote.packs().filter((name) => name.startsWith('logs/dev-a/')).flatMap((name) => {
+      const seq = Number(name.split('/').at(-1))
+      const packet = open(deriveSubkeys(rootKey), 'pack', 1, remote.getSync(name)!, { dev: 'dev-a', seq })
+      assert.ok(packet.ok)
+      const { cells } = JSON.parse(new TextDecoder().decode(packet.plain)) as { cells: CellValue[] }
+      return cells.filter((c) => c.key.startsWith('l:'))
+    })
+    const removed = stateCells.filter((c) => c.key === 'l:savedSearches:s0')
+    assert.equal(removed.length, 1)
+    assert.deepEqual(removed[0]!.value, { present: false })
+    assert.equal(removed[0]!.v.seq, 2)
+    assert.equal(removed[0]!.v.hlc.dev, 'dev-a')
+    const modes = stateCells.filter((c) => c.key === 'l:pageMode')
+    assert.equal(modes.length, 1)
+    assert.deepEqual(modes[0]!.v, STATE_SNAPSHOT_FALLBACK_VERSION)
+    assert.equal(takeDirty(f.db).all, false)
+    assert.deepEqual(pendingCounts(f.db), [0, 0])
+    await second.engine.pull()
+    const c = state()
+    const cold = device({ dev: 'dev-c', store: remote, rootKey, forest: new BlockStore([]), state: c })
+    await cold.engine.bootstrap()
+    for (const current of [a, b, c]) {
+      assert.deepEqual(current.savedSearches, [])
+      assert.equal(current.pageMode, 'document')
+    }
+  })
+}
+
+test('首拍重建发过一页后重开，后页清空与已移除块的孤儿属性都发出，最后才清暂存', async (t) => {
+  const blocks = Array.from({ length: 402 }, (_, i) => ({
+    ...mkBlock(String(i), { created: 1, modified: 2, props: { _icon: 'lucide:star' } }), id: 'item' + i,
+  }))
+  normalizeOrds(blocks)
+  const f = initialSnapshot(t, new BlockStore(blocks), true)
+  replaceFixture(f)
+  const { remote, rootKey, forest } = f
+  f.db.exec(`create temp trigger fail_ack before update on ${DB_TABLES.syncState}
+    when new.dirty_all = 0 begin select raise(abort, 'ack failed'); end;`)
+  await assert.rejects(f.publish(), /failed/)
+  f.reopen()
+  const reader = device({ dev: 'dev-b', store: remote, rootKey, forest: new BlockStore([]) })
+  await reader.engine.bootstrap()
+  await reader.engine.deleteSnapshot(remote.snaps()[0]!)
+  new MemoryKb(forest).tx((tx) => tx.clearProp('item300', '_icon'))
+  const ops: Op[] = [{ e: 'block', id: 'item401', op: 'exist', state: 'purged', at: 5 }]
+  applyOps(forest.blocks, ops, forest.undoLookup())
+  forest.apply(ops)
+  f.db.prepare(`delete from ${DB_TABLES.block} where id = ?`).run('item401')
+  const put = remote.put.bind(remote)
+  remote.put = async (name, bytes) => {
+    if (name.endsWith('000000000003')) throw new Error('page failed')
+    await put(name, bytes)
+  }
+  await assert.rejects(retryFullSync(f), /page failed/)
+  f.reopen()
+  assert.equal(readOwnSeq(f.db), 2)
+  assert.deepEqual(pendingCounts(f.db), [1, 2010])
+  assert.equal(f.count(), 1000)
+  assert.deepEqual(await f.engine().prepareFullPush(f.position()), { emptyRemote: false, fullAfter: 'item199' })
+  remote.put = async (name, bytes) => {
+    assert.deepEqual(pendingCounts(f.db), [1, 2010])
+    await put(name, bytes)
+  }
+  assert.deepEqual(await retryFullSync(f), [1000, 5, 1])
+  assert.deepEqual(pendingCounts(f.db), [0, 0])
+  assert.equal(takeDirty(f.db).all, false)
+  assert.equal(readOwnSeq(f.db), 5)
+  await reader.engine.pull()
+  assert.equal(reader.kb.get('item300')!.props?._icon, undefined)
+  assert.equal(reader.kb.get('item401')!.props?._icon, undefined)
+  const cold = device({ dev: 'dev-c', store: remote, rootKey, forest: new BlockStore([]) })
+  await cold.engine.bootstrap()
+  assert.equal(cold.kb.get('item300')!.props?._icon, undefined)
+  assert.equal(cold.kb.get('item301')!.props?._icon, 'lucide:star')
+  assert.equal(cold.forest.blocks.length, 401)
+})
+
+test('首拍重建第一页已上传、页确认失败，重开仍能发完首拍后的清空', async (t) => {
+  const f = initialSnapshot(t, seed(), true)
+  const kb = new MemoryKb(f.forest)
+  kb.tx((tx) => tx.setProp('b1', '_icon', 'lucide:star'))
+  replaceFixture(f)
+  f.db.exec(`create temp trigger fail_ack before update on ${DB_TABLES.syncState}
+    when new.dirty_all = 0 begin select raise(abort, 'ack failed'); end;`)
+  await assert.rejects(f.publish(), /failed/)
+  f.reopen()
+  await f.remote.delete(f.remote.snaps()[0]!)
+  kb.tx((tx) => tx.clearProp('b1', '_icon'))
+  f.db.exec(`create temp trigger fail_page before insert on ${DB_TABLES.syncCellVersion}
+    begin select raise(abort, 'page failed'); end;`)
+  await assert.rejects(retryFullSync(f), /failed/)
+  f.reopen()
+  assert.equal(f.count(), 0)
+  assert.deepEqual(pendingCounts(f.db), [1, 16])
+  assert.deepEqual(f.remote.packs(), ['logs/dev-a/000000000002'])
+  assert.deepEqual(await retryFullSync(f), [16])
+  assert.equal(readOwnSeq(f.db), 3)
+  assert.deepEqual(pendingCounts(f.db), [0, 0])
+})
+
+async function unconfirmedFirstSnapshot(t: TestContext, reopen = false, forest = seed()) {
+  const f = initialSnapshot(t, forest, reopen)
+  const kb = new MemoryKb(forest)
+  if (kb.get('b1')) kb.tx((tx) => tx.setProp('b1', '_icon', 'lucide:star'))
+  f.db.exec(`create temp trigger fail_ack before update on ${DB_TABLES.syncState}
+    when new.dirty_all = 0 begin select raise(abort, 'ack failed'); end;`)
+  await assert.rejects(f.publish(), /failed/)
+  f.db.exec('drop trigger fail_ack')
+  if (reopen) f.reopen()
+  assert.equal(f.count(), 0)
+  assert.equal(readOwnSeq(f.db), 0)
+  assert.equal(takeDirty(f.db).all, true)
+  const checkpoint = f.position()
+  assert.ok(checkpoint && checkpoint !== 'b1', '已发布的首拍必须可与未开始、普通全量断点区分')
+  return { ...f, kb, checkpoint }
+}
+
+for (const reopen of [false, true]) {
+  test(`首拍已发布、本地确认失败，${reopen ? '关闭再开' : '同一连接'}重试只发清空和正文差异，第三端也能接上`, async (t) => {
+    const { db, kb, forest, remote, rootKey, engine, checkpoint, count, position } = await unconfirmedFirstSnapshot(t, reopen)
+    const b = device({ dev: 'dev-b', store: remote, rootKey, forest: new BlockStore([]) })
+    await b.engine.bootstrap()
+    assert.equal(b.kb.get('b1')?.props?._icon, 'lucide:star')
+    kb.tx((tx) => {
+      tx.clearProp('b1', '_icon')
+      tx.patch('b1', (block) => writeBlockContent(block, textRuns('确认前的新正文')))
+    })
+    markDirty(db, ['b1'], 2)
+    markSnapshotDirty(db, ['b1'], 2)
+    const before = readDirtyState(db)
+    const sender = engine()
+    const { emptyRemote, fullAfter } = await sender.prepareFullPush(checkpoint)
+    assert.equal(emptyRemote, false)
+    assert.equal(fullAfter, '')
+    assert.equal(position(), '')
+    assert.equal(readOwnSeq(db), 1)
+    assert.ok(count() > 0)
+    assert.deepEqual(readDirtyState(db), { ...before, fullAfter: '' })
+    assert.deepEqual(takeSnapshotRoots(db), ['b1'])
+    assert.equal(kb.get('b1')?.props?._icon, undefined)
+    assert.equal(plainText(kb.get('b1')!.content), '确认前的新正文')
+    const clock = new HlcClock('dev-a', { wall: Date.now() + 1000, counter: 0 })
+    const all = allEntries(forest)
+    const sent: number[] = []
+    const packs = await pushFullPass({
+      order: async () => all.blockIds,
+      readEntries: async (ids) => all.blocks.filter((entry) => ids.includes(entry.block.id)),
+      beginFull: async () => assert.fail('恢复不能把扫描起点推进到首拍后编辑的水位'),
+      orphanHashes: async () => ({ ids: [], rows: [] }),
+      push: async (tick, input) => {
+        const result = await sender.push(tick, input)
+        sent.push(result.cells)
+        return result
+      },
+    }, () => clock.tick(), fullAfter)
+    assert.equal(packs, 1)
+    assert.deepEqual(sent, [2, 0])
+    assert.deepEqual(await remote.list('logs/'), ['logs/dev-a/000000000002'])
+    assert.equal(remote.snaps().length, 1)
+    assert.equal((await b.engine.pull()).packs, 1)
+    const c = device({ dev: 'dev-c', store: remote, rootKey, forest: new BlockStore([]) })
+    await c.engine.bootstrap()
+    for (const k of [kb, b.kb, c.kb]) {
+      assert.equal(k.get('b1')?.props?._icon, undefined)
+      assert.equal(plainText(k.get('b1')!.content), '确认前的新正文')
+    }
+    assert.deepEqual(takeDirty(db), { all: false, fullAfter: null, watermark: 2, ids: ['b1'] })
+    assert.equal((await pushAll(engine(), forest, () => clock.tick())).cells, 0)
+  })
+}
+
+test('首拍清单 PUT 结果未知时补完整日志，普通分页断点不触发恢复', async (t) => {
+  const f = initialSnapshot(t)
+  replaceFixture(f)
+  const { db, remote, publish, engine, position, count } = f
+  const put = remote.put.bind(remote)
+  remote.put = async (name, bytes) => {
+    if (name.endsWith('/manifest')) {
+      assert.ok(position())
+      throw new Error('manifest failed')
+    }
+    assert.equal(position(), null)
+    await put(name, bytes)
+  }
+  await assert.rejects(publish(), /manifest failed/)
+  assert.ok(position())
+  assert.equal(count(), 0)
+  assert.deepEqual(await engine().prepareFullPush(position()), { emptyRemote: false, fullAfter: '' })
+  assert.equal(readOwnSeq(db), 0)
+  assert.equal(count(), 0)
+  remote.put = put
+  assert.deepEqual(await retryFullSync(f), [15])
+  assert.equal(position(), null)
+  assert.equal(readOwnSeq(db), 2)
+  assert.deepEqual(pendingCounts(db), [0, 0])
+  const gets = remote.getNames.length
+  for (const fullAfter of [null, '', 'b1']) {
+    assert.deepEqual(await engine().prepareFullPush(fullAfter), { emptyRemote: false, fullAfter })
+  }
+  assert.equal(remote.getNames.length, gets)
+})
+
+test('首拍清单确认失败后，坏片或缺片保留断点，补齐后可以再试', async (t) => {
+  const { db, remote, engine, position, count } = await unconfirmedFirstSnapshot(t)
+  const [segment] = await remote.list('segments/')
+  const original = remote.getSync(segment!)!
+  const before = readDirtyState(db)
+  for (const damaged of [null, original.slice(0, 4)]) {
+    if (damaged) await remote.put(segment!, damaged)
+    else await remote.delete(segment!)
+    await assert.rejects(engine().prepareFullPush(position()), /snapshot segment (missing|unreadable)/)
+    assert.deepEqual(readDirtyState(db), before)
+    assert.equal(readOwnSeq(db), 0)
+    assert.equal(count(), 0)
+  }
+  await remote.put(segment!, original)
+  await engine().prepareFullPush(position())
+  assert.equal(readOwnSeq(db), 1)
+  assert.ok(count() > 0)
+})
+
+test('全量断点只认自己的未确认首拍，重置、旧清单、已发日志、已记版本都不读分片', async (t) => {
+  for (const mode of ['reset', 'paged', 'foreign', 'same-name', 'manual', 'log', 'version', 'cursor', 'seq']) {
+    const { db, remote, engine, rootKey, count, position, book } = await unconfirmedFirstSnapshot(t)
+    if (mode === 'reset') clearBookkeeping(db)
+    if (mode === 'paged') beginFull(db)
+    if (mode === 'log') await remote.put('logs/dev-a/000000000001', new Uint8Array([1]))
+    if (mode === 'seq') writeOwnSeq(db, 2)
+    if (mode === 'cursor') writeStartCursors(db, { 'dev-b': 1 })
+    if (mode === 'version') {
+      await book.flush({ packs: [], versions: [], valueHashes: [{ key: 'b:b1#p:_icon', hash: 'fresh' }] })
+    }
+    if (mode === 'foreign' || mode === 'same-name' || mode === 'manual') {
+      await remote.delete(remote.snaps()[0]!)
+      const d = device({ dev: mode === 'foreign' ? 'dev-b' : 'dev-a', store: remote, rootKey, forest: seed(), now: () => 1000 })
+      await d.engine.snapshot(mode === 'manual' ? { label: '手工' } : {})
+    }
+    const before = readDirtyState(db)
+    const n = count()
+    remote.getNames.length = 0
+    const result = await engine().prepareFullPush(position())
+    assert.equal(result.emptyRemote, false, mode)
+    assert.equal(result.fullAfter, mode === 'paged' || mode === 'foreign' ? '' : null, mode)
+    if (mode === 'reset' || mode === 'paged') assert.deepEqual(pendingCounts(db), [0, 0])
+    assert.deepEqual(readDirtyState(db), before, mode)
+    assert.equal(count(), n, mode)
+    assert.equal(readOwnSeq(db), mode === 'seq' ? 2 : 0, mode)
+    assert.equal(remote.getNames.some((name) => name.startsWith('segments/')), false, mode)
+  }
+})
+
+test('全量断点恢复事务最后一步失败、恢复中重置均不可误确认', async (t) => {
+  for (const reset of [false, true]) {
+    const { db, remote, engine, count, position } = await unconfirmedFirstSnapshot(t)
+    const before = readDirtyState(db)
+    if (reset) {
+      const get = remote.get.bind(remote)
+      remote.get = async (name) => {
+        if (name.startsWith('segments/')) clearBookkeeping(db)
+        return get(name)
+      }
+    } else {
+      db.exec(`create temp trigger fail_recovery before update on ${DB_TABLES.syncState}
+        when new.full_after = '' begin select raise(abort, 'recovery failed'); end;`)
+    }
+    await assert.rejects(engine().prepareFullPush(position()), /failed/)
+    assert.equal(db.isTransaction, false)
+    assert.equal(count(), 0)
+    assert.equal(readOwnSeq(db), 0)
+    assert.deepEqual(readDirtyState(db), reset ? { ...before, fullAfter: null, logBytes: 0 } : before)
+    if (!reset) {
+      db.exec('drop trigger fail_recovery')
+      await engine().prepareFullPush(position())
+      assert.equal(readOwnSeq(db), 1)
+      assert.ok(count() > 0)
+    }
+  }
+})
+
+test('首拍万块重开按窗恢复，后窗失败不采纳前窗，不重新上传', async (t) => {
+  const rows = Array.from({ length: 10_000 }, (_, i) => mkBlock('x'.repeat(512) + i, {
+    created: 1, modified: 2, props: { _icon: 'lucide:star' },
+  }))
+  const roots = rows.slice(0, 1)
+  roots[0]!.children = rows.slice(1)
+  normalizeOrds(roots)
+  const { db, engine, remote, rootKey, batches, count, position } = await unconfirmedFirstSnapshot(t, true, new BlockStore(roots))
+  const puts = remote.puts
+  const get = remote.get.bind(remote)
+  const m = manifestOf(remote, rootKey, remote.snaps()[0]!)
+  const segments = m.roots.flatMap((r) => r.p)
+  assert.ok(segments.slice(0, -1).reduce((bytes, part) => bytes + part.z, 0) > 8 * 1024 * 1024)
+  assert.deepEqual(pendingCounts(db), [1, 50_000])
+  const pages = db.prepare('pragma page_count').get()!.page_count
+  const pageSize = db.prepare('pragma page_size').get()!.page_size
+  const stagedBytes = Number(pages) * Number(pageSize)
+  assert.equal(batches.reduce((n, batch) => n + batch, 0), 50_000)
+  assert.ok(Math.max(...batches) <= 4096)
+  const originalBatches = batches.length
+  remote.get = async (name) => {
+    assert.equal(db.isTransaction, false)
+    if (name === 'segments/' + segments.at(-1)!.n) return undefined
+    return get(name)
+  }
+  await assert.rejects(engine().prepareFullPush(position()), /snapshot segment missing/)
+  assert.deepEqual(pendingCounts(db), [1, 50_000])
+  assert.equal(readOwnSeq(db), 0)
+  assert.equal(count(), 0)
+  remote.get = get
+  await engine().prepareFullPush(position())
+  assert.equal(count(), 50_000)
+  assert.deepEqual(pendingCounts(db), [0, 0])
+  assert.equal(readOwnSeq(db), 1)
+  assert.equal(remote.puts, puts)
+  assert.equal(batches.length, originalBatches, '重开不必重新暂存格')
+  t.diagnostic(`10000 blocks, 50000 recovered cells, ${batches.length} batches, max ${Math.max(...batches)}, db ${stagedBytes} bytes, no PUT`)
+})
+
+test('全量断点重置后只避开本机旧快照的序号，保留更高本地位置，跨序号的包仍能接收', async (t) => {
+  for (const [writer, ownSeq, expected] of [['dev-a', 0, 4], ['dev-a', 6, 7], ['dev-other', 0, 1]] as const) {
+    const { db, engine, forest, remote, rootKey, count } = initialSnapshot(t)
+    const old = device({ dev: writer, store: remote, rootKey, forest: seed() })
+    for (let i = 0; i < 3; i++) await old.engine.snapshot({ label: '旧快照' })
+    const reader = device({ dev: 'dev-c', store: remote, rootKey, forest: new BlockStore([]) })
+    await reader.engine.bootstrap()
+    if (ownSeq) writeOwnSeq(db, ownSeq)
+    const sender = engine()
+    const list = remote.list.bind(remote)
+    const prefixes = remote.listPrefixes.bind(remote)
+    const calls: string[] = []
+    remote.list = async (prefix, opts) => {
+      calls.push(prefix)
+      return list(prefix, opts)
+    }
+    remote.listPrefixes = async (prefix) => {
+      calls.push(prefix)
+      return prefixes(prefix)
+    }
+    remote.getNames.length = 0
+    assert.deepEqual(await sender.prepareFullPush(null), { emptyRemote: false, fullAfter: null })
+    assert.deepEqual(calls.sort(), ['logs/', 'snapshots/'])
+    assert.deepEqual(remote.getNames, [])
+    assert.equal(readOwnSeq(db), ownSeq)
+    assert.equal(count(), 0)
+    new MemoryKb(forest).tx((tx) => tx.patch('b1', (b) => writeBlockContent(b, textRuns('重新同步'))))
+    const clock = new HlcClock('dev-a', { wall: Date.now() + 1000, counter: 0 })
+    assert.equal((await pushAll(sender, forest, () => clock.tick())).seq, expected)
+    assert.equal(readOwnSeq(db), expected)
+    const pulled = await reader.engine.pull()
+    assert.equal(pulled.packs, 1)
+    assert.deepEqual(pulled.waiting, [])
+    assert.equal(plainText(reader.kb.get('b1')!.content), '重新同步')
+  }
+})
+
+test('直接首拍后只有被清空的属性发格，接收端和冷启动端都能看见清空', async (t) => {
+  const { forest, remote, rootKey, book, batches, engine, publish, count } = initialSnapshot(t)
+  const kb = new MemoryKb(forest)
+  kb.tx((tx) => tx.setProp('b1', '_icon', 'lucide:star'))
+  const first = await publish()
+  assert.equal(count(), first.cells)
+  assert.equal((await book.versionsOf(['b:b1#p:_icon'])).get('b:b1#p:_icon')?.hlc.wall, kb.get('b1')!.modified)
+  const clock = new HlcClock('dev-a', { wall: 0, counter: 0 })
+  const push = () => pushAll(engine(), forest, () => clock.tick())
+  assert.equal((await push()).cells, 0)
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: new BlockStore([]) })
+  await b.engine.bootstrap()
+  assert.equal(b.kb.get('b1')?.props?._icon, 'lucide:star')
+  kb.tx((tx) => tx.clearProp('b1', '_icon'))
+  assert.equal((await push()).cells, 1)
+  await b.engine.pull()
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: new BlockStore([]) })
+  await c.engine.bootstrap()
+  for (const d of [b, c]) {
+    assert.equal(plainText(d.kb.get('b1')!.content), '第一块')
+    assert.equal(d.kb.get('b1')?.props?._icon, undefined)
+  }
+  const before = batches.length
+  await engine().snapshot()
+  assert.equal(batches.length, before, '常规快照不重做首拍暂存')
+})
+
+test('直接首拍按格数封顶暂存，空库、百块与万块都只在清单发布后确认', async (t) => {
+  for (const n of [0, 100, 10_000]) {
+    const rows = Array.from({ length: n }, (_, i) => mkBlock(String(i), { created: 1, modified: 2, props: { _icon: 'lucide:star' } }))
+    const roots = rows.slice(0, 1)
+    if (n) roots[0]!.children = rows.slice(1)
+    normalizeOrds(roots)
+    const { batches, remote, db, publish, count } = initialSnapshot(t, new BlockStore(roots))
+    const put = remote.put.bind(remote)
+    remote.put = async (name, bytes) => {
+      assert.equal(db.isTransaction, false)
+      assert.equal(count(), 0)
+      assert.equal(takeDirty(db).all, true)
+      await put(name, bytes)
+    }
+    const first = await publish()
+    assert.equal(first.cells, n * 5)
+    assert.equal(count(), first.cells)
+    assert.equal(takeDirty(db).all, false)
+    assert.equal(readOwnSeq(db), 1)
+    assert.equal(batches.reduce((sum, x) => sum + x, 0), first.cells)
+    assert.ok(batches.length >= 1 && Math.max(...batches) <= 4096)
+    assert.equal(remote.getNames.length, 0)
+    t.diagnostic(`${n} blocks, ${first.cells} cells, ${batches.length} batches, max ${Math.max(...batches)}`)
+  }
+})
+
+test('直接首拍分片、清单或最终确认失败，不采纳半份簿记；重试仅采纳新一轮', async (t) => {
+  for (const failAt of ['segment', 'manifest', 'commit']) {
+    const f = initialSnapshot(t)
+    replaceFixture(f)
+    const { db, forest, remote, publish, count, book } = f
+    const put = remote.put.bind(remote)
+    remote.put = async (name, bytes) => {
+      if (failAt === 'segment' && name.startsWith('segments/')) throw new Error('segment failed')
+      if (failAt === 'manifest' && name.endsWith('/manifest')) throw new Error('manifest failed')
+      await put(name, bytes)
+    }
+    if (failAt === 'commit') {
+      db.exec(`create temp trigger fail_ack before update on ${DB_TABLES.syncState}
+        when new.dirty_all = 0 begin select raise(abort, 'ack failed'); end;`)
+    }
+    await assert.rejects(publish(), /failed/)
+    assert.equal(count(), 0)
+    assert.equal(readOwnSeq(db), 0)
+    assert.equal(takeDirty(db).all, true)
+    assert.equal(db.isTransaction, false)
+    if (failAt === 'commit') {
+      assert.equal((await remote.list('snapshots/')).length, 1)
+      db.exec('drop trigger fail_ack')
+    }
+    await book.flush({ packs: [], versions: [], valueHashes: [], logBytes: 12 })
+    assert.equal(count(), 0, '普通提交不可采纳遗留暂存')
+    remote.put = put
+    new MemoryKb(forest).tx((tx) => tx.setProp('b1', '_fill', 'blue'))
+    const sent = await retryFullSync(f)
+    assert.deepEqual(sent, failAt === 'segment' ? [] : failAt === 'manifest' ? [16] : [1])
+    assert.equal(count(), 16)
+    assert.ok((await book.hashesOfBlocks(['b1'])).has('b:b1#p:_fill'))
+    assert.equal(readOwnSeq(db), failAt === 'segment' ? 1 : 2)
+    assert.equal(takeDirty(db).all, false)
+    assert.deepEqual(pendingCounts(db), [0, 0])
+  }
+})
+
+test('直接首拍发布后本地确认失败，同一引擎重试不得覆盖已发布的清单', async (t) => {
+  const { db, engine, forest, remote, rootKey, count } = initialSnapshot(t)
+  const sender = engine()
+  const publish = () => sender.snapshot({ ack: { dirtySeq: takeDirty(db).watermark, finishFull: true } })
+  db.exec(`create temp trigger fail_ack before update on ${DB_TABLES.syncState}
+    when new.dirty_all = 0 begin select raise(abort, 'ack failed'); end;`)
+  await assert.rejects(publish(), /failed/)
+  const [first] = await remote.list('snapshots/')
+  assert.deepEqual(parseManifestName(first!), { dev: 'dev-a', seq: 1 })
+  const original = await remote.get(first!)
+  db.exec('drop trigger fail_ack')
+  await sender.commit()
+  assert.equal(readOwnSeq(db), 0)
+  assert.equal(count(), 0)
+  new MemoryKb(forest).tx((tx) => tx.patch('b1', (block) => writeBlockContent(block, textRuns('重试前的新正文'))))
+  const next = await publish()
+  assert.deepEqual(parseManifestName(next.name), { dev: 'dev-a', seq: 2 })
+  assert.equal(readOwnSeq(db), 2)
+  assert.deepEqual(await remote.get(first!), original)
+  for (const [name, text] of [[first!, '第一块'], [next.name, '重试前的新正文']] as const) {
+    const reader = device({ dev: 'reader', store: remote, rootKey, forest: new BlockStore([]) })
+    await reader.engine.bootstrap({ name, tail: false })
+    assert.equal(plainText(reader.kb.get('b1')!.content), text)
+  }
+})
+
+test('直接首拍上传期间又编辑，仍须保留新脏行并能增量补发', async (t) => {
+  const { db, forest, remote, publish, engine } = initialSnapshot(t)
+  const put = remote.put.bind(remote)
+  remote.put = async (name, bytes) => {
+    if (name.endsWith('/manifest')) {
+      new MemoryKb(forest).tx((tx) => tx.setProp('b1', '_fill', 'blue'))
+      markDirty(db, ['b1'], 2)
+      markSnapshotDirty(db, ['b1'], 2)
+    }
+    await put(name, bytes)
+  }
+  await publish()
+  assert.deepEqual(takeDirty(db).ids, ['b1'])
+  assert.deepEqual(takeSnapshotRoots(db), ['b1'])
+  const clock = new HlcClock('dev-a', { wall: 0, counter: 0 })
+  assert.equal((await pushAll(engine(), forest, () => clock.tick())).cells, 1)
+})
+
+test('直接首拍未给出脏行水位时保留未确认的根和脏行', async (t) => {
+  const { db, engine } = initialSnapshot(t)
+  markSnapshotDirty(db, ['b1'], 1)
+  await engine().snapshot({ ack: { finishFull: true } })
+  assert.deepEqual(takeDirty(db).ids, ['b1'])
+  assert.deepEqual(takeSnapshotRoots(db), ['b1'])
+})
+
+test('基线暂存断线、错批或缺行不能确认，正常完成后也不能重复采纳', async (t) => {
+  const a = initialSnapshot(t)
+  const b = initialSnapshot(t)
+  const delta = { packs: [], versions: [], valueHashes: [] }
+  const row = { key: 'b:b1#content', v: { hlc: { dev: '', wall: 3, counter: 0 }, seq: 0 }, hash: 'test' }
+  const stage = { kind: 'stage', token: 'first', offset: 0, rows: [row] } as const
+  const adopt = { kind: 'adopt', token: 'first', offset: 1 } as const
+  const commit = { ...delta, baseline: adopt, snapshotDone: true, finishFull: true, ownSeq: 1, dirtyAck: 1 }
+  await a.book.flush({ ...delta, baseline: stage })
+  await assert.rejects(b.book.flush(commit), /failed/)
+  await assert.rejects(a.book.flush({ ...delta, baseline: { ...stage, offset: 2 } }), /failed/)
+  await assert.rejects(a.book.flush({ ...commit, baseline: { ...adopt, token: 'other' } }), /failed/)
+  await assert.rejects(a.book.flush({ ...commit, baseline: { ...adopt, offset: 2 } }), /failed/)
+  assert.equal(a.count(), 0)
+  assert.equal(takeDirty(a.db).all, true)
+  await a.book.flush(commit)
+  assert.equal(a.count(), 1)
+  await assert.rejects(a.book.flush(commit), /failed/)
 })
 
 test('快照：分片全部上传完才写 manifest（manifest 是提交记录）', async () => {

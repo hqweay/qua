@@ -43,7 +43,7 @@ import {
   sealContent,
   sealUnique,
 } from '../electron/sync/envelope.ts'
-import { blockPageOf, pushAll } from './sync-fixtures.ts'
+import { blockPageOf, checkAfterPropSync, pushAll } from './sync-fixtures.ts'
 
 await initCrypto()
 
@@ -749,6 +749,7 @@ test('资料库：两端离线向同一笔记本各收一页，交换增量后�
   }
   const left = add(a, '上册')
   const right = add(b, '下册')
+  const check = checkAfterPropSync(a.store, b.store, DOC_TREE_BLOCK_ID)
   for (const d of [a, b]) await pushAll(d.engine, d.store, () => d.clock.tick())
   for (const d of [a, b]) {
     await d.engine.pull()
@@ -757,7 +758,7 @@ test('资料库：两端离线向同一笔记本各收一页，交换增量后�
     assert.deepEqual(entries.filter(e => e.parent === 'book').map(e => e.ref).sort(), [left, right].sort())
     for (const e of entries) assert.ok(d.kb.get(e.ref))
   }
-  assert.equal(forestFingerprint(a.store.blocks), forestFingerprint(b.store.blocks))
+  check()
 })
 
 test('幂等：重复拉同一批包，状态不变', async () => {

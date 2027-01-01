@@ -166,6 +166,32 @@ export function parseManifestName(name: string): { dev: string; seq: number } | 
   return { dev: m[1]!, seq }
 }
 
+// 同名清单可存在于另一个目标。只凭设备与序号无法证明这是本地准备发布的那一份。
+const INITIAL_SNAPSHOT_PREFIX = 'snapshot:'
+
+export interface InitialSnapshotCheckpoint {
+  name: string
+  digest: string
+  token: string
+  offset: number
+  /** 远端未保留首拍时，重发日志仍需用原批次判断下一页删了哪些格。 */
+  after?: string
+}
+
+export function initialSnapshotCheckpoint(receipt: InitialSnapshotCheckpoint): string {
+  return INITIAL_SNAPSHOT_PREFIX + JSON.stringify(receipt)
+}
+
+export function parseInitialSnapshotCheckpoint(after: string | null): InitialSnapshotCheckpoint | null {
+  if (!after?.startsWith(INITIAL_SNAPSHOT_PREFIX)) return null
+  const c = JSON.parse(after.slice(INITIAL_SNAPSHOT_PREFIX.length)) as InitialSnapshotCheckpoint
+  if (!c || typeof c.name !== 'string' || !parseManifestName(c.name)
+    || typeof c.digest !== 'string' || !/^[0-9a-f]{64}$/.test(c.digest)
+    || typeof c.token !== 'string' || !c.token || !Number.isSafeInteger(c.offset) || c.offset < 0
+    || (c.after !== undefined && typeof c.after !== 'string')) throw new Error('sync: invalid snapshot checkpoint')
+  return c
+}
+
 /* ------------------------------------------------------------ 确定性编码 */
 
 /** 对象的键排序后再序列化（数组保持顺序） */

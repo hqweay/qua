@@ -116,13 +116,14 @@ export const HELP_LIBRARY_ID = '00000000000000000000000000000001'
  *     正文 ref run ＋ `_look`；派生/检索表打回 pending。
  * v40 条件候选索引：新增派生表 `BlockCand`（字符集合与拼音集合，rowid 与 `BlockFTS` 同址）；
  *     旧库没有这一表 ⇒ 清空检索派生表并打回 pending，重建后按新分词器铺底。
+ * v41 同步正文格按 runs 记账，仅转换仍与旧账相符的正文。首拍待确认的格单独暂存，重启后仍能补发编辑。
  *
  * **不做旧数据兼容**：是否写迁移由开发者按数据代价判断；写了的话 `judgeDbVersion` 判到
  * `migrate` 时按 `MIGRATIONS` 搬到当前形状，之后读写只认当前形状、不留双读分支；
  * 迁移步骤集中隔离，发布正式版时可整体删去。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 40
+export const DB_SCHEMA_VERSION = 41
 
 /**
  * **库同步协议的 schema**（包与快照 manifest 的 `schema` 字段）。
@@ -240,6 +241,9 @@ export const DB_TABLES = {
    * 可丢（丢了只会让远端改动被当成更新，方向正确）；所以它不进内容表。
    */
   syncCellVersion: 'sync_cell_version',
+  /** 首拍在途批次和格不进入正式簿记，确认或切换远端后清空。 */
+  syncBaselineBatch: 'sync_baseline_batch',
+  syncBaselineCell: 'sync_baseline_cell',
   /**
    * **同步读面：自上次 push 以来变过的块**（`block_id` 主键）。
    *
@@ -254,7 +258,7 @@ export const DB_TABLES = {
    * **同步读面的单行状态**：脏标记水位、全量开关与游标、自上次快照以来的包字节数。
    *
    * `dirty_all=1` ⇒ 需要一次分页全量（升级库、整份替换、远端世代切换）。
-   * `full_after` 是全量扫描的断点（`''` ＝ 已开始、尚无页；`null` ＝ 未开始）。
+   * `full_after` 存全量分页位置或待确认的首拍断点。
    */
   syncState: 'sync_state',
   /**

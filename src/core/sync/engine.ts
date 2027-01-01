@@ -27,6 +27,7 @@
  * - 包的到达顺序无关：`mergeCells` 只依赖候选集合（`merge.ts` 已证）。
  */
 import type { Block } from '../model/model.ts'
+import { uuidv7Hex } from '../model/ids.ts'
 import type { Op } from '../kb/types.ts'
 import type { CellValue, CellVersion, Hlc } from './cells.ts'
 import { cellValueHash, parseElemKey } from './cells.ts'
@@ -47,11 +48,15 @@ import { mergeStateConflicts, stateConflictOf, type StateConflict } from './stat
 import type { LibraryState } from '../storage/state-subject.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey } from './conflicts.ts'
 import { sameValue } from '../infra/same-value.ts'
+import { sha256Hex } from '../infra/assets.ts'
+import { conflictKind } from './resolve.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
 import { expiredSnapshots, mergeCoverage, settleWithSnapshot, snapshotAged, unreachableSegments, type SnapshotAge, type StoredSegment } from './snapshot.ts'
 import {
   encodeCell,
+  initialSnapshotCheckpoint,
   manifestName,
+  parseInitialSnapshotCheckpoint,
   SEGMENT_OVERHEAD,
   SEGMENT_TARGET_BLOCKS,
   parseManifest,
@@ -60,8 +65,10 @@ import {
   serializeEncodedSegment,
   serializeManifest,
   SNAPSHOT_FORMAT,
+  type InitialSnapshotCheckpoint,
   type SnapshotManifest,
   type SnapshotRootRef,
+  type SnapshotSegment,
   type SnapshotSegmentRef,
 } from './snapshot-v2.ts'
 
@@ -179,6 +186,7 @@ export interface SyncBookkeeping {
    * 删除不需要写路径记录格地址：某格记过哈希、这一轮本块的格集合里却没有它 ⇒ 删了。
    */
   hashesOfBlocks(ids: readonly string[]): Promise<Map<string, string>>
+  baselineOf?(ids: readonly string[], token: string): Promise<BaselineRow[]>
   /** **库编排格（`l:` 前缀）的值哈希**（push 的跳过与删除判据）；缺省 ⇒ 空表 */
   stateHashes?(): Promise<Map<string, string>>
   /**
@@ -258,7 +266,7 @@ export interface BookkeepingWrites {
   ownSeq?: number
   /** 自上次快照以来推出去的明文包字节（绝对值；跨引擎实例） */
   logBytes?: number
-  /** 全量扫描断点（上一页最后一个块 id；`null` ＝ 收尾） */
+  /** 全量断点：普通分页位置，或尚待确认的首拍清单凭据 */
   fullAfter?: string | null
   /** 起始游标（bootstrap 应用 manifest 后写；与包 ctx 分开） */
   cursors?: PackCtx
@@ -280,9 +288,16 @@ export interface BookkeepingCommands {
   finishFull?: boolean
   /** 快照成功：清脏 root 与「必须全量」标志 */
   snapshotDone?: boolean
+  baseline?:
+    | { kind: 'stage'; token: string; offset: number; rows: readonly BaselineRow[] }
+    | { kind: 'adopt'; token: string; offset: number; checkpoint?: string }
+    | { kind: 'recover'; token: string; offset: number; checkpoint: string }
+    | { kind: 'page'; token: string; offset: number }
   /** 本设备刚发出去的墓碑（PUT 成功后同一笔置 pushed=1） */
   purgeAck?: string[]
 }
+
+export type BaselineRow = { key: string; v: CellVersion; hash: string }
 
 /** 一轮同步要写回的增量：事实 ＋ 命令（形状见两个分类型） */
 export type BookkeepingDelta = BookkeepingWrites & BookkeepingCommands
@@ -442,11 +457,6 @@ export interface PullResult {
  */
 const DELETED_CELL_HASH = '__deleted__'
 
-/** 一格在簿记里的值哈希；`undefined`（删除格）记哨兵 */
-function hashOfCell(value: unknown): string {
-  return value === undefined ? DELETED_CELL_HASH : cellValueHash(value)
-}
-
 /**
  * **两个格值在「用户眼里」是否相同**。
  *
@@ -455,13 +465,45 @@ function hashOfCell(value: unknown): string {
  * `modified` 差几毫秒；按整值比较会报一条「正文冲突」，但用户看到的是同一段字。
  * ⇒ 正文格只比 `runs`；其它格仍按整值。
  */
+function comparableValue(key: string, value: unknown): unknown {
+  return key.startsWith('b:') && conflictKind(key) === 'content' ? (value as { runs?: unknown } | null | undefined)?.runs : value
+}
+
 function sameCellValue(key: string, a: unknown, b: unknown): boolean {
-  if (key.endsWith('#content')) {
-    const ra = (a as { runs?: unknown } | null | undefined)?.runs
-    const rb = (b as { runs?: unknown } | null | undefined)?.runs
-    return sameValue(ra, rb)
+  return sameValue(comparableValue(key, a), comparableValue(key, b))
+}
+
+function hashOfCell(key: string, value: unknown): string {
+  return value === undefined ? DELETED_CELL_HASH : cellValueHash(comparableValue(key, value))
+}
+
+function stageBaseline(book: SyncBookkeeping) {
+  const token = uuidv7Hex()
+  let offset = 0
+  let rows: BaselineRow[] = []
+  const stage = async (fullAfter?: string): Promise<void> => {
+    await book.flush({
+      packs: [], versions: [], valueHashes: [],
+      baseline: { kind: 'stage', token, offset, rows },
+      ...(fullAfter !== undefined ? { fullAfter } : {}),
+    })
+    offset += rows.length
+    rows = []
   }
-  return sameValue(a, b)
+  return {
+    token,
+    async add(cells: readonly CellValue[]): Promise<void> {
+      for (const { key, value, v } of cells) {
+        if (rows.length === BASELINE_BATCH_CELLS) await stage()
+        rows.push({ key, v, hash: hashOfCell(key, value) })
+      }
+    },
+    async finish(total: number, checkpoint?: string) {
+      if (offset + rows.length !== total) throw new Error('sync: incomplete snapshot baseline')
+      await stage(checkpoint)
+      return { token, offset }
+    },
+  }
 }
 
 export class SyncEngine {
@@ -497,6 +539,7 @@ export class SyncEngine {
   private seqRestored = false
   /** 本设备在远端的最后一个日志包（`undefined` ＝ 这一轮还没看过）；写进下一包的 `prev` */
   private lastLog: number | undefined
+  private rebuild?: InitialSnapshotCheckpoint
   /**
    * **自上次快照以来推出去的包字节数**（明文）。
    *
@@ -583,7 +626,7 @@ export class SyncEngine {
   }
 
   /** **把这一轮的增量写回**（一轮同步结束时调一次） */
-  async commit(): Promise<void> {
+  async commit(snapshot?: Pick<BookkeepingDelta, 'ownSeq' | 'logBytes' | 'snapshotDone' | 'baseline' | 'dirtyAck' | 'finishFull'>): Promise<void> {
     const versions = [...this.versionDelta]
     const valueHashes = [...this.hashDelta]
     /**
@@ -593,7 +636,7 @@ export class SyncEngine {
      * 的那一轮直接 return，改动静默丢失。这里改成「除 `packs`/`versions`/`valueHashes`
      * 这三个恒在的之外，还有没有任何一项被设过」——加字段自动被覆盖。
      */
-    const d = this.delta
+    const d = { ...this.delta, ...snapshot }
     const changed = Object.entries(d).some(([k, v]) =>
       k === 'packs' || k === 'versions' || k === 'valueHashes' ? false : v !== undefined,
     )
@@ -601,24 +644,14 @@ export class SyncEngine {
       return
     }
     await this.book.flush({
-      packs: this.delta.packs,
+      ...d,
       versions: versions.map(([key, v]) => ({ key, v })),
       valueHashes: valueHashes.map(([key, hash]) => ({ key, hash })),
-      ...(this.delta.hlc ? { hlc: this.delta.hlc } : {}),
-      ...(this.delta.ownSeq !== undefined ? { ownSeq: this.delta.ownSeq } : {}),
-      ...(this.delta.logBytes !== undefined ? { logBytes: this.delta.logBytes } : {}),
-      ...(this.delta.dirtyAck !== undefined ? { dirtyAck: this.delta.dirtyAck } : {}),
-      ...(this.delta.fullAfter !== undefined ? { fullAfter: this.delta.fullAfter } : {}),
-      ...(this.delta.finishFull === true ? { finishFull: true } : {}),
-      ...(this.delta.cursors !== undefined ? { cursors: this.delta.cursors } : {}),
-      ...(this.delta.snapshotDone === true ? { snapshotDone: true } : {}),
-      ...(this.delta.purged !== undefined ? { purged: this.delta.purged } : {}),
-      ...(this.delta.purgeAck !== undefined ? { purgeAck: this.delta.purgeAck } : {}),
-      ...(this.delta.purgePacks !== undefined ? { purgePacks: this.delta.purgePacks } : {}),
     })
     this.delta = { packs: [], versions: [], valueHashes: [] }
     this.versionDelta.clear()
     this.hashDelta.clear()
+    if (d.finishFull) this.rebuild = undefined
     // 快照要跟上刚写回的内容，否则同一会话的下一轮会读到旧值
     this.snap = await this.book.load()
   }
@@ -666,7 +699,21 @@ export class SyncEngine {
      * 格照旧由 `cellsOfBlock` 展开（唯一编码）；`hashes` 是这些块在簿记里的旧值哈希，
      * 缺省按块前缀范围取。删除判据 = 「旧哈希里有、这一轮本块的格集合里没有」。
      */
-    const hashes = input.hashes ?? (await this.book.hashesOfBlocks(input.blockIds))
+    const previous = this.rebuild ? await this.book.baselineOf?.(input.blockIds, this.rebuild.token) : undefined
+    if (this.rebuild && !previous) throw new Error('sync: missing local snapshot baseline')
+    let stateHashes = new Map<string, string>()
+    let blockHashes: Map<string, string> | undefined
+    let prior: Map<string, BaselineRow> | undefined
+    if (previous) {
+      blockHashes = new Map()
+      prior = new Map()
+      for (const row of previous) {
+        prior.set(row.key, row)
+        const target = isStateCellKey(row.key) ? stateHashes : blockHashes
+        target.set(row.key, row.hash)
+      }
+    }
+    const hashes = input.hashes ?? blockHashes ?? await this.book.hashesOfBlocks(input.blockIds)
     const cells: CellValue[] = []
     for (const entry of input.blocks) {
       cells.push(...cellsOfBlock(entry.block, v, undefined, undefined, entry.place))
@@ -688,7 +735,7 @@ export class SyncEngine {
       // 集合元素格的「不在」有专用值形状；发 undefined 会让收端 `applyElemCells` 炸
       const value = parseElemKey(key) !== null ? { present: false } : undefined
       // 已经发过同一种「不在」就不再重发（元素格的值不是 undefined，要按值比）
-      if (oldHash === hashOfCell(value)) continue
+      if (oldHash === hashOfCell(key, value)) continue
       cells.push({ key, value, v })
     }
 
@@ -696,16 +743,15 @@ export class SyncEngine {
      * **库编排事实也走同一套格**：每次 push 都考察当前库编排，靠值哈希跳过未变的格
      * （与块格同一条完备性判据）。删除的条目从旧哈希差集里补 `absent`。
      */
-    const stateRaw = this.lib.libraryState !== undefined ? cellsOfLibraryState(this.lib.libraryState()) : []
-    const stateHashes =
-      stateRaw.length > 0 ? ((await this.book.stateHashes?.()) ?? new Map<string, string>()) : new Map<string, string>()
-    if (stateRaw.length > 0) {
+    if (this.lib.libraryState !== undefined) {
+      const stateRaw = cellsOfLibraryState(this.lib.libraryState())
+      if (stateHashes.size === 0 && this.book.stateHashes) stateHashes = await this.book.stateHashes()
       const current = new Set(stateRaw.map((c) => c.key))
       for (const c of stateRaw) cells.push({ key: c.key, value: c.value, v })
       for (const [key, oldHash] of stateHashes) {
         if (current.has(key)) continue
         const value = isStateElementKey(key) ? { present: false } : undefined
-        if (oldHash === hashOfCell(value)) continue
+        if (oldHash === hashOfCell(key, value)) continue
         cells.push({ key, value, v })
       }
     }
@@ -721,10 +767,16 @@ export class SyncEngine {
      * **跨重启的脏格判据**：值哈希是持久的——hash 相同的格跳过，只发真正变过的。
      * 这正是设计稿 §7.1 的脏格队列，只是「哪些块要考察」由本地脏表给（`input.blockIds`）。
      */
+    // 重建时未改的正文和库设置仍是首拍版本。冒充新编辑会覆盖其他设备在首拍后的改动。
     const changed = cells.filter((c) => {
       const id = blockIdOf(c.key)
-      if (id !== null && firstPlaceBlocks.has(id)) return true
-      return (hashes.get(c.key) ?? stateHashes.get(c.key)) !== hashOfCell(c.value)
+      const row = prior?.get(c.key)
+      if (row) {
+        if (row.hash === hashOfCell(c.key, c.value)) c.v = row.v
+        return true
+      }
+      if (id !== null && (prior || firstPlaceBlocks.has(id))) return true
+      return (hashes.get(c.key) ?? stateHashes.get(c.key)) !== hashOfCell(c.key, c.value)
     })
 
     /**
@@ -753,7 +805,6 @@ export class SyncEngine {
         return this.push(tick, input)
       }
     }
-    this.applyAck(input.ack)
     cells.length = 0
     cells.push(...changed)
 
@@ -773,6 +824,7 @@ export class SyncEngine {
     await this.store.put(`${this.prefixOf(this.opts.dev)}${String(seq).padStart(12, '0')}`, sealed.bytes)
 
     // 成功之后才推进：半上传不留「本地以为发出去了」的状态
+    this.applyAck(input.ack)
     this.delta.ownSeq = seq
     this.nextSeq = seq + 1
     this.lastLog = seq
@@ -781,7 +833,7 @@ export class SyncEngine {
      * 会被判成「与远端同版本」。push 与 pull 必须走同一本版本账。
      */
     for (const c of cells) this.rememberVersion(c.key, c.v)
-    for (const c of cells) this.rememberHash(c.key, hashOfCell(c.value))
+    for (const c of cells) this.rememberHash(c.key, hashOfCell(c.key, c.value))
     // 记账用**明文**长度：判据比的是「快照替掉多少内容」，与加密开销无关
     this.logBytesSinceSnapshot += plain.length
     this.delta.logBytes = this.logBytesSinceSnapshot
@@ -801,8 +853,16 @@ export class SyncEngine {
   /** 把调用方的读面推进并进本轮 delta（push 的写回事务） */
   private applyAck(ack: PushInput['ack']): void {
     if (!ack) return
+    if (this.rebuild) {
+      const { token, offset } = this.rebuild
+      this.delta.baseline = { kind: 'page', token, offset }
+    }
     if (ack.dirtySeq !== undefined) this.delta.dirtyAck = ack.dirtySeq
-    if (ack.fullAfter !== undefined) this.delta.fullAfter = ack.fullAfter
+    if (ack.fullAfter !== undefined) {
+      this.delta.fullAfter = this.rebuild && ack.fullAfter !== null
+        ? initialSnapshotCheckpoint({ ...this.rebuild, after: ack.fullAfter })
+        : ack.fullAfter
+    }
     if (ack.finishFull === true) this.delta.finishFull = true
   }
 
@@ -945,6 +1005,12 @@ export class SyncEngine {
         opsApplied += result.ops
         for (const [k, v] of result.conflicts) conflicts.set(k, v)
       }
+    }
+
+    // 后一个包可能已经解决前一包产生的冲突。提示只算整轮结束后仍在块上的条目。
+    for (const key of conflicts.keys()) {
+      const id = blockIdOf(key)
+      if (id !== null && !entriesOf(this.lib.lookup(id).block).some((entry) => entry.cellKey === key)) conflicts.delete(key)
     }
 
     /**
@@ -1095,6 +1161,7 @@ export class SyncEngine {
 
     // ② 本地这一批块此刻的格（与包的格同键，供合并取候选）
     const localCells: CellValue[] = []
+    const unmatched = new Set(incoming.map((c) => c.key))
     /** 本地版本未知（簿记里没有）的格：它们是**同步层从没见过的基线**，不是并发编辑 */
     const baselineKeys = new Set<string>()
     const touched = new Set<string>()
@@ -1122,6 +1189,8 @@ export class SyncEngine {
        */
       const cells = cellsOfBlock(local.block, ANCIENT, undefined, undefined, p)
       for (const cell of cells) {
+        // 只批读了入站格的版本。把整块拿去合并会把无关格的版本写回 ANCIENT。
+        if (!unmatched.delete(cell.key)) continue
         // 同一轮里前一个包刚写的版本要看得见（否则并发同格被误判成基线、静默覆盖）
         const known = this.versionFor(cell.key, versions)
         if (known) localCells.push({ ...cell, v: known })
@@ -1130,6 +1199,14 @@ export class SyncEngine {
           baselineKeys.add(cell.key)
         }
       }
+    }
+
+    // 现值里没有的标量/冲突格，簿记有版本才表示清空。未写过的格没有本地候选。
+    for (const key of unmatched) {
+      const v = this.versionFor(key, versions)
+      if (!v || (conflictKind(key) !== 'prop' && !isConflictKey(key))) continue
+      const id = blockIdOf(key)
+      if (id !== null && this.lib.lookup(id).block) localCells.push({ key, value: undefined, v })
     }
 
     const baseState =
@@ -1228,92 +1305,54 @@ export class SyncEngine {
         const winner = stateMerged.winners.get(c.key)
         if (winner) {
           this.rememberVersion(c.key, winner.v)
-          this.rememberHash(c.key, hashOfCell(winner.value))
+          this.rememberHash(c.key, hashOfCell(c.key, winner.value))
         }
       }
     }
 
     const merged = mergeCells(localCells, incoming, ctxOf)
-    // ④ 只翻这一包碰到的格（别的格没变，翻它们只会白写）
     const winners = incoming.map((c) => merged.winners.get(c.key)).filter((c): c is CellValue => c !== undefined)
+    const realConflicts = new Map(stateConflicts)
+    const candidates: { cell: CellValue; winner: CellValue; loser: CellValue }[] = []
+    const checkIds = new Set<string>()
+    for (const [key, versions] of merged.conflicts) {
+      if (isConflictKey(key) || baselineKeys.has(key)) continue
+      const winner = merged.winners.get(key)
+      const id = blockIdOf(key)
+      const block = id === null ? undefined : this.lib.lookup(id).block
+      if (!block || !winner) continue
+      const existing = new Set(localConflictTags(block))
+      for (const loser of versions) {
+        if (winner === loser || sameCellValue(key, winner.value, loser.value)) continue
+        const cell = conflictCellOf(block.id, entryFrom(key, loser))
+        // 同一输家有固定的冲突地址。原包晚到时，解决记录可能在当前包、本轮或更早的簿记中。
+        if (merged.winners.has(cell.key) || existing.has(cell.key) || this.hashDelta.get(cell.key) === DELETED_CELL_HASH) continue
+        checkIds.add(block.id)
+        candidates.push({ cell, winner, loser })
+      }
+    }
+
+    // 先查解决记录，再把赢家与输家一次应用。读取失败时不能只留下赢家。
+    if (checkIds.size > 0) {
+      const prior = await this.book.hashesOfBlocks([...checkIds])
+      for (const { cell, winner, loser } of candidates) {
+        if (prior.get(cell.key) === DELETED_CELL_HASH) continue
+        winners.push(cell)
+        const live = realConflicts.get(winner.key) ?? [winner]
+        live.push(loser)
+        realConflicts.set(winner.key, live)
+      }
+    }
+
     const { ops } = cellsToOps(winners, (id) => this.lib.lookup(id))
     if (ops.length > 0) {
       await this.lib.apply(ops)
       this.appliedDirty = true
     }
-    // ⑤ 记下每格现在的版本（下一次合并要用它判本地与远端）
-    for (const [key, cell] of merged.winners) {
-      this.rememberVersion(key, cell.v)
-      this.rememberHash(key, hashOfCell(cell.value))
+    for (const cell of winners) {
+      this.rememberVersion(cell.key, cell.v)
+      this.rememberHash(cell.key, hashOfCell(cell.key, cell.value))
     }
-
-    /**
-     * **把输家落成 `#conflict:*` 格**（§4.4 的落点）。
-     *
-     * 为什么在这里、而不是只把 `merged.conflicts` 返回给调用方：返回给调用方只够
-     * 「这一轮知道有冲突」，而输家必须**成为格**才能随普通格同步给所有设备、才能进快照。
-     *
-     * 四个过滤，缺一个都会让冲突失真或无限增长：
-     *   ① 跳过 `#conflict:*` 格自身的冲突——冲突格按「同一格」去重（见 `conflicts.ts`），
-     *      不该再为它造一条「冲突的冲突」；
-     *   ② 跳过**输家值与赢家值相同**的——那不是冲突，是两台设备写下了同一个值
-     *      （`created`／`exist`／`place` 这类块天生就有的格几乎总相同）。
-     *      报它会每块长出一堆「A 版 = B 版」的假卡片；
-     *   ③ 跳过**本地已有这条冲突**的——两台设备会各算一次同一条冲突，
-     *      重复写会把它当成一次新改动；
-     *   ④ 跳过**输家就是本地现值**的——那不是「输家不可见」，是「赢家没赢」。
-     *
-     * 冲突格的版本派生自输家（`conflictCellOf` 里定），不吃本地时钟——于是两台设备
-     * 对同一条冲突写出的是同一个格，合并时按同一元素去重。
-     */
-    const conflictCells: CellValue[] = []
-    for (const [key, losers] of merged.conflicts) {
-      if (isConflictKey(key)) continue
-      // 本地版本未知 ⇒ 本地那份是**基线**（同步层从没发过它），不是并发编辑
-      if (baselineKeys.has(key)) continue
-      const winner = merged.winners.get(key)
-      const id = blockIdOf(key)
-      const local = id === null ? { block: undefined } : this.lib.lookup(id)
-      if (!local.block) continue
-      const existing = new Set(localConflictTags(local.block))
-      for (const loser of losers) {
-        if (winner && winner === loser) continue
-        if (winner && sameCellValue(key, winner.value, loser.value)) continue
-        const entry = entryFrom(key, loser)
-        const cell = conflictCellOf(local.block.id, entry)
-        if (existing.has(cell.key)) continue
-        conflictCells.push(cell)
-      }
-    }
-    if (conflictCells.length > 0) {
-      const { ops: conflictOps } = cellsToOps(conflictCells, (id) => this.lib.lookup(id))
-      if (conflictOps.length > 0) {
-        await this.lib.apply(conflictOps)
-        this.appliedDirty = true
-      }
-      for (const c of conflictCells) {
-        this.rememberVersion(c.key, c.v)
-        this.rememberHash(c.key, hashOfCell(c.value))
-      }
-    }
-
-    /**
-     * **返回给调用方的冲突也去掉「值相同」的那一批**：合并层只回答「两份互不遮蔽」，
-     * 而「两台写下了同一个值」在合并层是并发、在用户眼里不是冲突。这里的口径要与
-     * 「落成格」一致——否则「提示有 3 条冲突」而用户点开只看到 1 条。
-     *
-     * 保留赢家（与合并层的口径一致：`conflicts` 是「并存的候选」，含赢家），
-     * 只滤掉值与赢家相同的输家。一条冲突都不剩 ⇒ 这个格不进结果。
-     */
-    const realConflicts = new Map<string, CellValue[]>()
-    for (const [key, losers] of merged.conflicts) {
-      if (isConflictKey(key)) continue
-      if (baselineKeys.has(key)) continue
-      const winner = merged.winners.get(key)
-      const live = winner ? [winner, ...losers.filter((l) => l !== winner && !sameCellValue(key, winner.value, l.value))] : losers
-      if (live.length > 1) realConflicts.set(key, live)
-    }
-    for (const [key, live] of stateConflicts) realConflicts.set(key, live)
 
     // 库编排没有块 op；stateChanged 计 1 让调用方知道这一包改动了本地状态（刷新/落盘）
     return { ops: ops.length + (stateChanged ? 1 : 0), conflicts: realConflicts }
@@ -1374,6 +1413,8 @@ export class SyncEngine {
     const fallbackOf = (block: Block): CellVersion => ({ hlc: { wall: block.modified, counter: 0, dev: '' }, seq: 0 })
     const cur = this.fullCursors(snap)
     const segmentBlocks = Math.max(1, opts.segmentBlocks ?? SEGMENT_TARGET_BLOCKS)
+    // 空远端首拍跳过了 push。只有清单发布后才可用这批格判断下次编辑删掉了哪些属性。
+    const baseline = opts.ack?.finishFull ? stageBaseline(this.book) : null
     let segmentsWritten = 0
     let totalCells = 0
     let totalBytes = 0
@@ -1461,6 +1502,7 @@ export class SyncEngine {
         /** 一块的全部格（原子：绝不跨片） */
         async addBlock(cellList: readonly CellValue[]): Promise<void> {
           if (cellList.length === 0) return
+          if (baseline) await baseline.add(cellList)
           const encoded = cellList.map(encodeCell)
           let add = 0
           for (const e of encoded) add += e.length
@@ -1573,7 +1615,7 @@ export class SyncEngine {
         pending.length = 0
       }
       for (const id of allRoots) {
-        const old = prevByRoot.get(id)
+        const old = baseline ? undefined : prevByRoot.get(id)
         if (old !== undefined && !dirty.has(id) && old.p.length > 0) {
           // 干净 root：只复制分片名（不读、不序列化、不上传）
           roots.push({ i: id, p: old.p.map((s) => ({ ...s })), c: old.c })
@@ -1679,21 +1721,21 @@ export class SyncEngine {
     const plain = serializeManifest(manifest)
     const sealed = await this.sealer.sealUnique('snapshot', this.opts.epoch, this.opts.dev, seq, plain)
     const name = manifestName(this.opts.dev, seq)
+    const checkpoint = baseline && !manifest.label
+      ? initialSnapshotCheckpoint({ name, digest: await sha256Hex(sealed.bytes), token: baseline.token, offset: totalCells })
+      : undefined
+    const batch = await baseline?.finish(totalCells, checkpoint)
     await this.store.put(name, sealed.bytes)
+    // 远端已经占用了这个名字。本地确认失败时重试必须换号，确认本身不能留给下一次普通提交。
     this.nextSeq = seq + 1
-    /**
-     * 这一份快照把此前推出去的那段日志替掉了：累计从这里重新开始。
-     * **ownSeq 也要随这一笔落库**：不落的话重启后包序号回到快照之前，
-     * 新包会被快照的 `cur` 误判成「已被覆盖」——截断可能把它们当成可删的旧包。
-     */
+    await this.commit({
+      logBytes: 0,
+      ownSeq: seq,
+      snapshotDone: true,
+      ...(opts.ack?.dirtySeq !== undefined ? { dirtyAck: opts.ack.dirtySeq } : {}),
+      ...(batch ? { finishFull: true, baseline: { kind: 'adopt', ...batch, checkpoint } } : {}),
+    })
     this.logBytesSinceSnapshot = 0
-    this.delta.logBytes = 0
-    this.delta.ownSeq = seq
-    // 快照成功：清脏 root 与「必须全量」标志（与 ownSeq/logBytes 同一笔）
-    this.delta.snapshotDone = true
-    if (opts.ack?.dirtySeq !== undefined) this.delta.dirtyAck = opts.ack.dirtySeq
-    if (opts.ack?.finishFull === true) this.delta.finishFull = true
-    await this.commit()
     return { name, segments: segmentsWritten, cells: totalCells, bytes: totalBytes }
   }
 
@@ -1744,11 +1786,11 @@ export class SyncEngine {
   }
 
   /** 读一份 manifest（名字已校验）；不存在／解不开 ⇒ `null` */
-  private async manifestAt(name: string): Promise<SnapshotManifest | null> {
+  private async manifestAt(name: string, digest?: string): Promise<SnapshotManifest | null> {
     const parsed = parseManifestName(name)
     if (!parsed) return null
     const bytes = await this.store.get(name)
-    if (!bytes) return null
+    if (!bytes || (digest !== undefined && await sha256Hex(bytes) !== digest)) return null
     const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
     return plain ? parseManifest(plain) : null
   }
@@ -1781,11 +1823,51 @@ export class SyncEngine {
     return out
   }
 
-  /** 远端有没有内容（logs 或 v2 manifest）；空桶首推用它决定写快照而不是初始日志包 */
-  async remoteHasContent(): Promise<boolean> {
-    // 设备前缀存在 ⇒ 日志区非空；不需要把包名列一遍（成本与设备数同阶）
-    const [logPrefixes, snapshots] = await Promise.all([this.store.listPrefixes('logs/'), this.store.list('snapshots/')])
-    return logPrefixes.length > 0 || snapshots.some((n) => parseManifestName(n) !== null)
+  /** 全量入口先看远端是否为空。首拍在途时只取本机的暂存格，绝不回写用户内容。 */
+  async prepareFullPush(after: string | null): Promise<{ emptyRemote: boolean; fullAfter: string | null }> {
+    const checkpoint = parseInitialSnapshotCheckpoint(after)
+    const [logs, snapshots] = await Promise.all([this.store.listPrefixes('logs/'), this.store.list('snapshots/')])
+    let emptyRemote = logs.length === 0
+    let latestOwn = 0
+    for (const name of snapshots) {
+      const parsed = parseManifestName(name)
+      if (!parsed) continue
+      emptyRemote = false
+      if (parsed.dev === this.opts.dev) latestOwn = Math.max(latestOwn, parsed.seq)
+    }
+    // 清单与日志共用序号。即使清单已删，读过它的设备也会跳过同序号的新日志。
+    const slot = checkpoint && parseManifestName(checkpoint.name)
+    const mine = slot?.dev === this.opts.dev ? slot.seq : 0
+    this.nextSeq = Math.max(this.nextSeq, latestOwn + 1, mine + 1)
+    const plan = { emptyRemote, fullAfter: checkpoint ? null : after }
+    if (!checkpoint || !mine || after === null) return plan
+    if (checkpoint.after === undefined) {
+      const snap = await this.bookSnapshot()
+      if (mine !== snap.ownSeq() + 1 || latestOwn > mine) return plan
+      let covered = false
+      if (snapshots.includes(checkpoint.name)) {
+        if (logs.includes(this.prefixOf(this.opts.dev))) return plan
+        const m = await this.manifestAt(checkpoint.name, checkpoint.digest)
+        const before = mine > 1 ? { ...snap.cursors(), [this.opts.dev]: mine - 1 } : snap.cursors()
+        if (!m || m.dev !== this.opts.dev || m.seq !== mine || m.label !== undefined || !sameValue(m.cur, before)) return plan
+        if (m.schema > this.opts.schema) throw new Error(`sync: remote snapshot requires newer schema (${m.schema} > ${this.opts.schema})`)
+        let cells = 0
+        for await (const window of this.segmentWindows(m)) for (const part of window) cells += part.cells.length
+        if (cells !== checkpoint.offset) throw new Error('sync: incomplete snapshot baseline')
+        covered = true
+      } else if (snapshots.length) {
+        const latest = await this.latestManifests()
+        covered = latest.some((m) => (m.cur[this.opts.dev] ?? 0) >= mine)
+      }
+      if (covered) {
+        const { token, offset } = checkpoint
+        await this.commit({ ownSeq: mine, baseline: { kind: 'recover', token, offset, checkpoint: after } })
+        return { emptyRemote: false, fullAfter: '' }
+      }
+    }
+    // 没有快照兜底，冷启动要一整份日志；已读过首拍的设备还需要其中的删除格。
+    this.rebuild = checkpoint
+    return { emptyRemote: false, fullAfter: checkpoint.after ?? '' }
   }
 
   /**
@@ -1820,25 +1902,7 @@ export class SyncEngine {
     return { snapshot: chosen !== null, packs: tail.packs, ops: ops + tail.ops, remotePacks }
   }
 
-  /** **把一份快照合并进本地**（冷启动与补缺口共用），返回应用了多少条 op */
-  private async applySnapshot(m: SnapshotManifest): Promise<number> {
-    let ops = 0
-    // 合并前我见过谁的哪一包：本地已有的格和快照对账时要用（见 `settleWithSnapshot`）
-    const seen = mergeCtx((await this.bookSnapshot()).cursors(), this.delta.cursors ?? {})
-    if (m.schema > this.opts.schema) {
-      throw new Error(`sync: remote snapshot requires newer schema (${m.schema} > ${this.opts.schema})`)
-    }
-    /**
-     * **快照清单带全量墓碑**：先把它落成 op（含本地后代级联），再读分片。
-     * 分片里的格若挂在已终结的父下，`filterPurgedCells` 会挡掉。
-     */
-    if (m.purged !== undefined && m.purged.length > 0) {
-      await this.applyIncomingPurge(m.purged)
-      this.delta.purged = [...new Set([...(this.delta.purged ?? []), ...m.purged])]
-    }
-    if (m.purgePacks !== undefined && m.purgePacks.length > 0) {
-      this.delta.purgePacks = [...(this.delta.purgePacks ?? []), ...m.purgePacks]
-    }
+  private async *segmentWindows(m: SnapshotManifest): AsyncGenerator<SnapshotSegment[]> {
     /**
      * **取分片并发、应用按序**。
      *
@@ -1883,6 +1947,30 @@ export class SyncEngine {
         if (!segment) throw new Error(`sync: snapshot segment unreadable (${segmentName})`)
         return segment
       })
+      yield loaded
+    }
+  }
+
+  /** **把一份快照合并进本地**（冷启动与补缺口共用），返回应用了多少条 op */
+  private async applySnapshot(m: SnapshotManifest): Promise<number> {
+    let ops = 0
+    // 合并前我见过谁的哪一包：本地已有的格和快照对账时要用（见 `settleWithSnapshot`）
+    const seen = mergeCtx((await this.bookSnapshot()).cursors(), this.delta.cursors ?? {})
+    if (m.schema > this.opts.schema) {
+      throw new Error(`sync: remote snapshot requires newer schema (${m.schema} > ${this.opts.schema})`)
+    }
+    /**
+     * **快照清单带全量墓碑**：先把它落成 op（含本地后代级联），再读分片。
+     * 分片里的格若挂在已终结的父下，`filterPurgedCells` 会挡掉。
+     */
+    if (m.purged !== undefined && m.purged.length > 0) {
+      await this.applyIncomingPurge(m.purged)
+      this.delta.purged = [...new Set([...(this.delta.purged ?? []), ...m.purged])]
+    }
+    if (m.purgePacks !== undefined && m.purgePacks.length > 0) {
+      this.delta.purgePacks = [...(this.delta.purgePacks ?? []), ...m.purgePacks]
+    }
+    for await (const loaded of this.segmentWindows(m)) {
       /**
        * **版本查询按窗口批量**，不按分片。
        *
@@ -2070,6 +2158,7 @@ const KEEP_SNAPSHOTS_PER_DEVICE = 2
 
 /** 快照读面的每页块数（`rootPage` 的 limit）；与首同步一致 */
 const SNAPSHOT_PAGE = 500
+const BASELINE_BATCH_CELLS = 4096
 
 /**
  * **构建快照时一批查多少个 root 的版本**。取 32：一窗的键数（生产每 root 十几块、

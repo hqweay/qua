@@ -23,6 +23,7 @@
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { AiHttpProtocol } from '../src/core/ai/config.ts'
+import type { SyncHashRequest } from '../src/core/sync/ipc-ports.ts'
 import { AI_STREAM_CHANNEL, createAiStreamDelivery } from './ai/stream-delivery.ts'
 import { chromePayloadKey, pageZoomCssVars, parseChromeTheme, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 
@@ -510,7 +511,7 @@ const qua = {
   /** 同步读面：脏块／全量开始／按块哈希／按包版本／孤儿哈希 */
   syncChangesTake: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/changes-take'),
   syncBeginFull: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/begin-full'),
-  syncHashes: (ids: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/hashes', ids),
+  syncHashes: (ids: SyncHashRequest): Promise<unknown> => ipcRenderer.invoke('qua:sync/hashes', ids),
   syncVersions: (keys: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/versions', keys),
   syncStateHashes: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/state-hashes'),
   syncOrphanHashes: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/orphan-hashes'),

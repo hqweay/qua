@@ -4,6 +4,7 @@
  * 宿主进程是这些表的唯一写者；主进程只通过调用面转发。
  */
 import type { Db } from './sqlite.ts'
+import { DB_TABLES } from '../../core/identity/library.ts'
 import {
   cellVersionStore,
   markPurgePacks,
@@ -26,6 +27,7 @@ import {
   ackDirty,
   advanceFull,
   beginFull,
+  clearBaseline,
   clearSnapshotDirty,
   finishFull,
   hashesOfBlocks,
@@ -38,7 +40,8 @@ import {
   versionsOf,
   writeLogBytes,
 } from './dirty.ts'
-import type { BookkeepingDelta } from '../../core/sync/engine.ts'
+import type { BaselineRow, BookkeepingDelta } from '../../core/sync/engine.ts'
+import { parseInitialSnapshotCheckpoint } from '../../core/sync/snapshot-v2.ts'
 import type { PackCtx } from '../../core/sync/merge.ts'
 
 export function bookLoad(db: Db): unknown {
@@ -70,17 +73,43 @@ export function snapshotState(db: Db): unknown {
   return { ok: true, roots: takeSnapshotRoots(db), all: readSnapshotAll(db) }
 }
 
+function hasCellVersions(db: Db): boolean {
+  return db.prepare(`select 1 from ${DB_TABLES.syncCellVersion} limit 1`).get() !== undefined
+}
+
 export function changesTake(db: Db): unknown {
-  return { ok: true, ...takeDirty(db) }
+  const changes = takeDirty(db)
+  const pending = parseInitialSnapshotCheckpoint(changes.fullAfter)
+  if (pending && pending.after === undefined && hasCellVersions(db)) changes.fullAfter = null
+  return { ok: true, ...changes }
 }
 
 export function beginFullBook(db: Db): unknown {
   return { ok: true, start: beginFull(db) }
 }
 
-export function hashes(db: Db, idsRaw: unknown): unknown {
-  if (!Array.isArray(idsRaw) || !idsRaw.every((x) => typeof x === 'string')) return { ok: false, error: 'bad-args' }
-  return { ok: true, rows: hashesOfBlocks(db, idsRaw as string[]) }
+export function hashes(db: Db, input: unknown): unknown {
+  if (Array.isArray(input) && input.every((x) => typeof x === 'string')) return { ok: true, rows: hashesOfBlocks(db, input) }
+  if (!input || typeof input !== 'object') return { ok: false, error: 'bad-args' }
+  const { ids, token } = input as { ids?: unknown; token?: unknown }
+  const pending = parseInitialSnapshotCheckpoint(readDirtyState(db).fullAfter)
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string') || !pending || token !== pending.token) {
+    return { ok: false, error: 'stale-baseline' }
+  }
+  checkBatch(db, pending.token, pending.offset)
+  const stmt = db.prepare(`select cell_key, value_hash, wall, counter, dev, seq from ${DB_TABLES.syncBaselineCell}
+    where cell_key >= ? and cell_key < ?`)
+  const rows: BaselineRow[] = []
+  const append = (start: string, end: string) => {
+    for (const r of stmt.iterate(start, end)) {
+      const hlc = { wall: Number(r.wall), counter: Number(r.counter), dev: String(r.dev) }
+      rows.push({ key: String(r.cell_key), hash: String(r.value_hash), v: { hlc, seq: Number(r.seq) } })
+    }
+  }
+  for (const id of new Set(ids)) append(`b:${id}#`, `b:${id}$`)
+  // 空库只有收尾批。首批确认后，续页即使换了连接也只读本页的块。
+  if (pending.after === undefined) append('l:', 'l;')
+  return { ok: true, rows }
 }
 
 export function stateHashesRead(db: Db): unknown {
@@ -95,6 +124,36 @@ export function versions(db: Db, keysRaw: unknown): unknown {
 export function orphanHashesRead(db: Db): unknown {
   const r = orphanHashes(db)
   return { ok: true, ids: r.ids, rows: r.rows }
+}
+
+function checkBatch(db: Db, token: string, offset: number): void {
+  const row = db.prepare(`select cells from ${DB_TABLES.syncBaselineBatch} where token = ?`).get(token)
+  if (row?.cells !== offset) throw new Error('sync: incomplete baseline')
+}
+
+function applyBaseline(db: Db, batch: NonNullable<BookkeepingDelta['baseline']>): void {
+  const { token, offset } = batch
+  if (!token || typeof token !== 'string' || !Number.isSafeInteger(offset) || offset < 0) throw new Error('sync: invalid baseline')
+  if (batch.kind === 'stage') {
+    if (!Array.isArray(batch.rows)) throw new Error('sync: invalid baseline rows')
+    if (offset === 0) {
+      if (parseInitialSnapshotCheckpoint(readDirtyState(db).fullAfter)) advanceFull(db, null)
+      clearBaseline(db)
+      db.prepare(`insert into ${DB_TABLES.syncBaselineBatch} values (?, 0)`).run(token)
+    }
+    const next = db.prepare(`update ${DB_TABLES.syncBaselineBatch} set cells = cells + ? where token = ? and cells = ?`)
+    if (next.run(batch.rows.length, token, offset).changes !== 1) throw new Error('sync: baseline out of order')
+    const insert = db.prepare(`insert into ${DB_TABLES.syncBaselineCell} values (?, ?, ?, ?, ?, ?)`)
+    for (const { key, v, hash } of batch.rows) insert.run(key, v.hlc.wall, v.hlc.counter, v.hlc.dev, v.seq, hash)
+    return
+  }
+  if (batch.kind !== 'adopt' && batch.kind !== 'recover') throw new Error('sync: invalid baseline action')
+  checkBatch(db, token, offset)
+  const applied = db.prepare(`
+    insert or replace into ${DB_TABLES.syncCellVersion} (cell_key, wall, counter, dev, seq, value_hash)
+      select cell_key, wall, counter, dev, seq, value_hash from ${DB_TABLES.syncBaselineCell}
+  `).run()
+  if (Number(applied.changes) !== offset) throw new Error('sync: incomplete baseline')
 }
 
 export function bookFlush(db: Db, deltaRaw: unknown): unknown {
@@ -144,22 +203,57 @@ export function bookFlush(db: Db, deltaRaw: unknown): unknown {
   }
   try {
     db.exec('begin')
+    const batch = delta.baseline
+    if (batch?.kind === 'page') {
+      const pending = parseInitialSnapshotCheckpoint(readDirtyState(db).fullAfter)
+      if (!pending || pending.token !== batch.token || pending.offset !== batch.offset) throw new Error('sync: stale rebuild page')
+      checkBatch(db, batch.token, batch.offset)
+    } else if (batch) {
+      if (batch.kind === 'adopt' && (!snapshotDone || !finish || ownSeq === null)) throw new Error('sync: invalid baseline commit')
+      if (batch.kind !== 'stage' && batch.checkpoint !== undefined && readDirtyState(db).fullAfter !== batch.checkpoint) {
+        throw new Error('sync: stale snapshot checkpoint')
+      }
+      if (batch.kind === 'recover') {
+        const mark = parseInitialSnapshotCheckpoint(batch.checkpoint)
+        if (!mark || mark.token !== batch.token || mark.offset !== batch.offset || mark.after !== undefined
+          || ownSeq === null || ownSeq !== readOwnSeq(db) + 1 || hasCellVersions(db)
+          || dirtyAck !== undefined || finish || snapshotDone || fullAfter !== undefined) throw new Error('sync: invalid baseline recovery')
+      }
+      applyBaseline(db, batch)
+      if (batch.kind === 'stage') {
+        if (fullAfter !== undefined) {
+          const mark = parseInitialSnapshotCheckpoint(fullAfter)
+          if (!mark || mark.token !== batch.token || mark.offset !== batch.offset + batch.rows.length) {
+            throw new Error('sync: invalid snapshot checkpoint')
+          }
+          advanceFull(db, fullAfter)
+        }
+        db.exec('commit')
+        return { ok: true }
+      }
+      if (batch.kind === 'recover') {
+        clearBaseline(db)
+        advanceFull(db, '')
+      }
+    }
     for (const p of packs) {
       if (typeof p?.dev !== 'string' || typeof p?.seq !== 'number') continue
       if (p.cur === null || typeof p.cur !== 'object') continue
       writePackCtx(db, p.dev, p.seq, p.cur)
     }
-    const vs = cellVersionStore(db)
-    for (const v of vers) {
-      if (typeof v?.key !== 'string' || v.v === null || typeof v.v !== 'object') continue
-      vs.set(v.key, v.v)
+    if (vers.length || valueHashes.length) {
+      const vs = cellVersionStore(db)
+      for (const v of vers) {
+        if (typeof v?.key !== 'string' || v.v === null || typeof v.v !== 'object') continue
+        vs.set(v.key, v.v)
+      }
+      for (const h of valueHashes) {
+        if (typeof h?.key !== 'string' || typeof h?.hash !== 'string') continue
+        const known = vs.get(h.key)
+        vs.set(h.key, known ?? { hlc: { wall: 0, counter: 0, dev: '' }, seq: 0 }, h.hash)
+      }
+      vs.flush()
     }
-    for (const h of valueHashes) {
-      if (typeof h?.key !== 'string' || typeof h?.hash !== 'string') continue
-      const known = vs.get(h.key)
-      vs.set(h.key, known ?? { hlc: { wall: 0, counter: 0, dev: '' }, seq: 0 }, h.hash)
-    }
-    vs.flush()
     if (ownSeq !== null) writeOwnSeq(db, ownSeq)
     if (hlc !== null) writeClock(db, hlc)
     if (fullAfter !== undefined) advanceFull(db, fullAfter)
@@ -172,7 +266,8 @@ export function bookFlush(db: Db, deltaRaw: unknown): unknown {
     if (purgePacks.length > 0) markPurgePacks(db, purgePacks)
     let pruned = 0
     if (snapshotDone) {
-      clearSnapshotDirty(db)
+      // 首拍上传期间又编辑的根也要留到下一份快照，否则会一直复用改动前的分片。
+      if (!delta.baseline || (dirtyAck !== undefined && readDirtyState(db).dirtySeq <= dirtyAck)) clearSnapshotDirty(db)
       pruned = prunePackCtx(db)
     }
     db.exec('commit')

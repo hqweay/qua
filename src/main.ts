@@ -4048,12 +4048,12 @@ async function runSyncOnce(): Promise<
        * **空远端首推 = 基线快照**：初始状态是基线，不是「变化」；先写日志包再写快照
        * 等于同一份 1GB 传两遍。已有远端仍走日志包——对端只读日志、不读快照。
        */
-      const emptyRemote = !(await engine.remoteHasContent())
+      const { emptyRemote, fullAfter } = await engine.prepareFullPush(changes.fullAfter ?? null)
       if (emptyRemote) {
         await engine.snapshot({ ack: { dirtySeq: changes.watermark ?? 0, finishFull: true }, onBlocks: collect })
         packsSinceSnapshot = 0
       } else {
-        pushedPacks = await pushFullPass(readFace, tick, changes.fullAfter ?? null, collect)
+        pushedPacks = await pushFullPass(readFace, tick, fullAfter, collect)
       }
     } else {
       /**

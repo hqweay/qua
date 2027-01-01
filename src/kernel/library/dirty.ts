@@ -31,7 +31,7 @@
 import type { CellVersion } from '../../core/sync/cells.ts'
 import type { RowWrite } from '../../core/storage/db-rows.ts'
 import { DB_TABLES } from '../../core/identity/library.ts'
-import { SNAPSHOT_ALL_SETTING } from '../../core/sync/snapshot-v2.ts'
+import { parseInitialSnapshotCheckpoint, SNAPSHOT_ALL_SETTING } from '../../core/sync/snapshot-v2.ts'
 import type { Db } from './sqlite.ts'
 
 const D = DB_TABLES.syncDirty
@@ -45,7 +45,7 @@ export interface DirtyState {
   dirtySeq: number
   /** 需要一次分页全量 */
   dirtyAll: boolean
-  /** 全量断点：`null` 未开始／`''` 已开始尚无页／上一页最后一个块 id */
+  /** 全量断点：`null` 未开始／`''` 已开始尚无页／上一页最后一个块 id／待确认的首拍清单凭据 */
   fullAfter: string | null
   /** 本轮全量开始时的水位（收尾只删 `<= fullStart` 的脏行） */
   fullStart: number
@@ -147,9 +147,14 @@ export function ackDirty(db: Db, upTo: number): void {
   db.prepare(`delete from ${D} where seq <= ?`).run(upTo)
 }
 
+export function clearBaseline(db: Db): void {
+  db.exec(`delete from ${DB_TABLES.syncBaselineCell}; delete from ${DB_TABLES.syncBaselineBatch};`)
+}
+
 /** **置全量开关**（升级、整份替换、远端世代切换） */
 export function setDirtyAll(db: Db): void {
   db.prepare(`update ${S} set dirty_all = 1, full_after = null, full_start = 0 where id = 1`).run()
+  clearBaseline(db)
 }
 
 /** **置「下一次快照必须全量」**（整份替换／世代切换；快照成功后清） */
@@ -216,10 +221,11 @@ export function readSnapshotAll(db: Db): boolean {
 export function beginFull(db: Db): number {
   const st = readDirtyState(db)
   db.prepare(`update ${S} set full_start = ?, full_after = '' where id = 1`).run(st.dirtySeq)
+  clearBaseline(db)
   return st.dirtySeq
 }
 
-/** **推进全量游标**（调用方已在事务里；`after` 是上一页最后一个块 id） */
+/** **推进全量断点**（调用方已在事务里；不改变开始扫描时的脏水位） */
 export function advanceFull(db: Db, after: string | null): void {
   db.prepare(`update ${S} set full_after = ? where id = 1`).run(after)
 }
@@ -232,6 +238,7 @@ export function finishFull(db: Db): void {
   const st = readDirtyState(db)
   db.prepare(`delete from ${D} where seq <= ?`).run(st.fullStart)
   db.prepare(`update ${S} set dirty_all = 0, full_after = null, full_start = 0 where id = 1`).run()
+  clearBaseline(db)
 }
 
 /** **写「自上次快照以来的包字节」的绝对值**（引擎在 push/snapshot 的写回里带它；跨引擎实例） */
@@ -247,16 +254,17 @@ export function writeLogBytes(db: Db, n: number): void {
  * 一次全表扫（`sync_cell_version` 的 `cell_key` 主键），与库大小同阶、但只发生一次。
  */
 export function orphanHashes(db: Db): { ids: string[]; rows: { key: string; hash: string }[] } {
+  const table = parseInitialSnapshotCheckpoint(readDirtyState(db).fullAfter) ? DB_TABLES.syncBaselineCell : V
   const rows = db
     .prepare(
       `select distinct substr(cell_key, 3, instr(cell_key, '#') - 3) as block_id
-       from ${V}
+       from ${table}
        where cell_key like 'b:%' and instr(cell_key, '#') > 3
          and substr(cell_key, 3, instr(cell_key, '#') - 3) not in (select id from ${DB_TABLES.block})`,
     )
     .all() as { block_id: string }[]
   const ids = rows.map((r) => r.block_id).filter((id) => typeof id === 'string' && id !== '')
-  return { ids, rows: hashesOfBlocks(db, ids) }
+  return { ids, rows: hashesOfBlocks(db, ids, table) }
 }
 
 /** **库编排格（`l:` 前缀）的值哈希**：push 的跳过与删除判据（全表只有十几行） */
@@ -273,10 +281,10 @@ export function stateHashes(db: Db): { key: string; hash: string }[] {
  * 为什么按块：push 只需要「这一轮考察的块」的旧哈希；全表读在 10 万块时是 60 万行、
  * 约 200MB 堆。范围 `[b:<id>#, b:<id>$)` 吃 `cell_key` 主键索引——实测 500 块 1.9ms。
  */
-export function hashesOfBlocks(db: Db, ids: readonly string[]): { key: string; hash: string }[] {
+export function hashesOfBlocks(db: Db, ids: readonly string[], table: typeof V | typeof DB_TABLES.syncBaselineCell = V): { key: string; hash: string }[] {
   if (ids.length === 0) return []
   const stmt = db.prepare(
-    `select cell_key, value_hash from ${V}
+    `select cell_key, value_hash from ${table}
      where cell_key >= ? and cell_key < ? and value_hash is not null`,
   )
   const out: { key: string; hash: string }[] = []

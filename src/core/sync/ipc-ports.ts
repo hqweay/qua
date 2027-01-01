@@ -28,6 +28,7 @@
 import type { CellVersion } from './cells.ts'
 import type { PackCtx } from './merge.ts'
 import type {
+  BaselineRow,
   BookkeepingDelta,
   BookkeepingSnapshot,
   LocalLibrary,
@@ -35,6 +36,8 @@ import type {
   Sealer,
   SyncBookkeeping,
 } from '../../core/sync/engine.ts'
+
+export type SyncHashRequest = string[] | { ids: string[]; token: string }
 
 /** 渲染层需要的桥面（与 preload 暴露的 `qua.*` 一一对应） */
 export interface SyncBridge {
@@ -60,7 +63,7 @@ export interface SyncBridge {
   /** 同步读面（可选：web 宿主没有；缺了 ⇒ 走整库读面的退化由调用方决定） */
   syncChangesTake?(): Promise<unknown>
   syncBeginFull?(): Promise<unknown>
-  syncHashes?(ids: string[]): Promise<unknown>
+  syncHashes?(ids: SyncHashRequest): Promise<unknown>
   syncVersions?(keys: string[]): Promise<unknown>
   syncStateHashes?(): Promise<unknown>
   syncOrphanHashes?(): Promise<unknown>
@@ -327,6 +330,12 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
         }
       }
       return out
+    },
+    async baselineOf(ids, token): Promise<BaselineRow[]> {
+      const result = await bridge.syncHashes?.({ ids: [...ids], token })
+      const rows = okOf(result) ? (result as { rows?: unknown }).rows : null
+      if (!Array.isArray(rows)) throw new Error('sync: snapshot baseline read failed')
+      return rows
     },
     async hashesOfBlocks(ids): Promise<Map<string, string>> {
       if (ids.length === 0) return new Map()

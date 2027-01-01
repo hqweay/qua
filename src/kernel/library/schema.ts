@@ -184,6 +184,22 @@ create index if not exists idx_BlockDateRef_date on ${DB_TABLES.blockDateRef}(da
 create index if not exists idx_BlockProperty_name_value on ${DB_TABLES.property}(name, value);
 `
 
+// 一库只在投递首拍期间保留一批。PUT 与本机确认分属两次提交，断线后仍须能找回原格。
+export const SYNC_BASELINE_DDL = `
+create table if not exists ${DB_TABLES.syncBaselineBatch} (
+  token text primary key,
+  cells integer not null
+);
+create table if not exists ${DB_TABLES.syncBaselineCell} (
+  cell_key text primary key,
+  wall integer not null,
+  counter integer not null,
+  dev text not null,
+  seq integer not null,
+  value_hash text not null
+) without rowid;
+`
+
 /**
  * 库级表（`settings`／`meta`）—— 与内容表分开：它们**换库不换形状**，
  * 从 v1 起就在这里（`workspace` 那张临时表才是 v1 的产物）。
@@ -260,6 +276,7 @@ create table if not exists ${DB_TABLES.syncCellVersion} (
 -- this pack?". Both are (dev, seq) lookups; without this index they scan the whole
 -- cell table (millions of rows at 1M blocks).
 create index if not exists idx_sync_cell_version_carrier on ${DB_TABLES.syncCellVersion}(dev, seq);
+${SYNC_BASELINE_DDL}
 -- Sync read face: blocks touched since the last successful push. One row per block;
 -- seq is the global mark order shared by one write batch. push reads this instead of
 -- walking the whole library. Derived and droppable: losing it costs one full resend.
@@ -274,8 +291,8 @@ create index if not exists idx_sync_dirty_seq on ${DB_TABLES.syncDirty}(seq);
 -- Single-row state for the read face: the dirty watermark, the full-scan switch and
 -- cursor, and the bytes pushed since the last snapshot. dirty_all=1 asks for one
 -- paged full pass (upgraded library, whole-library replace, remote generation change).
--- full_after is the resume point: '' means started without a page yet, null means
--- not started.
+-- full_after is the resume point: null before start, '' before the first page,
+-- the last block id after a page, or the pending first snapshot's name and digest.
 create table if not exists ${DB_TABLES.syncState} (
   id integer primary key check (id = 1),
   dirty_seq integer not null default 0,

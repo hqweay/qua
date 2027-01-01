@@ -25,6 +25,7 @@ import type { Op } from '../src/core/kb/types.ts'
 import type { CellVersion } from '../src/core/sync/cells.ts'
 import {
   SyncEngine,
+  mergeCtx,
   type BookkeepingDelta,
   type BookkeepingSnapshot,
   type LocalLibrary,
@@ -45,7 +46,7 @@ import {
 } from '../src/core/sync/conflicts.ts'
 import { encodeCell } from '../src/core/sync/snapshot-v2.ts'
 import { applyResolution, forkPropsOf } from '../src/core/sync/resolve.ts'
-import { blockPageOf, pushAll } from './sync-fixtures.ts'
+import { blockPageOf, checkAfterPropSync, pushAll } from './sync-fixtures.ts'
 
 /* ------------------------------------------------------------ 三个假件 */
 
@@ -110,6 +111,7 @@ function plainSealer(): Sealer {
 
 /** 内存簿记（真实现落 SQLite） */
 class MemoryBook implements SyncBookkeeping {
+  private covered: PackCtx = {}
   private readonly ctx = new Map<string, PackCtx>()
   private readonly versions = new Map<string, CellVersion>()
   private readonly hashes = new Map<string, string>()
@@ -135,7 +137,7 @@ class MemoryBook implements SyncBookkeeping {
           const n = Number(seq)
           if ((out[dev!] ?? 0) < n) out[dev!] = n
         }
-        return out
+        return mergeCtx(this.covered, out)
       },
       versionOf: (key) => this.versions.get(key),
       valueHashOf: (key) => this.hashes.get(key),
@@ -176,6 +178,7 @@ class MemoryBook implements SyncBookkeeping {
   }
 
   async flush(delta: BookkeepingDelta): Promise<void> {
+    if (delta.cursors) this.covered = mergeCtx(this.covered, delta.cursors)
     for (const p of delta.packs) this.ctx.set(`${p.dev}:${p.seq}`, p.cur)
     for (const v of delta.versions) this.versions.set(v.key, v.v)
     for (const h of delta.valueHashes) this.hashes.set(h.key, h.hash)
@@ -410,6 +413,191 @@ test('冲突格地址是确定性哈希：不含正文，且两台设备算出�
   assert.match(keyA, /^b:b1#conflict:[0-9a-f]{32}$/, '地址是 `b:<id>#conflict:<哈希>`')
   assert.equal(keyA.includes('A 的版本'), false, '地址里不含正文')
   assert.equal(keyA.includes('B 的版本'), false)
+})
+
+async function commonSnapshot() {
+  const remote = new MemoryStore()
+  const source = device({ dev: 'seed', store: remote, forest: seed(), wall: 10 })
+  source.kb.tx((tx) => tx.patch('b1', (b) => { b.props = { _icon: 'lucide:star' } }))
+  await source.engine.snapshot()
+  const join = async (dev: string, wall: number) => {
+    const book = new MemoryBook()
+    const d = device({ dev, store: remote, forest: new BlockStore([]), book, wall })
+    await d.engine.bootstrap()
+    return { ...d, book, push: () => pushAll(d.engine, d.store, () => d.clock.tick()) }
+  }
+  return { remote, join }
+}
+
+test('离线清空与设值竞争：清空先后两种时钟，交换两轮、冷启和解决回传均收敛', async () => {
+  for (const clearWins of [true, false]) {
+    const { join } = await commonSnapshot()
+    const a = await join('a', clearWins ? 300 : 100)
+    const b = await join('b', 200)
+    a.kb.tx((tx) => tx.clearProp('b1', '_icon'))
+    b.kb.tx((tx) => tx.setProp('b1', '_icon', 'lucide:heart'))
+    await a.push()
+    await b.push()
+    for (const d of [a, b]) assert.equal((await d.engine.pull()).conflicts.size, 1)
+    const c = await join('c', 400)
+    for (const d of [a, b, c]) {
+      assert.equal((await d.push()).cells, 0)
+      assert.equal((await d.engine.pull()).conflicts.size, 0)
+      assert.equal(d.kb.get('b1')?.props?._icon, clearWins ? undefined : 'lucide:heart')
+      const entries = conflictsOf(d.store, 'b1')
+      assert.equal(entries.length, 1)
+      assert.equal(entries[0]!.cellKey, 'b:b1#p:_icon')
+      assert.equal(entries[0]!.value, clearWins ? 'lucide:heart' : undefined)
+      assert.deepEqual(entries, conflictsOf(a.store, 'b1'))
+    }
+    const block = c.kb.get('b1')!
+    c.kb.tx((tx) => applyResolution(tx, { block, entry: entriesOf(block)[0]!, action: 'take' }))
+    await c.push()
+    for (const d of [a, b, await join('d', 500)]) {
+      assert.equal((await d.engine.pull()).conflicts.size, 0)
+      assert.deepEqual(conflictsOf(d.store, 'b1'), [])
+      assert.equal(d.kb.get('b1')?.props?._icon, clearWins ? 'lucide:heart' : undefined)
+    }
+  }
+})
+
+test('首次写入、普通清空、清空后顺序重填都没有冲突', async () => {
+  const { join } = await commonSnapshot()
+  const a = await join('a', 300)
+  const b = await join('b', 100)
+  for (const fill of ['blue', undefined, 'red']) {
+    const [from, to] = fill === undefined ? [b, a] : [a, b]
+    from.kb.tx((tx) => fill === undefined ? tx.clearProp('b1', '_fill') : tx.setProp('b1', '_fill', fill))
+    assert.equal((await from.push()).cells, 1)
+    assert.equal((await to.engine.pull()).conflicts.size, 0)
+    assert.equal(to.kb.get('b1')?.props?._fill, fill)
+    assert.deepEqual(conflictsOf(to.store, 'b1'), [])
+  }
+})
+
+test('属性的本地时间各自保留，改正文时才随内容发出，单改时间不重发', async () => {
+  const { join } = await commonSnapshot()
+  const a = await join('a', 100)
+  const b = await join('b', 200)
+  a.kb.tx((tx) => {
+    tx.setProp('b1', '_fill', 'blue')
+    tx.patch('b1', (block) => { block.modified = 101 })
+  })
+  b.kb.tx((tx) => {
+    tx.setProp('b1', '_icon', 'lucide:heart')
+    tx.patch('b1', (block) => { block.modified = 202 })
+  })
+  const check = checkAfterPropSync(a.store, b.store, 'b1')
+  await a.push()
+  await b.push()
+  await a.engine.pull()
+  await b.engine.pull()
+  check()
+  a.kb.tx((tx) => tx.patch('b1', (block) => {
+    writeBlockContent(block, textRuns('改过正文'))
+    block.modified = 303
+  }))
+  assert.equal((await a.push()).cells, 1)
+  await b.engine.pull()
+  assert.equal(textOf(b.store, 'b1'), '改过正文')
+  assert.equal(b.kb.get('b1')!.modified, 303)
+  a.kb.tx((tx) => tx.patch('b1', (block) => { block.modified = 404 }))
+  assert.equal((await a.push()).cells, 0)
+})
+
+test('属性名以 #content 结尾时仍按属性值比较', async () => {
+  const { join } = await commonSnapshot()
+  const a = await join('a', 100)
+  const b = await join('b', 200)
+  for (const value of ['初稿', '修订']) {
+    a.kb.tx((tx) => tx.setProp('b1', 'note#content', value))
+    assert.equal((await a.push()).cells, 1)
+    await b.engine.pull()
+    assert.equal(b.kb.get('b1')?.props?.['note#content'], value)
+  }
+})
+
+test('离线改整块底色不发布旧正文，另一台的新正文和底色都保留', async () => {
+  const { join } = await commonSnapshot()
+  const a = await join('a', 300)
+  const b = await join('b', 100)
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('新正文'))))
+  await b.push()
+  a.kb.tx((tx) => tx.setProp('b1', '_fill', 'blue'))
+  assert.equal((await a.push()).cells, 1)
+  for (const d of [a, b, await join('c', 400)]) {
+    assert.equal((await d.engine.pull()).conflicts.size, 0)
+    assert.equal(textOf(d.store, 'b1'), '新正文')
+    assert.equal(d.kb.get('b1')?.props?._fill, 'blue')
+    assert.deepEqual(conflictsOf(d.store, 'b1'), [])
+  }
+})
+
+test('只含图标的包夹在两个正文包之间，不会抹掉原有的正文版本', async () => {
+  const { join } = await commonSnapshot()
+  const a = await join('a', 300)
+  const b = await join('b', 200)
+  const c = await join('c', 100)
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => { blk.props!._icon = 'lucide:heart' }))
+  c.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('C 版'))))
+  await a.push()
+  assert.equal((await b.push()).cells, 1)
+  await c.push()
+  for (const d of [a, b, c, await join('d', 400)]) {
+    await d.engine.pull()
+    assert.equal(textOf(d.store, 'b1'), 'A 版')
+    assert.equal(d.kb.get('b1')?.props?._icon, 'lucide:heart')
+    assert.equal(conflictsOf(d.store, 'b1').length, 1)
+    assert.deepEqual(conflictsOf(d.store, 'b1'), conflictsOf(a.store, 'b1'))
+  }
+})
+
+test('冲突簿记读取失败时保留本机正文，重试后两版均可找回', async () => {
+  const { remote, join } = await commonSnapshot()
+  const a = await join('a', 300)
+  const b = await join('b', 100)
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
+  await a.push()
+  await b.push()
+  const readHashes = b.book.hashesOfBlocks
+  b.book.hashesOfBlocks = async () => { throw new Error('read failed') }
+  await assert.rejects(b.engine.pull(), /read failed/)
+  assert.equal(textOf(b.store, 'b1'), 'B 版')
+  b.book.hashesOfBlocks = readHashes
+  const retry = device({ dev: 'b', store: remote, forest: b.store, book: b.book, wall: 400 })
+  assert.equal((await retry.engine.pull()).conflicts.size, 1)
+  assert.equal(textOf(b.store, 'b1'), 'A 版')
+  const [entry] = conflictsOf(b.store, 'b1')
+  assert.equal(plainText((entry!.value as { runs: Parameters<typeof plainText>[0] }).runs), 'B 版')
+})
+
+test('保留当前或两个都留后冷启动，迟到的原包不应重新生成已解决的冲突', async () => {
+  for (const action of ['keep', 'both'] as const) {
+    const { remote, join } = await commonSnapshot()
+    const a = await join('a', 300)
+    const b = await join('b', 100)
+    a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
+    b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
+    await a.push()
+    await b.push()
+    await a.engine.pull()
+    const block = a.kb.get('b1')!
+    a.kb.tx((tx) => applyResolution(tx, { block, entry: entriesOf(block)[0]!, action, place: { parentId: null, index: 1 } }))
+    await a.push()
+    const c = await join('c', 400)
+    const [name] = await remote.list('logs/b/')
+    const bytes = await remote.get(name!)
+    await remote.delete(name!)
+    const d = await join('d', 500)
+    await remote.put(name!, bytes!)
+    for (const peer of [b, c, d]) {
+      assert.equal((await peer.engine.pull()).conflicts.size, 0)
+      assert.deepEqual(conflictsOf(peer.store, 'b1'), [])
+      assert.deepEqual(peer.store.blocks.map((x) => [x.id, plainText(x.content)]), a.store.blocks.map((x) => [x.id, plainText(x.content)]))
+    }
+  }
 })
 
 test('并发清空属性落败：重载后仍可改用清空版本', async () => {
@@ -747,6 +935,7 @@ test('真并发：双端各往同一个多值属性加不同的值，交换后�
   // 两台在看不到对方的情况下各加一个值
   a.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['x', 'a']))
   b.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['x', 'b']))
+  const check = checkAfterPropSync(forestA, forestB, 'b1')
   await pushAll(a.engine, a.store, () => a.clock.tick())
   await pushAll(b.engine, b.store, () => b.clock.tick())
 
@@ -759,7 +948,7 @@ test('真并发：双端各往同一个多值属性加不同的值，交换后�
   const valB = forestB.undoLookup().get('b1')!.props?.['p-multi'] as string[]
   assert.deepEqual([...valA].sort(), ['a', 'b', 'x'], 'A 上两个新增都在')
   assert.deepEqual([...valB].sort(), ['a', 'b', 'x'], 'B 上两个新增都在')
-  assert.equal(forestFingerprint(forestA.blocks), forestFingerprint(forestB.blocks), '两台必须收敛到同一份')
+  check()
 })
 
 test('真并发：一台删一个多值、另一台加另一个多值，交换后收敛', async () => {
@@ -776,6 +965,7 @@ test('真并发：一台删一个多值、另一台加另一个多值，交换�
 
   a.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['y']))
   b.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['x', 'y', 'z']))
+  const check = checkAfterPropSync(forestA, forestB, 'b1')
   await pushAll(a.engine, a.store, () => a.clock.tick())
   await pushAll(b.engine, b.store, () => b.clock.tick())
   await a.engine.pull()
@@ -783,7 +973,7 @@ test('真并发：一台删一个多值、另一台加另一个多值，交换�
 
   assert.deepEqual(forestA.undoLookup().get('b1')!.props?.['p-multi'], ['y', 'z'])
   assert.deepEqual(forestB.undoLookup().get('b1')!.props?.['p-multi'], ['y', 'z'])
-  assert.equal(forestFingerprint(forestA.blocks), forestFingerprint(forestB.blocks))
+  check()
 })
 
 test('真并发：双端各加一个选项记录，交换后两个选项都在且收敛', async () => {
@@ -800,6 +990,7 @@ test('真并发：双端各加一个选项记录，交换后两个选项都在�
 
   a.kb.tx((tx) => tx.setProp('b2', '_choices', [{ id: 'c1', label: '甲' }, { id: 'c2', label: '乙' }]))
   b.kb.tx((tx) => tx.setProp('b2', '_choices', [{ id: 'c1', label: '甲' }, { id: 'c3', label: '丙' }]))
+  const check = checkAfterPropSync(forestA, forestB, 'b2')
   await pushAll(a.engine, a.store, () => a.clock.tick())
   await pushAll(b.engine, b.store, () => b.clock.tick())
   const pulledByA = await a.engine.pull()
@@ -811,5 +1002,5 @@ test('真并发：双端各加一个选项记录，交换后两个选项都在�
   const idsB = ((forestB.undoLookup().get('b2')!.props!._choices as { id: string }[]) ?? []).map((c) => c.id).sort()
   assert.deepEqual(idsA, ['c1', 'c2', 'c3'])
   assert.deepEqual(idsB, ['c1', 'c2', 'c3'])
-  assert.equal(forestFingerprint(forestA.blocks), forestFingerprint(forestB.blocks))
+  check()
 })

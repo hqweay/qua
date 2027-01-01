@@ -19,6 +19,7 @@ import { createSerialQueue } from './queue.ts'
 import type { RowWrite } from './db-rows.ts'
 import type { ReviewedResult, ReviewedWrite } from './library-reads.ts'
 import type { AiHttpProtocol } from '../ai/config.ts'
+import type { SyncHashRequest } from '../sync/ipc-ports.ts'
 
 export function sendReviewed(
   send: NonNullable<LibraryBridge['saveReviewed']>,
@@ -309,7 +310,7 @@ export interface LibraryBridge {
   /** 同步读面：脏块／全量开始／按块哈希／按包版本／孤儿哈希 */
   syncChangesTake?(): Promise<unknown>
   syncBeginFull?(): Promise<unknown>
-  syncHashes?(ids: string[]): Promise<unknown>
+  syncHashes?(ids: SyncHashRequest): Promise<unknown>
   syncVersions?(keys: string[]): Promise<unknown>
   syncStateHashes?(): Promise<unknown>
   syncOrphanHashes?(): Promise<unknown>

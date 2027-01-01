@@ -634,7 +634,7 @@ test('负向断言：`created` 只建空表，不写任何块行（seed 是调�
 
 /* ------------------------------------------------------------ 形状：内容四张表 ＋ 库级表 */
 
-test('当前 schema 的表形状：四张内容表 ＋ settings／meta／assets ＋ FTS 两表 ＋ 子串索引 ＋ 候选索引 ＋ 派生三表 ＋ 同步簿记九表（没有 op_log / blob 表）', () => {
+test('当前库只有约定的内容、索引和同步表，首拍暂存的批次与版本格分别建表', () => {
   const file = tmpDb()
   const r = openLibraryDb(file)
   const db = r.db!
@@ -659,6 +659,8 @@ test('当前 schema 的表形状：四张内容表 ＋ settings／meta／assets 
       DB_TABLES.meta,
       DB_TABLES.property,
       DB_TABLES.settings,
+      DB_TABLES.syncBaselineBatch,
+      DB_TABLES.syncBaselineCell,
       DB_TABLES.syncCellVersion,
       DB_TABLES.syncClock,
       DB_TABLES.syncDirty,
