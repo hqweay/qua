@@ -111,9 +111,6 @@ class MemoryBook implements SyncBookkeeping {
         }
         return out
       },
-      versionOf: (key) => this.versions.get(key),
-      valueHashOf: (key) => this.hashes.get(key),
-      hashedKeys: () => this.hashes.keys(),
       ownSeq: () => this.own,
       hlc: () => ({ ...this.clock }),
       logBytes: () => 0,
@@ -203,7 +200,7 @@ function device(args: { dev: string; store: RemoteStore; book: SyncBookkeeping; 
   return { engine, forest, kb: new MemoryKb(forest) }
 }
 
-function readPack(store: RemoteStore, rootKey: Uint8Array, name: string): Pack {
+function readPack(store: MemoryStore, rootKey: Uint8Array, name: string): Pack {
   const parsed = /^logs\/([^/]+)\/(\d{12})$/.exec(name)!
   const keys = deriveSubkeys(rootKey)
   const r = open(keys, 'pack', 1, store.raw(name)!, { dev: parsed[1]!, seq: Number(parsed[2]) })

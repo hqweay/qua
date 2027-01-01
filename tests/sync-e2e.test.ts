@@ -10,7 +10,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
+import { mkBlock, writeBlockContent, type Block } from '../src/core/model/model.ts'
 import { DOC_TREE_BLOCK_ID, docTreeEntriesOf } from '../src/core/doctree/doc-tree.ts'
 import { writeDocTreeInTx } from '../src/core/doctree/write.ts'
 import { mkPageBlock } from '../src/core/identity/pages.ts'
@@ -166,9 +166,6 @@ class MemoryBook implements SyncBookkeeping {
         }
         return out
       },
-      versionOf: (key) => this.versions.get(key),
-      valueHashOf: (key) => this.hashes.get(key),
-      hashedKeys: () => this.hashes.keys(),
       ownSeq: () => this.own,
       hlc: () => ({ ...this.clock }),
       logBytes: () => 0,
@@ -250,7 +247,7 @@ function localOf(store: BlockStore): LocalLibrary & { ensureCalls: number[] } {
       for (const id of ids) {
         const b = l.get(id)
         if (!b) continue
-        walkForest([b], (x) => out.add(x.id), { includeDeleted: true })
+        walkForest([b], (x) => { out.add(x.id) }, { includeDeleted: true })
       }
       return [...out]
     },
@@ -384,7 +381,7 @@ test('全形状库往返：空设备拉到页/三级子块/日记/标签/软删�
    * 的 genesis 时刻。这不是内容差异：比较时把这类块的 `modified` 归一。
    */
   const comparable = (store: BlockStore): string => {
-    const clone = structuredClone(store.blocks) as Block[]
+    const clone: Block[] = structuredClone(store.blocks)
     walkForest(clone, (blk) => { if (!canWriteText(blk)) blk.modified = 0 }, { includeDeleted: true })
     return forestFingerprint(clone)
   }
@@ -720,10 +717,12 @@ test('真并发：两台各加一个标签，交换后两边都是三个（不�
   await a.engine.pull()
   await b.engine.pull()
 
-  const tagsA = (forestA.undoLookup().get('b1')!.props?._tags ?? []).slice().sort()
-  const tagsB = (forestB.undoLookup().get('b1')!.props?._tags ?? []).slice().sort()
-  assert.deepEqual(tagsA, ['tag-a', 'tag-b', 'tag1'], 'A 上三个标签都在')
-  assert.deepEqual(tagsB, ['tag-a', 'tag-b', 'tag1'], 'B 上三个标签都在')
+  const tagsA = forestA.undoLookup().get('b1')!.props?._tags
+  const tagsB = forestB.undoLookup().get('b1')!.props?._tags
+  assert.ok(Array.isArray(tagsA))
+  assert.ok(Array.isArray(tagsB))
+  assert.deepEqual(tagsA.slice().sort(), ['tag-a', 'tag-b', 'tag1'], 'A 上三个标签都在')
+  assert.deepEqual(tagsB.slice().sort(), ['tag-a', 'tag-b', 'tag1'], 'B 上三个标签都在')
   assert.equal(forestFingerprint(forestA.blocks), forestFingerprint(forestB.blocks), '两台必须收敛到同一份')
 })
 
@@ -888,7 +887,10 @@ async function ghostOnB(a: ReturnType<typeof device>, b: ReturnType<typeof devic
 /** 在 A 上清空回收站（不推）；墓碑进 A 的簿记 */
 function purgeOnA(a: ReturnType<typeof device>): string[] {
   const ops = a.kb.purgeTrash(['b1'])
-  const ids = ops.map((o) => o.id)
+  const ids = ops.map((o) => {
+    assert.ok(o.e === 'block' && o.op === 'exist' && o.state === 'purged')
+    return o.id
+  })
   assert.ok(ids.includes('b1'))
   a.book.notePurged(ids)
   return ids
@@ -1012,8 +1014,7 @@ test('purge：没有脏块的 push 也要把墓碑发出去（空批次的判据
   const forestA = seed()
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
   a.kb.tx((tx) => tx.remove('b1'))
-  const ops = a.kb.purgeTrash(['b1'])
-  a.book.notePurged(ops.map((o) => o.id))
+  purgeOnA(a)
 
   // 编排层在 purge 之后会给出零脏块（墓碑 id 被 takeDirty 排除）——引擎仍须发一个包
   const r = await a.engine.push(() => a.clock.tick(), { blockIds: [], blocks: [] })

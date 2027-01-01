@@ -208,9 +208,6 @@ class MemoryBook implements SyncBookkeeping {
         }
         return out
       },
-      versionOf: (key) => this.versions.get(key),
-      valueHashOf: (key) => this.hashes.get(key),
-      hashedKeys: () => this.hashes.keys(),
       ownSeq: () => this.own,
       hlc: () => ({ ...this.clock }),
       logBytes: () => 0,
@@ -283,6 +280,7 @@ class MemoryBook implements SyncBookkeeping {
 function localOf(store: BlockStore, state?: LibraryState): LocalLibrary & { rootPageCalls: string[]; failFlush?: boolean; failFlushAfter?: number; flushCalls?: number } {
   const rootPageCalls: string[] = []
   const lib: LocalLibrary & { rootPageCalls: string[]; failFlush?: boolean; failFlushAfter?: number; flushCalls?: number } = {
+    rootPageCalls,
     place: (id) => {
       const l = store.undoLookup()
       const b = l.get(id)
@@ -298,7 +296,6 @@ function localOf(store: BlockStore, state?: LibraryState): LocalLibrary & { root
     },
     blockPage: blockPageOf(store),
     roots: async () => rootsOf(store),
-    blockCount: async () => allEntries(store).blockIds.length,
     rootPage: async (root, after, limit) => {
       rootPageCalls.push(root)
       return rootPageOf(store)(root, after, limit)
@@ -323,7 +320,6 @@ function localOf(store: BlockStore, state?: LibraryState): LocalLibrary & { root
       for (const key of Object.keys(state)) if (!(key in next)) Reflect.deleteProperty(state, key)
     }
   }
-  lib.rootPageCalls = rootPageCalls
   return lib
 }
 
