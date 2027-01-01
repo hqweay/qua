@@ -23,7 +23,7 @@ export interface TabBarDeps {
   activateTab: (id: string) => void
   newTab: () => void
   listClosed: () => ClosedTab[]
-  reopen: (key?: string) => boolean
+  reopen: (key: string | undefined, onMissing: () => void) => boolean
   toast: (text: string) => void
 }
 
@@ -60,6 +60,10 @@ export function setupTabBar(deps: TabBarDeps) {
     return true
   }
 
+  const reopen = (key?: string): boolean => {
+    deps.reopen(key, () => deps.toast(t(key === undefined ? 'ui.tabs.closedEmpty' : 'ui.tabs.closedGone')))
+    return true
+  }
   const closedRows = (limit = Infinity): Row[] => {
     const now = Date.now()
     return deps.listClosed().slice(0, limit).map((entry) => ({
@@ -68,7 +72,7 @@ export function setupTabBar(deps: TabBarDeps) {
       hint: closedAgo(entry.at, now),
       icon: entry.icon,
       onActivate: () => {
-        deps.reopen(closedTabKey(entry))
+        reopen(closedTabKey(entry))
       },
     }))
   }
@@ -147,10 +151,6 @@ export function setupTabBar(deps: TabBarDeps) {
     openSwitcher,
     showClosed,
     closedRows: () => closedRows(CLOSED_IN_LIST),
-    /** 恢复最近一张；没有可恢复的就说一句，别让快捷键看起来没反应 */
-    reopen: (key?: string): boolean => {
-      if (!deps.reopen(key)) deps.toast(t('ui.tabs.closedEmpty'))
-      return true
-    },
+    reopen,
   }
 }

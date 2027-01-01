@@ -563,6 +563,7 @@ let remoteUndoSeq = 0
 let remoteDeviceSeq = 0
 let derivedReady = false
 let kernelTxDone: () => Promise<void> = () => Promise.resolve()
+let pendingHistory: Promise<boolean> | null = null
 
 function applyOpsToView(ops: readonly Op[]): void {
   if (ops.length === 0) return
@@ -596,7 +597,7 @@ if (kernelClient) {
     step: (dir, sel, done) => {
       const editor = ed
       const req = kernelTxDone().then(() => (dir === 'undo' ? kernelClient.undo(sel) : kernelClient.redo(sel)))
-      void req
+      const applied = req
         .then((res) => {
           if (res.deviceToken) {
             const step = deviceUndoSteps.get(res.deviceToken)
@@ -612,7 +613,18 @@ if (kernelClient) {
             done({ ...(res.sel !== undefined ? { sel: res.sel } : {}), ...(res.kind ? { kind: res.kind } : {}) })
           })
         })
-        .catch((e) => console.warn('[kernel] undo/redo failed', e))
+        .then(() => true, (e) => {
+          console.warn('[kernel] undo/redo failed', e)
+          return false
+        })
+      // 重开和前进后退按块是否已删除筛选。等本次请求及之前的回写，不阻塞后续按键发往内核。
+      const batch: Promise<boolean> = pendingHistory
+        ? Promise.all([pendingHistory, applied]).then(([before, current]) => before && current)
+        : applied
+      pendingHistory = batch
+      void batch.then(() => {
+        if (pendingHistory === batch) pendingHistory = null
+      })
     },
   })
   kernelClient.onEvent((ev) => {
@@ -5743,6 +5755,7 @@ const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
 
 const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfacePlace, leaveSurface, liveSurfaceRefs, openReader, closeReader, openPlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs, splitTabs } = setupPages({
   split: () => splitView?.port ?? null,
+  afterHistory: () => pendingHistory,
   kb,
   loadDocThen: ensureDocsLoaded,
   warmDerived: warmDerivedHosts,

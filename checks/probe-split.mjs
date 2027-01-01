@@ -301,6 +301,35 @@ later('自己让半屏、命令选页、删除', async (h) => {
     check((await h.tabs()).includes(name), `撤销删除后可从最近关闭找回，名字不变：${await h.tabs()}`)
   })
 
+later('撤销后立即重开不能误取更早关闭的页', async (h) => {
+    await h.make(['更早关闭'])
+    await h.invoke('core.tab/close')
+    await h.make(['留在屏幕', '邻页'])
+    await h.invoke('core.tab/close')
+    const title = '刚刚删除'
+    const id = (await h.make([title]))[title]
+    await h.invoke('core.block/delete', { blockId: id })
+    await h.page.waitForFunction(() => document.activeElement?.classList.contains('confirm-ok'))
+    await h.page.keyboard.press('Enter')
+    await h.page.waitForFunction(() => document.querySelector('.center-tab[data-active="1"] .center-tab-title')?.textContent === '邻页')
+    check(!(await h.tabs()).includes(title), '删除当前页后由邻页接替')
+    // 同一轮发出，确保第二个命令早于异步撤销回执。
+    await h.page.evaluate(() => {
+      const q = window.__qua
+      if (!q.invoke('core.history/undo')?.handled || !q.invoke('core.tab/reopen-closed')?.handled) throw new Error('撤销或重开未处理')
+    })
+    await h.page.waitForFunction(({ id, title }) => {
+      const b = window.__qua.__editor.store.find(id)
+      const active = document.querySelector('.center-tab[data-active="1"] .center-tab-title')?.textContent
+      return b && !b.props?._deletedAt && (active === title || active === '更早关闭')
+    }, { id, title })
+    check(await h.current() === title && await h.page.evaluate(id => window.__qua.__editor.doc.roots[0]?.id === id, id),
+      `连续撤销重开应回到刚删除的页，当前页签 ${await h.tabs()}`)
+    await h.page.keyboard.press(key('mod+Shift+T'))
+    await h.page.waitForFunction(() => document.querySelector('.center-tab[data-active="1"] .center-tab-title')?.textContent === '更早关闭')
+    check((await h.tabs()).includes(title), '第二次重开才能取出更早关闭的页')
+  })
+
 later('长页窗口化与滚动', async (h) => {
     const id = await h.page.evaluate(() => {
       const q = window.__qua
